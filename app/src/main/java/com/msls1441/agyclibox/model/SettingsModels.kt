@@ -1,0 +1,69 @@
+package com.msls1441.agyclibox.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+@Serializable
+enum class StartupTab(val displayName: String) {
+    TERMINAL("终端页面"),
+    CONTAINERS("容器页面"),
+}
+
+@Serializable
+enum class TerminalColorScheme(val displayName: String) {
+    HYPEROS_DARK("HyperOS Dark"),
+    HYPEROS_LIGHT("HyperOS Light"),
+    ONE_DARK("One Dark"),
+    NORD("Nord"),
+    DRACULA("Dracula"),
+    SOLARIZED_DARK("Solarized Dark"),
+}
+
+@Serializable
+data class TerminalAppearance(
+    val fontSizeSp: Int = 14,
+    val minFontSizeSp: Int = 9,
+    val maxFontSizeSp: Int = 28,
+    val colorScheme: TerminalColorScheme = TerminalColorScheme.HYPEROS_DARK,
+    val cursorBlink: Boolean = true,
+    val scrollbackLines: Int = 4000,
+    val touchScrollSpeed: Float = 1.0f,
+    val showExtraKeys: Boolean = true,
+    val vibrateOnKey: Boolean = false,
+)
+
+@Serializable
+data class ProxyConfig(
+    val enabled: Boolean = false,
+    val httpProxy: String = "",
+    val httpsProxy: String = "",
+    val socksProxy: String = "",
+    val noProxy: String = "localhost,127.0.0.1,::1",
+)
+
+@Serializable
+data class AppSettings(
+    val onboardingCompleted: Boolean = false,
+    val phantomProcessGuideAcked: Boolean = false,
+    val activeContainerId: String = "default-ubuntu",
+    val defaultInstallProfile: InstallProfile = InstallProfile.MINIMAL,
+    val defaultMirrorSource: MirrorSource = MirrorSource.TUNA,
+    val customMirrorUrl: String = "",
+    val preferOfflineFallback: Boolean = false,
+    val lastOfflinePackage: OfflinePackageSpec? = null,
+    val proxyConfig: ProxyConfig = ProxyConfig(),
+    val keepAliveEnabled: Boolean = true,
+    val wakeLockEnabled: Boolean = false,
+    val wifiLockEnabled: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val liquidGlassEnabled: Boolean = true,
+    val terminalAppearance: TerminalAppearance = TerminalAppearance(),
+    val startupTab: StartupTab = StartupTab.TERMINAL,
+    val autoLaunchAgyOnTerminalStart: Boolean = true,
+)

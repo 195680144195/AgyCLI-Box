@@ -1,0 +1,30 @@
+# Build outputs & caches
+/.gradle/
+/.kotlin/
+/build/
+/app/build/
+.cxx/
+captures/
+
+# Local SDK & host-specific paths
+local.properties
+
+# IDE & OS metadata
+.idea/
+*.iml
+.DS_Store
+
+# Build artifacts & keystores
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+
+# Local screenshots & non-project workspace folders
+/Screenshot_*
+/*.jpg
+/*.png
+/hello-android/
+/repo/

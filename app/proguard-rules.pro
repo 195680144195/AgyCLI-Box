@@ -1,0 +1,4 @@
+-keep class com.msls1441.agyclibox.model.** { *; }
+-keep class com.termux.** { *; }
+-dontwarn org.tukaani.xz.**
+-dontwarn org.apache.commons.compress.**

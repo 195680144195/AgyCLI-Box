@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AgyCLI Box</string>
+    <string name="app_author">Gemini&amp;msls1441</string>
+    <string name="app_version">1.0.14</string>
+    <string name="notification_channel_keepalive_name">容器保活服务</string>
+    <string name="notification_channel_keepalive_desc">保持 PRoot Ubuntu 容器与终端会话在后台稳定运行</string>
+    <string name="tab_terminal">终端</string>
+    <string name="tab_containers">容器</string>
+    <string name="tab_settings">设置</string>
+</resources>

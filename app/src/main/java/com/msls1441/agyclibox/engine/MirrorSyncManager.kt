@@ -1,0 +1,99 @@
+package com.msls1441.agyclibox.engine
+
+import android.content.Context
+import com.msls1441.agyclibox.data.ContainerRepository
+import com.msls1441.agyclibox.data.SettingsRepository
+import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.MirrorSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Synchronizes Ubuntu 24.04 (noble) APT mirror sources bidirectionally between app state
+ * ([ContainerRepository]) and the container's /etc/apt/sources.list.d/ubuntu.sources +
+ * /etc/apt/sources.list, then optionally executes `apt-get update` inside PRoot.
+ */
+class MirrorSyncManager(
+    private val context: Context,
+    private val containerRepository: ContainerRepository,
+    private val settingsRepository: SettingsRepository,
+    private val processRunner: ProotProcessRunner = ProotProcessRunner(context),
+) {
+
+    suspend fun updateAndSyncMirror(
+        containerId: String,
+        mirrorSource: MirrorSource,
+        customMirrorUrl: String = "",
+        runAptUpdate: Boolean = true,
+        onLog: ((String) -> Unit)? = null,
+    ): Result<List<String>> {
+        containerRepository.updateMirror(containerId, mirrorSource, customMirrorUrl)
+        val container = containerRepository.getContainer(containerId)
+            ?: return Result.failure(IllegalArgumentException("Container not found: $containerId"))
+        return syncMirrorToContainer(container, runAptUpdate, onLog)
+    }
+
+    suspend fun syncMirrorToContainer(
+        container: ContainerConfig,
+        runAptUpdate: Boolean = true,
+        onLog: ((String) -> Unit)? = null,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val logs = mutableListOf<String>()
+        fun emit(line: String) {
+            logs += line
+            onLog?.invoke(line)
+        }
+
+        val rootfs = ContainerPaths.rootfsDir(context.filesDir, container.id)
+        if (!ContainerPaths.isRootfsPopulated(context.filesDir, container.id)) {
+            return@withContext Result.failure(
+                IllegalStateException("Container '${container.name}' rootfs is not installed."),
+            )
+        }
+
+        val mirrorUrl = MirrorConfigGenerator.resolveMirrorUrl(container)
+        emit("[MirrorSync] Writing APT sources for ${container.mirrorSource.displayName} ($mirrorUrl)")
+
+        // Write host-side files directly inside rootfs first so they are immediately updated even offline.
+        writeAptSourcesFiles(rootfs, mirrorUrl)
+
+        if (!runAptUpdate) {
+            emit("[MirrorSync] APT source files updated (apt-get update skipped).")
+            return@withContext Result.success(logs)
+        }
+
+        val settings = settingsRepository.getSnapshot()
+        val selection = ProvisioningScriptSelector.selectMirrorSyncScript(mirrorUrl)
+        val result = processRunner.runScript(
+            container = container,
+            selection = selection,
+            proxyConfig = settings.proxyConfig,
+            scriptArgs = listOf(mirrorUrl),
+            onLog = { line ->
+                logs += line
+                onLog?.invoke(line)
+            },
+        )
+
+        if (result.exitCode == 0) {
+            Result.success(logs)
+        } else {
+            Result.failure(
+                IllegalStateException("Mirror sync failed with exit code ${result.exitCode}"),
+            )
+        }
+    }
+
+    companion object {
+        fun writeAptSourcesFiles(rootfsDir: File, mirrorUrl: String) {
+            val sourcesDir = File(rootfsDir, "etc/apt/sources.list.d").apply { mkdirs() }
+            val ubuntuSources = File(sourcesDir, "ubuntu.sources")
+            ubuntuSources.writeText(MirrorConfigGenerator.generateDeb822UbuntuSources(mirrorUrl))
+
+            val legacySources = File(rootfsDir, "etc/apt/sources.list")
+            legacySources.parentFile?.mkdirs()
+            legacySources.writeText(MirrorConfigGenerator.generateLegacySourcesList(mirrorUrl))
+        }
+    }
+}
