@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,11 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.msls1441.agyclibox.ui.theme.AgySemanticColors
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Surface
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 sealed class MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock()
@@ -355,7 +349,7 @@ fun buildMarkdownInlineText(
 }
 
 /**
- * Native Compose Markdown reader styled seamlessly with Miuix dark/light surfaces.
+ * Clean, standard Markdown document viewer (no Miuix chrome), matching classic editor themes.
  */
 @Composable
 fun MarkdownReaderView(
@@ -366,35 +360,46 @@ fun MarkdownReaderView(
 ) {
     val context = LocalContext.current
     val blocks = remember(markdown) { MarkdownParser.parseBlocks(markdown) }
-    val primary = MiuixTheme.colorScheme.primary
-    val onSurface = MiuixTheme.colorScheme.onSurface
-    val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val codeBg = if (isDark) Color(0xFF1F242D) else Color(0xFFF0F3F8)
-    val inlineCodeBg = if (isDark) Color(0xFF2B3240) else Color(0xFFE7ECF4)
-    val inlineCodeFg = if (isDark) Color(0xFFE5C07B) else Color(0xFFAD1457)
+
+    val pageBg = if (isDark) Color(0xFF181C22) else Color(0xFFFFFFFF)
+    val textColor = if (isDark) Color(0xFFE2E7F0) else Color(0xFF1F2328)
+    val mutedColor = if (isDark) Color(0xFF8B94A6) else Color(0xFF656D76)
+    val accentColor = if (isDark) Color(0xFF58A6FF) else Color(0xFF0969DA)
+    val dividerColor = if (isDark) Color(0xFF2E3542) else Color(0xFFD8DEE4)
+    val quoteBg = if (isDark) Color(0xFF1E242E) else Color(0xFFF6F8FA)
+    val codeBg = if (isDark) Color(0xFF13171D) else Color(0xFFF6F8FA)
+    val codeHeaderBg = if (isDark) Color(0xFF202631) else Color(0xFFEBEEF3)
+    val inlineCodeBg = if (isDark) Color(0xFF2B3240) else Color(0xFFEFF1F3)
+    val inlineCodeFg = if (isDark) Color(0xFFE5C07B) else Color(0xFFCF222E)
+    val checkGreen = if (isDark) Color(0xFF3FB950) else Color(0xFF1A7F37)
+
     val baseBodyStyle = TextStyle(
         fontSize = fontSizeSp.sp,
-        lineHeight = (fontSizeSp * 1.55f).sp,
-        color = onSurface,
+        lineHeight = (fontSizeSp * 1.58f).sp,
+        color = textColor,
     )
 
     if (blocks.isEmpty()) {
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .background(pageBg)
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
+            BasicText(
                 text = "(空 Markdown 文档)",
-                fontSize = 14.sp,
-                color = muted,
+                style = TextStyle(fontSize = 14.sp, color = mutedColor),
             )
         }
         return
     }
 
-    SelectionContainer(modifier = modifier.fillMaxSize()) {
+    SelectionContainer(
+        modifier = modifier
+            .fillMaxSize()
+            .background(pageBg),
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -404,8 +409,8 @@ fun MarkdownReaderView(
                 when (block) {
                     is MarkdownBlock.Heading -> {
                         val sizeSp = when (block.level) {
-                            1 -> (fontSizeSp + 9).sp
-                            2 -> (fontSizeSp + 6).sp
+                            1 -> (fontSizeSp + 8).sp
+                            2 -> (fontSizeSp + 5).sp
                             3 -> (fontSizeSp + 3).sp
                             4 -> (fontSizeSp + 1).sp
                             else -> fontSizeSp.sp
@@ -414,26 +419,31 @@ fun MarkdownReaderView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = if (block.level <= 2) 6.dp else 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             BasicText(
-                                text = buildMarkdownInlineText(block.text, primary, inlineCodeBg, inlineCodeFg),
+                                text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
                                 style = TextStyle(
                                     fontSize = sizeSp,
                                     fontWeight = FontWeight.Bold,
-                                    lineHeight = (sizeSp.value * 1.32f).sp,
-                                    color = onSurface,
+                                    lineHeight = (sizeSp.value * 1.3f).sp,
+                                    color = textColor,
                                 ),
                             )
                             if (block.level <= 2) {
-                                HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(dividerColor),
+                                )
                             }
                         }
                     }
 
                     is MarkdownBlock.Paragraph -> {
                         BasicText(
-                            text = buildMarkdownInlineText(block.text, primary, inlineCodeBg, inlineCodeFg),
+                            text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
                             style = baseBodyStyle,
                         )
                     }
@@ -446,14 +456,16 @@ fun MarkdownReaderView(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
-                            Text(
+                            BasicText(
                                 text = "•",
-                                fontSize = fontSizeSp.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primary,
+                                style = TextStyle(
+                                    fontSize = fontSizeSp.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                ),
                             )
                             BasicText(
-                                text = buildMarkdownInlineText(block.text, primary, inlineCodeBg, inlineCodeFg),
+                                text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
                                 style = baseBodyStyle,
                                 modifier = Modifier.weight(1f),
                             )
@@ -468,14 +480,16 @@ fun MarkdownReaderView(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
-                            Text(
+                            BasicText(
                                 text = "${block.number}.",
-                                fontSize = fontSizeSp.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = primary,
+                                style = TextStyle(
+                                    fontSize = fontSizeSp.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentColor,
+                                ),
                             )
                             BasicText(
-                                text = buildMarkdownInlineText(block.text, primary, inlineCodeBg, inlineCodeFg),
+                                text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
                                 style = baseBodyStyle,
                                 modifier = Modifier.weight(1f),
                             )
@@ -483,7 +497,6 @@ fun MarkdownReaderView(
                     }
 
                     is MarkdownBlock.TaskItem -> {
-                        val running = AgySemanticColors.runningColor()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -494,28 +507,30 @@ fun MarkdownReaderView(
                             Box(
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(if (block.checked) running else Color.Transparent)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (block.checked) checkGreen else Color.Transparent)
                                     .border(
                                         width = 1.25.dp,
-                                        color = if (block.checked) running else muted,
-                                        shape = RoundedCornerShape(4.dp),
+                                        color = if (block.checked) checkGreen else mutedColor,
+                                        shape = RoundedCornerShape(3.dp),
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (block.checked) {
-                                    Text(
+                                    BasicText(
                                         text = "✓",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
+                                        style = TextStyle(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                        ),
                                     )
                                 }
                             }
                             BasicText(
-                                text = buildMarkdownInlineText(block.text, primary, inlineCodeBg, inlineCodeFg),
+                                text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
                                 style = baseBodyStyle.copy(
-                                    color = if (block.checked) muted else onSurface,
+                                    color = if (block.checked) mutedColor else textColor,
                                     textDecoration = if (block.checked) TextDecoration.LineThrough else null,
                                 ),
                                 modifier = Modifier.weight(1f),
@@ -527,21 +542,20 @@ fun MarkdownReaderView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MiuixTheme.colorScheme.surfaceContainer)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(quoteBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(primary),
+                                    .height(20.dp)
+                                    .background(accentColor),
                             )
                             BasicText(
-                                text = buildMarkdownInlineText(block.text, primary, inlineCodeBg, inlineCodeFg),
-                                style = baseBodyStyle.copy(color = muted),
+                                text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
+                                style = baseBodyStyle.copy(color = mutedColor),
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -559,122 +573,120 @@ fun MarkdownReaderView(
                                 isDark = isDark,
                             )
                         }
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = codeBg,
-                            border = BorderStroke(
-                                0.5.dp,
-                                MiuixTheme.colorScheme.outline.copy(alpha = 0.25f),
-                            ),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.75.dp, dividerColor, RoundedCornerShape(8.dp))
+                                .background(codeBg),
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f))
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = block.language.ifBlank { "code" },
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(codeHeaderBg)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicText(
+                                    text = block.language.ifBlank { "code" },
+                                    style = TextStyle(
                                         fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Medium,
-                                        color = muted,
-                                    )
-                                    Text(
-                                        text = "复制代码",
+                                        color = mutedColor,
+                                    ),
+                                )
+                                BasicText(
+                                    text = "复制",
+                                    style = TextStyle(
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primary,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                cm?.setPrimaryClip(ClipData.newPlainText("Code Block", block.code))
-                                                Toast.makeText(context, "已复制代码块", Toast.LENGTH_SHORT).show()
-                                            }
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                                Box(
+                                        fontWeight = FontWeight.Medium,
+                                        color = accentColor,
+                                    ),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(12.dp),
-                                ) {
-                                    BasicText(
-                                        text = highlighted,
-                                        style = TextStyle(
-                                            fontSize = (fontSizeSp - 1).coerceAtLeast(10).sp,
-                                            lineHeight = ((fontSizeSp - 1).coerceAtLeast(10) * 1.45f).sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = onSurface,
-                                        ),
-                                    )
-                                }
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Code Block", block.code))
+                                            Toast.makeText(context, "已复制代码块", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(10.dp),
+                            ) {
+                                BasicText(
+                                    text = highlighted,
+                                    style = TextStyle(
+                                        fontSize = (fontSizeSp - 1).coerceAtLeast(10).sp,
+                                        lineHeight = ((fontSizeSp - 1).coerceAtLeast(10) * 1.45f).sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = textColor,
+                                    ),
+                                )
                             }
                         }
                     }
 
                     is MarkdownBlock.Table -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(0.75.dp, dividerColor, RoundedCornerShape(6.dp))
+                                .horizontalScroll(rememberScrollState()),
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                    .background(codeHeaderBg)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .background(primary.copy(alpha = 0.12f))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                ) {
-                                    block.headers.forEach { cell ->
-                                        Text(
-                                            text = cell,
+                                block.headers.forEach { cell ->
+                                    BasicText(
+                                        text = cell,
+                                        style = TextStyle(
                                             fontSize = (fontSizeSp - 1).coerceAtLeast(11).sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = onSurface,
+                                            color = textColor,
+                                        ),
+                                        modifier = Modifier.width(120.dp),
+                                    )
+                                }
+                            }
+                            block.rows.forEachIndexed { rIdx, row ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.75.dp)
+                                        .background(dividerColor),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .background(if (rIdx % 2 == 1) quoteBg else pageBg)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    val cols = maxOf(block.headers.size, row.size)
+                                    for (c in 0 until cols) {
+                                        BasicText(
+                                            text = buildMarkdownInlineText(
+                                                row.getOrElse(c) { "" },
+                                                accentColor,
+                                                inlineCodeBg,
+                                                inlineCodeFg,
+                                            ),
+                                            style = TextStyle(
+                                                fontSize = (fontSizeSp - 1).coerceAtLeast(11).sp,
+                                                lineHeight = (fontSizeSp * 1.35f).sp,
+                                                color = textColor,
+                                            ),
                                             modifier = Modifier.width(120.dp),
                                         )
-                                    }
-                                }
-                                block.rows.forEachIndexed { rIdx, row ->
-                                    HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
-                                    Row(
-                                        modifier = Modifier
-                                            .background(
-                                                if (rIdx % 2 == 1) MiuixTheme.colorScheme.surface.copy(alpha = 0.45f)
-                                                else Color.Transparent,
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    ) {
-                                        val cols = maxOf(block.headers.size, row.size)
-                                        for (c in 0 until cols) {
-                                            BasicText(
-                                                text = buildMarkdownInlineText(
-                                                    row.getOrElse(c) { "" },
-                                                    primary,
-                                                    inlineCodeBg,
-                                                    inlineCodeFg,
-                                                ),
-                                                style = TextStyle(
-                                                    fontSize = (fontSizeSp - 1).coerceAtLeast(11).sp,
-                                                    lineHeight = (fontSizeSp * 1.35f).sp,
-                                                    color = onSurface,
-                                                ),
-                                                modifier = Modifier.width(120.dp),
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -682,14 +694,17 @@ fun MarkdownReaderView(
                     }
 
                     is MarkdownBlock.HorizontalRule -> {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 6.dp),
-                            color = MiuixTheme.colorScheme.dividerLine,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
+                                .height(1.dp)
+                                .background(dividerColor),
                         )
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.height(24.dp)) }
+            item { Spacer(modifier = Modifier.height(20.dp)) }
         }
     }
 }

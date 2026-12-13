@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -1016,6 +1017,7 @@ fun ContainerFileBrowserScreen(
         }
 
         // Full-screen MT-style code viewer & editor overlay with smooth HyperOS slide transition
+        val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
         AnimatedVisibility(
             visible = activeEditor != null,
             enter = slideInHorizontally(animationSpec = tween(240)) { it / 2 } + fadeIn(tween(200)),
@@ -1025,6 +1027,7 @@ fun ContainerFileBrowserScreen(
             if (session != null) {
                 CodeTextEditorOverlay(
                     session = session,
+                    isDark = isDarkTheme,
                     onSave = { updatedContent ->
                         val res = ContainerFileManager.writeTextFile(
                             context = context,

@@ -9,8 +9,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -33,10 +34,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,7 +58,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
@@ -69,33 +72,14 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.msls1441.agyclibox.engine.ContainerFileEntry
 import com.msls1441.agyclibox.model.ContainerConfig
-import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.formatBytes
-import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.Surface
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 import kotlin.math.roundToInt
 
 data class CodeEditorSession(
@@ -129,17 +113,82 @@ private val QUICK_CODE_SYMBOLS = listOf(
     "*" to "*",
 )
 
+private data class EditorChromePalette(
+    val toolbarBg: Color,
+    val toolbarText: Color,
+    val toolbarSubtext: Color,
+    val editorBg: Color,
+    val editorText: Color,
+    val gutterBg: Color,
+    val gutterSeparator: Color,
+    val gutterNumNormal: Color,
+    val gutterNumActive: Color,
+    val currentLineBg: Color,
+    val divider: Color,
+    val accent: Color,
+    val accentSuccess: Color,
+    val warningBg: Color,
+    val warningText: Color,
+    val panelBg: Color,
+    val chipBg: Color,
+    val dialogBg: Color,
+)
+
+private fun editorPalette(isDark: Boolean): EditorChromePalette = if (isDark) {
+    EditorChromePalette(
+        toolbarBg = Color(0xFF1F242D),
+        toolbarText = Color(0xFFE6EDF3),
+        toolbarSubtext = Color(0xFF8B949E),
+        editorBg = Color(0xFF161A20),
+        editorText = Color(0xFFE2E8F0),
+        gutterBg = Color(0xFF1C212A),
+        gutterSeparator = Color(0xFF3A4454),
+        gutterNumNormal = Color(0xFF6E788A),
+        gutterNumActive = Color(0xFF60A5FA),
+        currentLineBg = Color(0x1F3B82F6),
+        divider = Color(0xFF2D3440),
+        accent = Color(0xFF58A6FF),
+        accentSuccess = Color(0xFF3FB950),
+        warningBg = Color(0x29D29922),
+        warningText = Color(0xFFE3B341),
+        panelBg = Color(0xFF1E232B),
+        chipBg = Color(0xFF28303D),
+        dialogBg = Color(0xFF222730),
+    )
+} else {
+    EditorChromePalette(
+        toolbarBg = Color(0xFFF3F5F8),
+        toolbarText = Color(0xFF1F2328),
+        toolbarSubtext = Color(0xFF656D76),
+        editorBg = Color(0xFFFFFFFF),
+        editorText = Color(0xFF1F2328),
+        gutterBg = Color(0xFFF6F8FA),
+        gutterSeparator = Color(0xFFC8D1DC),
+        gutterNumNormal = Color(0xFF8C959F),
+        gutterNumActive = Color(0xFF0969DA),
+        currentLineBg = Color(0x140969DA),
+        divider = Color(0xFFD8DEE4),
+        accent = Color(0xFF0969DA),
+        accentSuccess = Color(0xFF1A7F37),
+        warningBg = Color(0x24D97706),
+        warningText = Color(0xFFB45309),
+        panelBg = Color(0xFFF3F5F8),
+        chipBg = Color(0xFFE6EAF0),
+        dialogBg = Color(0xFFFFFFFF),
+    )
+}
+
 /**
- * MT Manager-inspired full-screen code viewer & editor keeping Miuix visual language:
- * - Markdown files open in rendered reading mode; switching to Edit mode turns off Markdown
- *   rendering and enters pure syntax-highlighted source editing.
- * - Line-number gutter synchronized pixel-accurately via [TextLayoutResult], current-line highlight,
- *   multi-language syntax highlighting, find & replace, undo/redo history, word-wrap toggle,
- *   go-to-line jump, font size controls, and quick programming symbol bar.
+ * Clean MT Manager-style full-screen text viewer & code editor (independent of Miuix chrome):
+ * - Compact IDE top toolbar with Save / Undo / Redo / Find / overflow DropdownMenu (no big bottom buttons).
+ * - Markdown files open in full-screen rendered viewer with Edit & actions in top-right menu;
+ *   switching to Edit mode disables Markdown rendering and enters raw syntax-highlighted editing.
+ * - Tight, baseline-aligned line-number gutter separated by a crisp 1.dp vertical rule.
  */
 @Composable
 fun CodeTextEditorOverlay(
     session: CodeEditorSession,
+    isDark: Boolean,
     onSave: suspend (String) -> Result<ContainerFileEntry>,
     onInsertPath: () -> Unit,
     onOpenExternal: () -> Unit,
@@ -149,13 +198,13 @@ fun CodeTextEditorOverlay(
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val palette = remember(isDark) { editorPalette(isDark) }
 
     val isMarkdownFile = remember(session.entry.name) {
         CodeSyntaxHighlighter.isMarkdownFile(session.entry.name)
     }
 
-    // Markdown opens in rendered reader mode by default; entering edit mode disables MD rendering.
+    // Markdown opens in rendered reading view by default; Edit mode turns off MD rendering.
     var isMarkdownPreviewMode by remember(session.entry.guestPath) {
         mutableStateOf(isMarkdownFile)
     }
@@ -171,7 +220,7 @@ fun CodeTextEditorOverlay(
     val undoStack = remember(session.entry.guestPath) { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember(session.entry.guestPath) { mutableStateListOf<TextFieldValue>() }
 
-    // Editor view settings (MT Manager essentials)
+    // Editor view settings
     var selectedLanguage by remember(session.entry.guestPath) { mutableStateOf(CodeLanguage.AUTO) }
     var showLineNumbers by remember { mutableStateOf(true) }
     var wordWrap by remember { mutableStateOf(true) }
@@ -184,18 +233,19 @@ fun CodeTextEditorOverlay(
     var findIgnoreCase by remember { mutableStateOf(true) }
     var activeMatchIndex by remember { mutableIntStateOf(-1) }
 
-    // Dialog states
+    // Menu & dialog states
     var isSaving by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
     var showGoToLineDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
-    // Scroll & layout tracking for accurate line-number gutter + jump-to-line
+    // Scroll & layout tracking for exact baseline-aligned gutter + jump-to-line
     val vScrollState = rememberScrollState()
     val hScrollState = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var editorViewportHeightPx by remember { mutableIntStateOf(0) }
+    var codeContentHeightPx by remember { mutableIntStateOf(0) }
 
     val effectiveLanguage = remember(session.entry.name, selectedLanguage) {
         CodeSyntaxHighlighter.resolveLanguage(session.entry.name, selectedLanguage)
@@ -249,9 +299,24 @@ fun CodeTextEditorOverlay(
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
     }
 
+    fun saveDocument(closeAfter: Boolean = false) {
+        if (session.truncated || isSaving) return
+        scope.launch {
+            isSaving = true
+            onSave(fieldValue.text).onSuccess {
+                savedBaseline = fieldValue.text
+                Toast.makeText(context, "已保存 ${session.entry.name}", Toast.LENGTH_SHORT).show()
+                if (closeAfter) onClose()
+            }.onFailure { err ->
+                Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
+            }
+            isSaving = false
+        }
+    }
+
     fun scrollToOffset(offset: Int) {
         val layout = textLayoutResult ?: return
-        val clamped = offset.coerceIn(0, fieldValue.text.length)
+        val clamped = offset.coerceIn(0, layout.layoutInput.text.length)
         val visualLine = runCatching { layout.getLineForOffset(clamped) }.getOrNull() ?: return
         val targetY = (layout.getLineTop(visualLine) - editorViewportHeightPx * 0.3f)
             .roundToInt()
@@ -289,8 +354,7 @@ fun CodeTextEditorOverlay(
             append(snippet)
             append(text, end, text.length)
         }
-        val nextCursor = start + snippet.length
-        applyTextMutation(TextFieldValue(updated, TextRange(nextCursor)))
+        applyTextMutation(TextFieldValue(updated, TextRange(start + snippet.length)))
     }
 
     fun requestClose() {
@@ -302,10 +366,10 @@ fun CodeTextEditorOverlay(
     }
 
     BackHandler(enabled = true) {
-        if (showFindBar) {
-            showFindBar = false
-        } else {
-            requestClose()
+        when {
+            showOverflowMenu -> showOverflowMenu = false
+            showFindBar -> showFindBar = false
+            else -> requestClose()
         }
     }
 
@@ -327,800 +391,768 @@ fun CodeTextEditorOverlay(
 
     val syntaxVisualTransformation = remember(highlightedText) {
         VisualTransformation { original ->
-            val styled = if (original.text == highlightedText.text) {
-                highlightedText
-            } else {
-                original
-            }
+            val styled = if (original.text == highlightedText.text) highlightedText else original
             TransformedText(styled, OffsetMapping.Identity)
         }
     }
 
-    val primary = MiuixTheme.colorScheme.primary
-    val editorBg = if (isDark) Color(0xFF14181F) else Color(0xFFFAFBFD)
-    val gutterBg = if (isDark) Color(0xFF1B202A) else Color(0xFFF0F3F8)
-    val gutterDividerColor = if (isDark) Color(0xFF2C3442) else Color(0xFFDCE2EC)
-    val currentLineBg = if (isDark) Color(0x223B82F6) else Color(0x142563EB)
-    val gutterTextNormal = if (isDark) Color(0xFF6B7588) else Color(0xFF8C96A8)
-    val gutterTextActive = primary
-
-    Scaffold(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.surface),
-        topBar = {
-            SmallTopAppBar(
-                title = if (dirty) "${session.entry.name} *" else session.entry.name,
-                subtitle = when {
-                    isMarkdownFile && isMarkdownPreviewMode ->
-                        "Markdown 阅读 · ${formatBytes(session.totalBytes)}"
-                    session.truncated ->
-                        "${effectiveLanguage.displayName} · 只读预览 (${formatBytes(session.totalBytes)})"
-                    else ->
-                        "${effectiveLanguage.displayName} · $lineCount 行"
-                },
-                navigationIcon = {
-                    IconButton(onClick = ::requestClose) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = "关闭编辑器",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-                actions = {
-                    if (isMarkdownFile) {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(primary.copy(alpha = 0.14f))
-                                .clickable {
-                                    isMarkdownPreviewMode = !isMarkdownPreviewMode
-                                    if (isMarkdownPreviewMode) showFindBar = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                text = if (isMarkdownPreviewMode) "编辑" else "预览",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = primary,
-                            )
-                        }
-                    }
-
-                    if (!isMarkdownPreviewMode && !session.truncated) {
-                        CompactTopAction(
-                            label = "↶",
-                            enabled = undoStack.isNotEmpty(),
-                            onClick = ::performUndo,
-                        )
-                        CompactTopAction(
-                            label = "↷",
-                            enabled = redoStack.isNotEmpty(),
-                            onClick = ::performRedo,
-                        )
-                    }
-
-                    if (!isMarkdownPreviewMode) {
-                        CompactTopAction(
-                            label = "查",
-                            enabled = true,
-                            active = showFindBar,
-                            onClick = { showFindBar = !showFindBar },
-                        )
-                    }
-
-                    IconButton(onClick = { showMoreMenu = true }) {
-                        Icon(
-                            imageVector = MiuixIcons.More,
-                            contentDescription = "更多选项",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-            )
-        },
-        containerColor = MiuixTheme.colorScheme.surface,
-    ) { innerPadding ->
-        Column(
+            .background(palette.editorBg)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.ime),
+    ) {
+        // Compact MT Manager-style Top Toolbar
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .windowInsetsPadding(WindowInsets.ime),
+                .fillMaxWidth()
+                .background(palette.toolbarBg)
+                .statusBarsPadding()
+                .height(48.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (session.truncated) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AgySemanticColors.warningColor().copy(alpha = 0.14f))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = "文件超过 512 KB（共 ${formatBytes(session.totalBytes)}），当前为只读预览；可用外部应用打开完整文件。",
-                        fontSize = 11.sp,
-                        color = AgySemanticColors.warningColor(),
-                    )
-                }
-            }
+            ToolbarIconBtn(
+                label = "←",
+                textColor = palette.toolbarText,
+                onClick = ::requestClose,
+            )
 
-            // MT-style Find & Replace Bar
-            AnimatedVisibility(
-                visible = showFindBar && !isMarkdownPreviewMode,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                FindAndReplaceBar(
-                    findQuery = findQuery,
-                    onFindQueryChange = { findQuery = it },
-                    replaceQuery = replaceQuery,
-                    onReplaceQueryChange = { replaceQuery = it },
-                    ignoreCase = findIgnoreCase,
-                    onToggleIgnoreCase = { findIgnoreCase = !findIgnoreCase },
-                    matchCount = searchMatches.size,
-                    activeIndex = activeMatchIndex,
-                    readOnly = session.truncated,
-                    onPrev = { jumpToMatch(activeMatchIndex - 1) },
-                    onNext = { jumpToMatch(activeMatchIndex + 1) },
-                    onReplaceOne = {
-                        if (activeMatchIndex in searchMatches.indices) {
-                            val range = searchMatches[activeMatchIndex]
-                            val text = fieldValue.text
-                            val updated = buildString(text.length) {
-                                append(text, 0, range.first)
-                                append(replaceQuery)
-                                append(text, range.last + 1, text.length)
-                            }
-                            applyTextMutation(
-                                TextFieldValue(updated, TextRange(range.first + replaceQuery.length)),
-                            )
-                        }
-                    },
-                    onReplaceAll = {
-                        val (updated, count) = CodeSyntaxHighlighter.replaceAllMatches(
-                            text = fieldValue.text,
-                            query = findQuery,
-                            replacement = replaceQuery,
-                            ignoreCase = findIgnoreCase,
-                        )
-                        if (count > 0) {
-                            applyTextMutation(TextFieldValue(updated, TextRange(0)))
-                            Toast.makeText(context, "已替换 $count 处", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "未找到可替换内容", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onClose = { showFindBar = false },
-                )
-            }
-
-            // Main Viewer / Editor Surface
-            if (isMarkdownFile && isMarkdownPreviewMode) {
-                MarkdownReaderView(
-                    markdown = fieldValue.text,
-                    fontSizeSp = (fontSizeSp + 1).coerceIn(12, 20),
-                    isDark = isDark,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(MiuixTheme.colorScheme.surface),
-                )
-            } else {
-                val gutterDigits = maxOf(3, lineCount.toString().length)
-                val gutterWidthDp = (gutterDigits * 9 + 18).dp
-                val lineHeightSp = (fontSizeSp * 1.48f).sp
-                val topPadPx = with(density) { 10.dp.toPx() }
-                val gutterTextSizePx = with(density) { (fontSizeSp - 1.5f).coerceAtLeast(9f).sp.toPx() }
-
-                val gutterPaint = remember(gutterTextSizePx) {
-                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        typeface = Typeface.MONOSPACE
-                        textSize = gutterTextSizePx
-                        textAlign = Paint.Align.RIGHT
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(editorBg)
-                        .onSizeChanged { editorViewportHeightPx = it.height }
-                        .verticalScroll(vScrollState),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 420.dp),
-                    ) {
-                        // Left Line-Number Gutter (Canvas-drawn for instant 60fps performance)
-                        if (showLineNumbers) {
-                            val totalContentHeightDp = with(density) {
-                                val layoutH = textLayoutResult?.size?.height ?: 0
-                                val minH = (lineCount * fontSizeSp * 1.48f * density.density).roundToInt()
-                                (maxOf(layoutH, minH) + (topPadPx * 2).roundToInt()).toDp()
-                            }
-                            Spacer(
-                                modifier = Modifier
-                                    .width(gutterWidthDp)
-                                    .heightIn(min = totalContentHeightDp)
-                                    .background(gutterBg)
-                                    .drawBehind {
-                                        val layout = textLayoutResult
-                                        val scrollTop = vScrollState.value.toFloat()
-                                        val visibleBottom = scrollTop + editorViewportHeightPx.coerceAtLeast(1200)
-                                        val rightPad = 7.dp.toPx()
-                                        val fallbackStep = (fontSizeSp * 1.48f).sp.toPx()
-
-                                        // Right divider edge of gutter
-                                        drawLine(
-                                            color = gutterDividerColor,
-                                            start = Offset(size.width - 0.5.dp.toPx(), 0f),
-                                            end = Offset(size.width - 0.5.dp.toPx(), size.height),
-                                            strokeWidth = 0.75.dp.toPx(),
-                                        )
-
-                                        val fm = gutterPaint.fontMetrics
-                                        val textHalfAdjust = -(fm.ascent + fm.descent) / 2f
-
-                                        for (lineIdx in lineStarts.indices) {
-                                            val lineTop: Float
-                                            val lineBottom: Float
-                                            val vLine = if (layout != null && lineStarts[lineIdx] <= layout.layoutInput.text.length) {
-                                                runCatching { layout.getLineForOffset(lineStarts[lineIdx]) }.getOrNull()
-                                            } else {
-                                                null
-                                            }
-                                            if (layout != null && vLine != null) {
-                                                lineTop = topPadPx + layout.getLineTop(vLine)
-                                                lineBottom = topPadPx + layout.getLineBottom(vLine)
-                                            } else {
-                                                lineTop = topPadPx + lineIdx * fallbackStep
-                                                lineBottom = lineTop + fallbackStep
-                                            }
-                                            if (lineBottom < scrollTop - 80f) continue
-                                            if (lineTop > visibleBottom + 80f) break
-
-                                            val isCurrent = (lineIdx + 1) == cursorLine
-                                            if (isCurrent) {
-                                                drawRect(
-                                                    color = currentLineBg,
-                                                    topLeft = Offset(0f, lineTop),
-                                                    size = Size(size.width, (lineBottom - lineTop).coerceAtLeast(1f)),
-                                                )
-                                            }
-                                            gutterPaint.color = if (isCurrent) {
-                                                gutterTextActive.toArgb()
-                                            } else {
-                                                gutterTextNormal.toArgb()
-                                            }
-                                            gutterPaint.isFakeBoldText = isCurrent
-                                            val centerY = (lineTop + lineBottom) / 2f + textHalfAdjust
-                                            drawContext.canvas.nativeCanvas.drawText(
-                                                (lineIdx + 1).toString(),
-                                                size.width - rightPad,
-                                                centerY,
-                                                gutterPaint,
-                                            )
-                                        }
-                                    },
-                            )
-                        }
-
-                        // Code Editing Area
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(
-                                    if (!wordWrap) Modifier.horizontalScroll(hScrollState)
-                                    else Modifier,
-                                )
-                                .drawBehind {
-                                    // Subtle current-line highlight band across editor width
-                                    val layout = textLayoutResult ?: return@drawBehind
-                                    val sel = fieldValue.selection.start.coerceIn(0, layout.layoutInput.text.length)
-                                    val vLine = runCatching { layout.getLineForOffset(sel) }.getOrNull() ?: return@drawBehind
-                                    val top = topPadPx + layout.getLineTop(vLine)
-                                    val bottom = topPadPx + layout.getLineBottom(vLine)
-                                    drawRect(
-                                        color = currentLineBg,
-                                        topLeft = Offset(0f, top),
-                                        size = Size(size.width, (bottom - top).coerceAtLeast(1f)),
-                                    )
-                                }
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                        ) {
-                            if (fieldValue.text.isEmpty()) {
-                                Text(
-                                    text = if (session.truncated) "(空文件)" else "在此输入代码或文本...",
-                                    fontSize = fontSizeSp.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                            }
-                            BasicTextField(
-                                value = fieldValue,
-                                onValueChange = { next ->
-                                    if (session.truncated) {
-                                        fieldValue = fieldValue.copy(selection = next.selection)
-                                    } else {
-                                        applyTextMutation(next, pushUndo = next.text != fieldValue.text)
-                                    }
-                                },
-                                readOnly = session.truncated,
-                                textStyle = TextStyle(
-                                    fontSize = fontSizeSp.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    lineHeight = lineHeightSp,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(primary),
-                                visualTransformation = syntaxVisualTransformation,
-                                onTextLayout = { textLayoutResult = it },
-                                modifier = Modifier
-                                    .then(
-                                        if (wordWrap) Modifier.fillMaxWidth()
-                                        else Modifier.widthIn(min = 340.dp),
-                                    )
-                                    .heightIn(min = 380.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Quick Programming Symbol Strip (Edit Mode)
-            if (!isMarkdownPreviewMode && !session.truncated) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MiuixTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        QUICK_CODE_SYMBOLS.forEach { (label, insertText) ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(MiuixTheme.colorScheme.surface)
-                                    .clickable { insertAtCursor(insertText) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Bottom Status & Primary Actions Bar
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.98f),
-                border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    if (!isMarkdownPreviewMode) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showGoToLineDialog = true }
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "行 $cursorLine, 列 $cursorCol · 共 $lineCount 行",
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                            Text(
-                                text = "UTF-8 · $lineEndingLabel · ${effectiveLanguage.displayName}",
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = primary,
-                            )
-                        }
-                        HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.5f))
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            text = "填入路径",
-                            onClick = onInsertPath,
-                            modifier = Modifier.weight(1f),
-                        )
-                        when {
-                            isMarkdownFile && isMarkdownPreviewMode && !session.truncated -> {
-                                Button(
-                                    onClick = { isMarkdownPreviewMode = false },
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.weight(1.4f),
-                                ) {
-                                    Text("编辑源码", style = MiuixTheme.textStyles.button)
-                                }
-                            }
-                            !session.truncated -> {
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            isSaving = true
-                                            onSave(fieldValue.text).onSuccess {
-                                                savedBaseline = fieldValue.text
-                                                Toast.makeText(
-                                                    context,
-                                                    "已保存 ${session.entry.name}",
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }.onFailure { err ->
-                                                Toast.makeText(
-                                                    context,
-                                                    "保存失败：${err.message}",
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
-                                            }
-                                            isSaving = false
-                                        }
-                                    },
-                                    enabled = dirty && !isSaving,
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.weight(1.4f),
-                                ) {
-                                    Text(
-                                        text = if (isSaving) "保存中..." else if (dirty) "保存修改" else "已保存",
-                                        style = MiuixTheme.textStyles.button,
-                                    )
-                                }
-                            }
-                            else -> {
-                                Button(
-                                    onClick = onOpenExternal,
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.weight(1.4f),
-                                ) {
-                                    Text("外部应用打开", style = MiuixTheme.textStyles.button)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Editor Options & Tools Menu Dialog
-    if (showMoreMenu) {
-        WindowDialog(
-            show = true,
-            title = "编辑器选项与工具",
-            summary = session.entry.guestPath,
-            onDismissRequest = { showMoreMenu = false },
-        ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
             ) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    if (!isMarkdownPreviewMode) {
-                        ArrowPreference(
-                            title = "查找与替换",
-                            summary = "在当前文档中搜索并替换文本",
+                BasicText(
+                    text = if (dirty) "${session.entry.name} *" else session.entry.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.toolbarText,
+                    ),
+                )
+                BasicText(
+                    text = when {
+                        isMarkdownFile && isMarkdownPreviewMode ->
+                            "Markdown · ${formatBytes(session.totalBytes)}"
+                        session.truncated ->
+                            "${effectiveLanguage.displayName} · 只读 (${formatBytes(session.totalBytes)})"
+                        else ->
+                            "${effectiveLanguage.displayName} · $lineCount 行"
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.toolbarSubtext,
+                    ),
+                )
+            }
+
+            if (isMarkdownFile) {
+                ToolbarTextBtn(
+                    label = if (isMarkdownPreviewMode) "编辑" else "预览",
+                    color = palette.accent,
+                    bg = palette.accent.copy(alpha = 0.14f),
+                    onClick = {
+                        isMarkdownPreviewMode = !isMarkdownPreviewMode
+                        if (isMarkdownPreviewMode) showFindBar = false
+                    },
+                )
+            }
+
+            if (!isMarkdownPreviewMode && !session.truncated) {
+                ToolbarIconBtn(
+                    label = "↶",
+                    textColor = if (undoStack.isNotEmpty()) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.35f),
+                    enabled = undoStack.isNotEmpty(),
+                    onClick = ::performUndo,
+                )
+                ToolbarIconBtn(
+                    label = "↷",
+                    textColor = if (redoStack.isNotEmpty()) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.35f),
+                    enabled = redoStack.isNotEmpty(),
+                    onClick = ::performRedo,
+                )
+                ToolbarTextBtn(
+                    label = if (isSaving) "..." else "保存",
+                    color = if (dirty) Color.White else palette.toolbarSubtext.copy(alpha = 0.55f),
+                    bg = if (dirty) palette.accent else Color.Transparent,
+                    enabled = dirty && !isSaving,
+                    onClick = { saveDocument(closeAfter = false) },
+                )
+            }
+
+            if (!isMarkdownPreviewMode) {
+                ToolbarIconBtn(
+                    label = "查",
+                    textColor = if (showFindBar) palette.accent else palette.toolbarText,
+                    onClick = { showFindBar = !showFindBar },
+                )
+            }
+
+            // Overflow menu anchored cleanly to top-right ⋮
+            Box {
+                ToolbarIconBtn(
+                    label = "⋮",
+                    textColor = palette.toolbarText,
+                    onClick = { showOverflowMenu = true },
+                )
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                    containerColor = palette.dialogBg,
+                ) {
+                    if (isMarkdownFile && isMarkdownPreviewMode && !session.truncated) {
+                        DropdownMenuItem(
+                            text = { Text("编辑源码", fontSize = 13.sp, color = palette.toolbarText) },
                             onClick = {
-                                showMoreMenu = false
+                                showOverflowMenu = false
+                                isMarkdownPreviewMode = false
+                            },
+                        )
+                    }
+                    if (!isMarkdownPreviewMode) {
+                        if (!session.truncated && dirty) {
+                            DropdownMenuItem(
+                                text = { Text("保存修改", fontSize = 13.sp, color = palette.accent, fontWeight = FontWeight.SemiBold) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    saveDocument(closeAfter = false)
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("查找与替换", fontSize = 13.sp, color = palette.toolbarText) },
+                            onClick = {
+                                showOverflowMenu = false
                                 showFindBar = true
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                        ArrowPreference(
-                            title = "跳转到指定行",
-                            summary = "当前第 $cursorLine 行 / 共 $lineCount 行",
+                        DropdownMenuItem(
+                            text = { Text("跳转到行 (共 $lineCount 行)", fontSize = 13.sp, color = palette.toolbarText) },
                             onClick = {
-                                showMoreMenu = false
+                                showOverflowMenu = false
                                 showGoToLineDialog = true
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                        ArrowPreference(
-                            title = "语法高亮语言",
-                            summary = if (selectedLanguage == CodeLanguage.AUTO) {
-                                "自动识别 (${effectiveLanguage.displayName})"
-                            } else {
-                                selectedLanguage.displayName
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (showLineNumbers) "✓ 显示行号" else "   显示行号",
+                                    fontSize = 13.sp,
+                                    color = palette.toolbarText,
+                                )
                             },
                             onClick = {
-                                showMoreMenu = false
+                                showLineNumbers = !showLineNumbers
+                                showOverflowMenu = false
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (wordWrap) "✓ 自动换行" else "   自动换行",
+                                    fontSize = 13.sp,
+                                    color = palette.toolbarText,
+                                )
+                            },
+                            onClick = {
+                                wordWrap = !wordWrap
+                                showOverflowMenu = false
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("语法高亮：${effectiveLanguage.displayName}", fontSize = 13.sp, color = palette.toolbarText) },
+                            onClick = {
+                                showOverflowMenu = false
                                 showLanguageDialog = true
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                        SwitchPreference(
-                            checked = showLineNumbers,
-                            onCheckedChange = { showLineNumbers = it },
-                            title = "显示行号",
-                            summary = "在左侧显示代码行号与当前行标记",
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                        SwitchPreference(
-                            checked = wordWrap,
-                            onCheckedChange = { wordWrap = it },
-                            title = "自动换行",
-                            summary = "关闭后支持横向滑动浏览长代码行",
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        HorizontalDivider(color = palette.divider)
                     }
-
-                    // Font size selector row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                text = "字体大小",
-                                fontSize = 14.sp,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "${fontSizeSp} sp",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactTopAction(
-                                label = "A-",
-                                enabled = fontSizeSp > 10,
-                                onClick = { fontSizeSp = (fontSizeSp - 1).coerceAtLeast(10) },
-                            )
-                            CompactTopAction(
-                                label = "A+",
-                                enabled = fontSizeSp < 22,
-                                onClick = { fontSizeSp = (fontSizeSp + 1).coerceAtMost(22) },
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                    ArrowPreference(
-                        title = "复制全部文本",
+                    DropdownMenuItem(
+                        text = { Text("放大字号 (${fontSizeSp}sp → ${(fontSizeSp + 1).coerceAtMost(22)}sp)", fontSize = 13.sp, color = palette.toolbarText) },
                         onClick = {
-                            showMoreMenu = false
-                            onCopyAll(fieldValue.text)
+                            fontSizeSp = (fontSizeSp + 1).coerceAtMost(22)
+                            showOverflowMenu = false
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                    ArrowPreference(
-                        title = "填入文件路径到终端",
-                        summary = session.entry.guestPath,
+                    DropdownMenuItem(
+                        text = { Text("缩小字号 (${fontSizeSp}sp → ${(fontSizeSp - 1).coerceAtLeast(10)}sp)", fontSize = 13.sp, color = palette.toolbarText) },
                         onClick = {
-                            showMoreMenu = false
+                            fontSizeSp = (fontSizeSp - 1).coerceAtLeast(10)
+                            showOverflowMenu = false
+                        },
+                    )
+                    HorizontalDivider(color = palette.divider)
+                    DropdownMenuItem(
+                        text = { Text("填入路径到终端", fontSize = 13.sp, color = palette.accent) },
+                        onClick = {
+                            showOverflowMenu = false
                             onInsertPath()
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                    ArrowPreference(
-                        title = "用其他应用打开",
-                        summary = "通过系统应用选择器打开",
+                    DropdownMenuItem(
+                        text = { Text("复制全部文本", fontSize = 13.sp, color = palette.toolbarText) },
                         onClick = {
-                            showMoreMenu = false
+                            showOverflowMenu = false
+                            onCopyAll(fieldValue.text)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("用其他应用打开", fontSize = 13.sp, color = palette.toolbarText) },
+                        onClick = {
+                            showOverflowMenu = false
                             onOpenExternal()
                         },
                     )
                 }
-                TextButton(
-                    text = "关闭",
-                    onClick = { showMoreMenu = false },
-                    modifier = Modifier.fillMaxWidth(),
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(palette.divider),
+        )
+
+        if (session.truncated) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.warningBg)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                BasicText(
+                    text = "文件超过 512 KB（共 ${formatBytes(session.totalBytes)}），当前为只读预览；可在右上角菜单用其他应用打开。",
+                    style = TextStyle(fontSize = 11.sp, color = palette.warningText),
                 )
             }
         }
-    }
 
-    // Go To Line Dialog
-    if (showGoToLineDialog) {
-        val lineInput = rememberTextFieldState(cursorLine.toString())
-        WindowDialog(
-            show = true,
-            title = "跳转到指定行",
-            summary = "输入 1 ~ $lineCount 之间的行号",
-            onDismissRequest = { showGoToLineDialog = false },
+        // MT-style Find & Replace Bar
+        AnimatedVisibility(
+            visible = showFindBar && !isMarkdownPreviewMode,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextField(
-                    state = lineInput,
-                    label = "目标行号",
-                    useLabelAsPlaceholder = true,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TextButton(
-                        text = "取消",
-                        onClick = { showGoToLineDialog = false },
-                        modifier = Modifier.weight(1f),
+            FindReplaceStrip(
+                palette = palette,
+                findQuery = findQuery,
+                onFindQueryChange = { findQuery = it },
+                replaceQuery = replaceQuery,
+                onReplaceQueryChange = { replaceQuery = it },
+                ignoreCase = findIgnoreCase,
+                onToggleIgnoreCase = { findIgnoreCase = !findIgnoreCase },
+                matchCount = searchMatches.size,
+                activeIndex = activeMatchIndex,
+                readOnly = session.truncated,
+                onPrev = { jumpToMatch(activeMatchIndex - 1) },
+                onNext = { jumpToMatch(activeMatchIndex + 1) },
+                onReplaceOne = {
+                    if (activeMatchIndex in searchMatches.indices) {
+                        val range = searchMatches[activeMatchIndex]
+                        val text = fieldValue.text
+                        val updated = buildString(text.length) {
+                            append(text, 0, range.first)
+                            append(replaceQuery)
+                            append(text, range.last + 1, text.length)
+                        }
+                        applyTextMutation(
+                            TextFieldValue(updated, TextRange(range.first + replaceQuery.length)),
+                        )
+                    }
+                },
+                onReplaceAll = {
+                    val (updated, count) = CodeSyntaxHighlighter.replaceAllMatches(
+                        text = fieldValue.text,
+                        query = findQuery,
+                        replacement = replaceQuery,
+                        ignoreCase = findIgnoreCase,
                     )
-                    Button(
-                        onClick = {
-                            val target = lineInput.text.toString().trim().toIntOrNull()
-                            if (target != null) {
-                                jumpToLine(target)
+                    if (count > 0) {
+                        applyTextMutation(TextFieldValue(updated, TextRange(0)))
+                        Toast.makeText(context, "已替换 $count 处", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "未找到可替换内容", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onClose = { showFindBar = false },
+            )
+        }
+
+        // Main Content Viewport (Full-bleed Markdown Viewer OR MT Code Editor)
+        if (isMarkdownFile && isMarkdownPreviewMode) {
+            MarkdownReaderView(
+                markdown = fieldValue.text,
+                fontSizeSp = (fontSizeSp + 1).coerceIn(12, 22),
+                isDark = isDark,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            )
+        } else {
+            val topPadDp = 8.dp
+            val topPadPx = with(density) { topPadDp.toPx() }
+            val lineHeightSp = (fontSizeSp * 1.46f).sp
+            val gutterFontSizePx = with(density) { (fontSizeSp - 2f).coerceAtLeast(9f).sp.toPx() }
+
+            val gutterPaint = remember(gutterFontSizePx) {
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = Typeface.MONOSPACE
+                    textSize = gutterFontSizePx
+                    textAlign = Paint.Align.RIGHT
+                }
+            }
+            val gutterDigits = maxOf(2, lineCount.toString().length)
+            val gutterWidthDp = remember(gutterDigits, gutterFontSizePx, density) {
+                with(density) {
+                    val textW = gutterPaint.measureText("8".repeat(gutterDigits))
+                    (textW + 10.dp.toPx()).toDp()
+                }
+            }
+            val syncedHeightDp = with(density) {
+                maxOf(codeContentHeightPx, editorViewportHeightPx).coerceAtLeast(1).toDp()
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(palette.editorBg)
+                    .onSizeChanged { editorViewportHeightPx = it.height }
+                    .verticalScroll(vScrollState),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    if (showLineNumbers) {
+                        // Tight, baseline-aligned line-number gutter
+                        Spacer(
+                            modifier = Modifier
+                                .width(gutterWidthDp)
+                                .height(syncedHeightDp)
+                                .background(palette.gutterBg)
+                                .drawBehind {
+                                    val layout = textLayoutResult
+                                    val scrollTop = vScrollState.value.toFloat()
+                                    val visibleBottom = scrollTop + editorViewportHeightPx.coerceAtLeast(1200)
+                                    val rightPadPx = 5.dp.toPx()
+                                    val fallbackStepPx = lineHeightSp.toPx()
+                                    val fallbackBaselineOffset = gutterPaint.fontMetrics.let { -it.ascent }
+
+                                    for (lineIdx in lineStarts.indices) {
+                                        val lineTop: Float
+                                        val lineBottom: Float
+                                        val baselineY: Float
+
+                                        val vLine = if (layout != null && lineStarts[lineIdx] <= layout.layoutInput.text.length) {
+                                            runCatching { layout.getLineForOffset(lineStarts[lineIdx]) }.getOrNull()
+                                        } else {
+                                            null
+                                        }
+                                        if (layout != null && vLine != null) {
+                                            lineTop = topPadPx + layout.getLineTop(vLine)
+                                            lineBottom = topPadPx + layout.getLineBottom(vLine)
+                                            baselineY = topPadPx + layout.getLineBaseline(vLine)
+                                        } else {
+                                            lineTop = topPadPx + lineIdx * fallbackStepPx
+                                            lineBottom = lineTop + fallbackStepPx
+                                            baselineY = lineTop + fallbackBaselineOffset
+                                        }
+
+                                        if (lineBottom < scrollTop - 100f) continue
+                                        if (lineTop > visibleBottom + 100f) break
+
+                                        val isCurrent = (lineIdx + 1) == cursorLine
+                                        if (isCurrent) {
+                                            drawRect(
+                                                color = palette.currentLineBg,
+                                                topLeft = Offset(0f, lineTop),
+                                                size = Size(size.width, (lineBottom - lineTop).coerceAtLeast(1f)),
+                                            )
+                                        }
+                                        gutterPaint.color = if (isCurrent) {
+                                            palette.gutterNumActive.toArgb()
+                                        } else {
+                                            palette.gutterNumNormal.toArgb()
+                                        }
+                                        gutterPaint.isFakeBoldText = isCurrent
+                                        drawContext.canvas.nativeCanvas.drawText(
+                                            (lineIdx + 1).toString(),
+                                            size.width - rightPadPx,
+                                            baselineY,
+                                            gutterPaint,
+                                        )
+                                    }
+                                },
+                        )
+
+                        // Crisp 1.dp vertical separator line isolating line numbers from code
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(syncedHeightDp)
+                                .background(palette.gutterSeparator),
+                        )
+                    }
+
+                    // Code Editor Area
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .onSizeChanged { codeContentHeightPx = it.height }
+                            .then(
+                                if (!wordWrap) Modifier.horizontalScroll(hScrollState)
+                                else Modifier,
+                            )
+                            .drawBehind {
+                                val layout = textLayoutResult ?: return@drawBehind
+                                val sel = fieldValue.selection.start.coerceIn(0, layout.layoutInput.text.length)
+                                val vLine = runCatching { layout.getLineForOffset(sel) }.getOrNull() ?: return@drawBehind
+                                val top = topPadPx + layout.getLineTop(vLine)
+                                val bottom = topPadPx + layout.getLineBottom(vLine)
+                                drawRect(
+                                    color = palette.currentLineBg,
+                                    topLeft = Offset(0f, top),
+                                    size = Size(size.width, (bottom - top).coerceAtLeast(1f)),
+                                )
                             }
-                            showGoToLineDialog = false
-                        },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
+                            .padding(start = 8.dp, end = 10.dp, top = topPadDp, bottom = 28.dp),
                     ) {
-                        Text("跳转", style = MiuixTheme.textStyles.button)
+                        if (fieldValue.text.isEmpty()) {
+                            BasicText(
+                                text = if (session.truncated) "(空文件)" else "在此输入文本或代码...",
+                                style = TextStyle(
+                                    fontSize = fontSizeSp.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = lineHeightSp,
+                                    color = palette.toolbarSubtext,
+                                ),
+                            )
+                        }
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = { next ->
+                                if (session.truncated) {
+                                    fieldValue = fieldValue.copy(selection = next.selection)
+                                } else {
+                                    applyTextMutation(next, pushUndo = next.text != fieldValue.text)
+                                }
+                            },
+                            readOnly = session.truncated,
+                            textStyle = TextStyle(
+                                fontSize = fontSizeSp.sp,
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = lineHeightSp,
+                                color = palette.editorText,
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            visualTransformation = syntaxVisualTransformation,
+                            onTextLayout = { textLayoutResult = it },
+                            modifier = Modifier
+                                .then(
+                                    if (wordWrap) Modifier.fillMaxWidth()
+                                    else Modifier.widthIn(min = 340.dp),
+                                )
+                                .heightIn(min = 420.dp),
+                        )
                     }
                 }
             }
-        }
-    }
 
-    // Syntax Language Picker Dialog
-    if (showLanguageDialog) {
-        WindowDialog(
-            show = true,
-            title = "选择语法高亮语言",
-            summary = "当前识别：${effectiveLanguage.displayName}",
-            onDismissRequest = { showLanguageDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                    ) {
-                        items(CodeLanguage.entries) { lang ->
-                            val isSelected = lang == selectedLanguage
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedLanguage = lang
-                                        showLanguageDialog = false
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = lang.displayName,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) primary else MiuixTheme.colorScheme.onSurface,
-                                )
-                                if (isSelected) {
-                                    StatusPill(text = "当前", color = primary)
-                                }
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+            // Slim Programming Symbol Strip (edit mode only)
+            if (!session.truncated) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.75.dp)
+                        .background(palette.divider),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.panelBg)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QUICK_CODE_SYMBOLS.forEach { (label, insertText) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(palette.chipBg)
+                                .clickable { insertAtCursor(insertText) }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicText(
+                                text = label,
+                                style = TextStyle(
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.toolbarText,
+                                ),
+                            )
                         }
                     }
                 }
-                TextButton(
-                    text = "关闭",
-                    onClick = { showLanguageDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
+            }
+
+            // Ultra-slim IDE Status Bar (tap to jump to line; NO bulky bottom buttons)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.75.dp)
+                    .background(palette.divider),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.toolbarBg)
+                    .clickable { showGoToLineDialog = true }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(
+                    text = "Ln $cursorLine, Col $cursorCol  ·  共 $lineCount 行",
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.toolbarSubtext,
+                    ),
+                )
+                BasicText(
+                    text = "UTF-8 · $lineEndingLabel · ${effectiveLanguage.displayName}",
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.accent,
+                    ),
                 )
             }
         }
     }
 
-    // Unsaved Changes Dialog
+    // Flat Dialog: Go To Line
+    if (showGoToLineDialog) {
+        var lineInputText by remember { mutableStateOf(cursorLine.toString()) }
+        EditorFlatDialog(
+            palette = palette,
+            title = "跳转到行",
+            subtitle = "输入 1 ~ $lineCount 之间的行号",
+            onDismiss = { showGoToLineDialog = false },
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.editorBg)
+                    .border(1.dp, palette.divider, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+            ) {
+                BasicTextField(
+                    value = lineInputText,
+                    onValueChange = { next ->
+                        if (next.all { it.isDigit() }) lineInputText = next
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.editorText,
+                    ),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FlatDialogButton(
+                    text = "取消",
+                    color = palette.toolbarSubtext,
+                    onClick = { showGoToLineDialog = false },
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                FlatDialogButton(
+                    text = "跳转",
+                    color = palette.accent,
+                    bold = true,
+                    onClick = {
+                        lineInputText.toIntOrNull()?.let { jumpToLine(it) }
+                        showGoToLineDialog = false
+                    },
+                )
+            }
+        }
+    }
+
+    // Flat Dialog: Syntax Language Picker
+    if (showLanguageDialog) {
+        EditorFlatDialog(
+            palette = palette,
+            title = "选择语法高亮",
+            subtitle = "当前：${effectiveLanguage.displayName}",
+            onDismiss = { showLanguageDialog = false },
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 300.dp),
+            ) {
+                items(CodeLanguage.entries) { lang ->
+                    val isSelected = lang == selectedLanguage
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                selectedLanguage = lang
+                                showLanguageDialog = false
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(
+                            text = lang.displayName,
+                            style = TextStyle(
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) palette.accent else palette.toolbarText,
+                            ),
+                        )
+                        if (isSelected) {
+                            BasicText(
+                                text = "✓",
+                                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.accent),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                FlatDialogButton(
+                    text = "关闭",
+                    color = palette.toolbarSubtext,
+                    onClick = { showLanguageDialog = false },
+                )
+            }
+        }
+    }
+
+    // Flat Dialog: Unsaved Changes Confirmation
     if (showUnsavedDialog) {
-        WindowDialog(
-            show = true,
+        EditorFlatDialog(
+            palette = palette,
             title = "保存修改？",
-            summary = "文件「${session.entry.name}」有未保存的更改。",
-            onDismissRequest = { showUnsavedDialog = false },
+            subtitle = "文件「${session.entry.name}」有尚未保存的更改。",
+            onDismiss = { showUnsavedDialog = false },
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    text = "放弃离开",
+                FlatDialogButton(
+                    text = "不保存",
+                    color = palette.toolbarSubtext,
                     onClick = {
                         showUnsavedDialog = false
                         onClose()
                     },
-                    modifier = Modifier.weight(1f),
                 )
-                Button(
+                Spacer(modifier = Modifier.width(8.dp))
+                FlatDialogButton(
+                    text = "取消",
+                    color = palette.toolbarText,
+                    onClick = { showUnsavedDialog = false },
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                FlatDialogButton(
+                    text = "保存",
+                    color = palette.accent,
+                    bold = true,
                     onClick = {
                         showUnsavedDialog = false
-                        scope.launch {
-                            isSaving = true
-                            onSave(fieldValue.text).onSuccess {
-                                savedBaseline = fieldValue.text
-                                Toast.makeText(context, "已保存 ${session.entry.name}", Toast.LENGTH_SHORT).show()
-                                onClose()
-                            }.onFailure { err ->
-                                Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
-                            }
-                            isSaving = false
-                        }
+                        saveDocument(closeAfter = true)
                     },
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("保存并关闭", style = MiuixTheme.textStyles.button)
-                }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CompactTopAction(
+private fun ToolbarIconBtn(
     label: String,
-    enabled: Boolean,
-    active: Boolean = false,
+    textColor: Color,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val primary = MiuixTheme.colorScheme.primary
     Box(
         modifier = Modifier
-            .padding(horizontal = 2.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                when {
-                    active -> primary.copy(alpha = 0.18f)
-                    else -> MiuixTheme.colorScheme.surfaceContainer
-                },
-            )
+            .height(34.dp)
+            .widthIn(min = 32.dp)
+            .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        BasicText(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = when {
-                !enabled -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
-                active -> primary
-                else -> MiuixTheme.colorScheme.onSurface
-            },
+            style = TextStyle(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = textColor,
+            ),
         )
     }
 }
 
 @Composable
-private fun FindAndReplaceBar(
+private fun ToolbarTextBtn(
+    label: String,
+    color: Color,
+    bg: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 2.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun FindReplaceStrip(
+    palette: EditorChromePalette,
     findQuery: String,
     onFindQueryChange: (String) -> Unit,
     replaceQuery: String,
@@ -1136,104 +1168,200 @@ private fun FindAndReplaceBar(
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val primary = MiuixTheme.colorScheme.primary
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MiuixTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.25f)),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.panelBg)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(palette.editorBg)
+                    .border(0.75.dp, palette.divider, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                if (findQuery.isEmpty()) {
+                    BasicText(
+                        text = "查找...",
+                        style = TextStyle(fontSize = 12.sp, color = palette.toolbarSubtext),
+                    )
+                }
+                BasicTextField(
+                    value = findQuery,
+                    onValueChange = onFindQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.editorText,
+                    ),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            BasicText(
+                text = if (matchCount == 0) "0/0" else "${activeIndex + 1}/$matchCount",
+                style = TextStyle(
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (matchCount > 0) palette.accent else palette.toolbarSubtext,
+                ),
+            )
+            ToolbarTextBtn(
+                label = "Aa",
+                color = if (!ignoreCase) palette.accent else palette.toolbarSubtext,
+                bg = if (!ignoreCase) palette.accent.copy(alpha = 0.16f) else palette.chipBg,
+                onClick = onToggleIgnoreCase,
+            )
+            ToolbarTextBtn(
+                label = "↑",
+                color = if (matchCount > 0) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.4f),
+                bg = palette.chipBg,
+                enabled = matchCount > 0,
+                onClick = onPrev,
+            )
+            ToolbarTextBtn(
+                label = "↓",
+                color = if (matchCount > 0) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.4f),
+                bg = palette.chipBg,
+                enabled = matchCount > 0,
+                onClick = onNext,
+            )
+            ToolbarTextBtn(
+                label = "×",
+                color = palette.toolbarText,
+                bg = palette.chipBg,
+                onClick = onClose,
+            )
+        }
+
+        if (!readOnly) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MiuixTheme.colorScheme.surface)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(palette.editorBg)
+                        .border(0.75.dp, palette.divider, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
-                    if (findQuery.isEmpty()) {
-                        Text(
-                            text = "查找内容...",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    if (replaceQuery.isEmpty()) {
+                        BasicText(
+                            text = "替换为...",
+                            style = TextStyle(fontSize = 12.sp, color = palette.toolbarSubtext),
                         )
                     }
                     BasicTextField(
-                        value = findQuery,
-                        onValueChange = onFindQueryChange,
+                        value = replaceQuery,
+                        onValueChange = onReplaceQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = MiuixTheme.colorScheme.onSurface,
+                            color = palette.editorText,
                         ),
-                        cursorBrush = SolidColor(primary),
+                        cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Text(
-                    text = if (matchCount == 0) "0/0" else "${activeIndex + 1}/$matchCount",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (matchCount > 0) primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                ToolbarTextBtn(
+                    label = "替换",
+                    color = if (matchCount > 0) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.4f),
+                    bg = palette.chipBg,
+                    enabled = matchCount > 0,
+                    onClick = onReplaceOne,
                 )
-                CompactTopAction(
-                    label = "Aa",
-                    enabled = true,
-                    active = !ignoreCase,
-                    onClick = onToggleIgnoreCase,
+                ToolbarTextBtn(
+                    label = "全部",
+                    color = if (matchCount > 0) palette.accent else palette.toolbarSubtext.copy(alpha = 0.4f),
+                    bg = palette.chipBg,
+                    enabled = matchCount > 0,
+                    onClick = onReplaceAll,
                 )
-                CompactTopAction(label = "↑", enabled = matchCount > 0, onClick = onPrev)
-                CompactTopAction(label = "↓", enabled = matchCount > 0, onClick = onNext)
-                CompactTopAction(label = "×", enabled = true, onClick = onClose)
-            }
-
-            if (!readOnly) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MiuixTheme.colorScheme.surface)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                    ) {
-                        if (replaceQuery.isEmpty()) {
-                            Text(
-                                text = "替换为...",
-                                fontSize = 12.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                        BasicTextField(
-                            value = replaceQuery,
-                            onValueChange = onReplaceQueryChange,
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(primary),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    CompactTopAction(label = "替换", enabled = matchCount > 0, onClick = onReplaceOne)
-                    CompactTopAction(label = "全部", enabled = matchCount > 0, onClick = onReplaceAll)
-                }
             }
         }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.75.dp)
+            .background(palette.divider),
+    )
+}
+
+@Composable
+private fun EditorFlatDialog(
+    palette: EditorChromePalette,
+    title: String,
+    subtitle: String? = null,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.dialogBg)
+                .border(0.75.dp, palette.divider, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BasicText(
+                text = title,
+                style = TextStyle(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.toolbarText,
+                ),
+            )
+            if (!subtitle.isNullOrBlank()) {
+                BasicText(
+                    text = subtitle,
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        color = palette.toolbarSubtext,
+                    ),
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun FlatDialogButton(
+    text: String,
+    color: Color,
+    bold: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = text,
+            style = TextStyle(
+                fontSize = 13.sp,
+                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
+                color = color,
+            ),
+        )
     }
 }
