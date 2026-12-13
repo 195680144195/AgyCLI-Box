@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +65,7 @@ import com.msls1441.agyclibox.model.SetupProgress
 import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.TerminalColorScheme
 import com.msls1441.agyclibox.model.ThemeMode
+import com.msls1441.agyclibox.model.UpdateChannel
 import com.msls1441.agyclibox.service.ContainerKeepAliveService
 import com.msls1441.agyclibox.terminal.TerminalKeySequences
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
@@ -107,6 +110,9 @@ fun SettingsScreen(
     onOpenAgySettingsEditor: (containerId: String?) -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    isCheckingUpdate: Boolean = false,
+    onCheckUpdate: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -215,6 +221,7 @@ fun SettingsScreen(
         containerColor = MiuixTheme.colorScheme.surface,
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding()),
@@ -506,7 +513,7 @@ fun SettingsScreen(
                             }
                         },
                         title = "显示终端扩展快捷键栏",
-                        summary = "包含 ESC / TAB / CTRL / ALT / 方向键 / PgUp / PgDn / 滚动锁 / 回车",
+                        summary = "包含 ESC / TAB / CTRL / ALT / SHIFT / 方向键 / 滚动 / 文件 / 回车",
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     val themeModes = ThemeMode.entries
@@ -547,13 +554,59 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. About Entry
-            item { SmallTitle(text = "关于") }
+            // 6. Update & About Entry
+            item { SmallTitle(text = "更新与关于") }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    val channels = UpdateChannel.entries
+                    val activeChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
+                    WindowDropdownPreference(
+                        items = channels.map { it.displayName },
+                        selectedIndex = channels.indexOf(activeChannel).coerceAtLeast(0),
+                        title = "更新通道",
+                        summary = when (activeChannel) {
+                            UpdateChannel.STABLE -> "仅接收正式版发布通知"
+                            UpdateChannel.BETA -> "接收测试版 (Beta) 与最新正式版通知"
+                        },
+                        onSelectedIndexChange = { idx ->
+                            scope.launch {
+                                settingsRepository.setUpdateChannel(channels[idx])
+                            }
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SwitchPreference(
+                        checked = settings.autoCheckUpdateOnStart,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                settingsRepository.setAutoCheckUpdateOnStart(enabled)
+                            }
+                        },
+                        title = "启动时自动检查更新",
+                        summary = "发现所选通道的新版本时弹窗提示",
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
+                        summary = "当前版本 v${BuildConfig.VERSION_NAME} · ${activeChannel.displayName}通道",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.Refresh,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            if (!isCheckingUpdate) {
+                                onCheckUpdate()
+                            }
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "关于 AgyCLI Box",
-                        summary = "v${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID} · Gemini&msls1441",
+                        summary = "v${BuildConfig.VERSION_NAME} · GitHub 仓库与设备信息",
                         startAction = {
                             Icon(
                                 imageVector = MiuixIcons.Info,

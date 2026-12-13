@@ -16,6 +16,12 @@ enum class StartupTab(val displayName: String) {
 }
 
 @Serializable
+enum class UpdateChannel(val displayName: String) {
+    STABLE("正式版"),
+    BETA("测试版"),
+}
+
+@Serializable
 enum class TerminalColorScheme(val displayName: String) {
     HYPEROS_DARK("HyperOS Dark"),
     HYPEROS_LIGHT("HyperOS Light"),
@@ -83,4 +89,14 @@ data class AppSettings(
     val autoLaunchAgyOnTerminalStart: Boolean = true,
     val agyLaunchArgs: String = "",
     val crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
-)
+    val updateChannel: UpdateChannel? = null,
+    val autoCheckUpdateOnStart: Boolean = true,
+    val ignoredUpdateTag: String = "",
+) {
+    fun effectiveUpdateChannel(currentVersionName: String): UpdateChannel =
+        updateChannel ?: if (currentVersionName.contains('-')) {
+            UpdateChannel.BETA
+        } else {
+            UpdateChannel.STABLE
+        }
+}

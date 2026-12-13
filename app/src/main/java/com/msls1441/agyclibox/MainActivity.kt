@@ -3,12 +3,22 @@ package com.msls1441.agyclibox
 import android.app.Application
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.lifecycle.viewModelScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,6 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -37,10 +49,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.data.SettingsRepository
+import com.msls1441.agyclibox.engine.AppUpdateChecker
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.ContainerRepairManager
 import com.msls1441.agyclibox.engine.MirrorSyncManager
 import com.msls1441.agyclibox.engine.ProotProcessRunner
+import com.msls1441.agyclibox.engine.UpdateCheckOutcome
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.ThemeMode
@@ -50,6 +64,7 @@ import com.msls1441.agyclibox.terminal.TerminalTabScreen
 import com.msls1441.agyclibox.ui.about.AboutScreen
 import com.msls1441.agyclibox.ui.components.LiquidGlassBottomBar
 import com.msls1441.agyclibox.ui.components.MainTab
+import com.msls1441.agyclibox.ui.components.UpdateAvailableDialog
 import com.msls1441.agyclibox.ui.container.ContainersScreen
 import com.msls1441.agyclibox.ui.files.ContainerFileBrowserScreen
 import com.msls1441.agyclibox.ui.onboarding.OnboardingScreen
@@ -57,6 +72,7 @@ import com.msls1441.agyclibox.ui.settings.AgySettingsEditorScreen
 import com.msls1441.agyclibox.ui.settings.SettingsScreen
 import com.msls1441.agyclibox.ui.theme.AgyCliBoxTheme
 import com.msls1441.agyclibox.ui.theme.isDarkThemeActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -159,10 +175,72 @@ private fun AgyCliBoxRoot(
     var agySettingsContainerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
 
+    // Update check states (shared across startup auto-check, Settings, and About)
+    var pendingUpdateDialog by remember { mutableStateOf<UpdateCheckOutcome.UpdateAvailable?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var startupUpdateChecked by rememberSaveable { mutableStateOf(false) }
+
+    // Hoisted scroll states so switching tabs or opening/closing subpages NEVER resets scroll to top
+    val containersListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
+
     val loadedSettings = settingsState
     val effectiveTab = selectedTab ?: when (loadedSettings?.startupTab) {
         StartupTab.CONTAINERS -> MainTab.CONTAINERS
         else -> MainTab.TERMINAL
+    }
+
+    fun triggerUpdateCheck(manual: Boolean) {
+        val currentSettings = loadedSettings ?: return
+        if (isCheckingUpdate) return
+        val channel = currentSettings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
+        scope.launch {
+            isCheckingUpdate = true
+            val result = AppUpdateChecker.checkForUpdate(
+                currentVersion = BuildConfig.VERSION_NAME,
+                channel = channel,
+                proxyConfig = currentSettings.proxyConfig,
+            )
+            isCheckingUpdate = false
+            result.onSuccess { outcome ->
+                when (outcome) {
+                    is UpdateCheckOutcome.UpdateAvailable -> {
+                        if (manual || outcome.release.tagName != currentSettings.ignoredUpdateTag) {
+                            pendingUpdateDialog = outcome
+                        }
+                    }
+                    is UpdateCheckOutcome.UpToDate -> {
+                        if (manual) {
+                            Toast.makeText(
+                                context,
+                                "当前已是${channel.displayName}最新 (v${BuildConfig.VERSION_NAME})",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                if (manual) {
+                    Toast.makeText(
+                        context,
+                        "检查更新失败：${err.message ?: "网络异常"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(loadedSettings?.onboardingCompleted, loadedSettings?.autoCheckUpdateOnStart) {
+        val currentSettings = loadedSettings ?: return@LaunchedEffect
+        if (currentSettings.onboardingCompleted &&
+            currentSettings.autoCheckUpdateOnStart &&
+            !startupUpdateChecked
+        ) {
+            startupUpdateChecked = true
+            delay(1500L)
+            triggerUpdateCheck(manual = false)
+        }
     }
 
     LaunchedEffect(effectiveTab) {
@@ -286,10 +364,10 @@ private fun AgyCliBoxRoot(
             val density = LocalDensity.current
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-            val reserveBottomBarPadding = !isFileBrowserOpen &&
-                !isAgySettingsEditorOpen &&
-                !showAboutScreen &&
-                !isTerminalFullscreen
+            val hasOverlayOpen = showAboutScreen || isAgySettingsEditorOpen || isFileBrowserOpen
+            // Keep bottom overlay padding stable even while subpage overlays slide over the main layer,
+            // so underlying pages (Settings / Containers / Terminal) never jump or re-layout.
+            val reserveBottomBarPadding = !isTerminalFullscreen
             val showBottomBar = reserveBottomBarPadding &&
                 !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen))
 
@@ -311,70 +389,38 @@ private fun AgyCliBoxRoot(
                 null
             }
 
+            val activeUpdateChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
+
             Box(modifier = Modifier.fillMaxSize()) {
-                // Main tab content layer — captured into LayerBackdrop for real-time Liquid Glass blur.
-                // Never wrap TerminalTabScreen in HorizontalPager or verticalScroll.
+                // Base Main Tabs Layer — stays mounted when subpages slide in on top, preserving
+                // exact scroll positions and active TerminalView without flicker or reset-to-top.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (backdrop != null && showBottomBar) {
+                            if (backdrop != null && showBottomBar && !hasOverlayOpen) {
                                 Modifier.layerBackdrop(backdrop)
                             } else {
                                 Modifier
                             },
                         ),
                 ) {
-                    if (showAboutScreen) {
-                        AboutScreen(
-                            onBack = { showAboutScreen = false },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else if (isAgySettingsEditorOpen) {
-                        AgySettingsEditorScreen(
-                            containers = containers,
-                            statuses = statuses,
-                            initialContainerId = agySettingsContainerId ?: activeContainer?.id,
-                            onRestartContainerSessions = { containerId ->
-                                selectedTab = MainTab.TERMINAL
-                                scope.launch {
-                                    viewModel.terminalSessionManager.restartContainerSessions(containerId)
-                                }
-                            },
-                            onClose = { isAgySettingsEditorOpen = false },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else if (isFileBrowserOpen) {
-                        ContainerFileBrowserScreen(
-                            containers = containers,
-                            statuses = statuses,
-                            initialContainerId = fileBrowserInitialContainerId ?: activeContainer?.id,
-                            initialPath = fileBrowserInitialPath ?: "/root",
-                            crossContainerShare = settings.crossContainerShare,
-                            onInsertPathsToTerminal = { containerId, paths ->
-                                isFileBrowserOpen = false
-                                fileBrowserInitialPath = null
-                                selectedTab = MainTab.TERMINAL
-                                scope.launch {
-                                    val activeTab = viewModel.terminalSessionManager.uiState.value.activeTab
-                                    if (activeTab == null || activeTab.containerId != containerId) {
-                                        viewModel.containerRepository.setActiveContainer(containerId)
-                                        viewModel.terminalSessionManager.ensureSessionForContainer(
-                                            containerId = containerId,
-                                            launchAgy = false,
-                                        )
-                                    }
-                                    viewModel.terminalSessionManager.insertPathsAtCursor(paths)
-                                }
-                            },
-                            onClose = {
-                                isFileBrowserOpen = false
-                                fileBrowserInitialPath = null
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        when (effectiveTab) {
+                    AnimatedContent(
+                        targetState = effectiveTab,
+                        transitionSpec = {
+                            val movingRight = targetState.ordinal >= initialState.ordinal
+                            val enter = fadeIn(tween(200)) + slideInHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            ) { width -> if (movingRight) width / 14 else -width / 14 }
+                            val exit = fadeOut(tween(150)) + slideOutHorizontally(
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            ) { width -> if (movingRight) -width / 14 else width / 14 }
+                            enter togetherWith exit
+                        },
+                        label = "mainTabTransition",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { tab ->
+                        when (tab) {
                             MainTab.TERMINAL -> {
                                 TerminalTabScreen(
                                     sessionManager = viewModel.terminalSessionManager,
@@ -407,6 +453,7 @@ private fun AgyCliBoxRoot(
                                     containerManager = viewModel.containerManager,
                                     repairManager = viewModel.repairManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
+                                    listState = containersListState,
                                     onOpenInTerminal = { containerId, launchAgy ->
                                         selectedTab = MainTab.TERMINAL
                                         scope.launch {
@@ -473,6 +520,9 @@ private fun AgyCliBoxRoot(
                                     containerManager = viewModel.containerManager,
                                     mirrorSyncManager = viewModel.mirrorSyncManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
+                                    listState = settingsListState,
+                                    isCheckingUpdate = isCheckingUpdate,
+                                    onCheckUpdate = { triggerUpdateCheck(manual = true) },
                                     onOpenOnboarding = { startStep ->
                                         manualOnboardingStep = startStep
                                     },
@@ -488,14 +538,125 @@ private fun AgyCliBoxRoot(
                     }
                 }
 
-                // Floating capsule Liquid Glass bottom navigation bar
+                // Floating capsule Liquid Glass bottom navigation bar (below overlay subpages)
                 LiquidGlassBottomBar(
                     selectedTab = effectiveTab,
                     onSelectTab = { selectedTab = it },
                     backdrop = backdrop,
                     liquidGlassEnabled = settings.liquidGlassEnabled,
-                    visible = showBottomBar,
+                    visible = showBottomBar && !hasOverlayOpen,
                     modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
+                // Subtle HyperOS push scrim behind active secondary subpage
+                AnimatedVisibility(
+                    visible = hasOverlayOpen,
+                    enter = fadeIn(tween(220)),
+                    exit = fadeOut(tween(180)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f)),
+                    )
+                }
+
+                // Secondary Subpage Overlay 1: Container File Browser
+                AnimatedVisibility(
+                    visible = isFileBrowserOpen,
+                    enter = slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ) { it } + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    ) { it } + fadeOut(tween(160)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    ContainerFileBrowserScreen(
+                        containers = containers,
+                        statuses = statuses,
+                        initialContainerId = fileBrowserInitialContainerId ?: activeContainer?.id,
+                        initialPath = fileBrowserInitialPath ?: "/root",
+                        crossContainerShare = settings.crossContainerShare,
+                        onInsertPathsToTerminal = { containerId, paths ->
+                            isFileBrowserOpen = false
+                            selectedTab = MainTab.TERMINAL
+                            scope.launch {
+                                val activeTab = viewModel.terminalSessionManager.uiState.value.activeTab
+                                if (activeTab == null || activeTab.containerId != containerId) {
+                                    viewModel.containerRepository.setActiveContainer(containerId)
+                                    viewModel.terminalSessionManager.ensureSessionForContainer(
+                                        containerId = containerId,
+                                        launchAgy = false,
+                                    )
+                                }
+                                viewModel.terminalSessionManager.insertPathsAtCursor(paths)
+                            }
+                        },
+                        onClose = {
+                            isFileBrowserOpen = false
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Secondary Subpage Overlay 2: Agy CLI Settings Editor
+                AnimatedVisibility(
+                    visible = isAgySettingsEditorOpen,
+                    enter = slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ) { it } + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    ) { it } + fadeOut(tween(160)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    AgySettingsEditorScreen(
+                        containers = containers,
+                        statuses = statuses,
+                        initialContainerId = agySettingsContainerId ?: activeContainer?.id,
+                        onRestartContainerSessions = { containerId ->
+                            selectedTab = MainTab.TERMINAL
+                            scope.launch {
+                                viewModel.terminalSessionManager.restartContainerSessions(containerId)
+                            }
+                        },
+                        onClose = { isAgySettingsEditorOpen = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Secondary Subpage Overlay 3: About Page
+                AnimatedVisibility(
+                    visible = showAboutScreen,
+                    enter = slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ) { it } + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    ) { it } + fadeOut(tween(160)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    AboutScreen(
+                        currentChannel = activeUpdateChannel,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onCheckUpdate = { triggerUpdateCheck(manual = true) },
+                        onBack = { showAboutScreen = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            pendingUpdateDialog?.let { update ->
+                UpdateAvailableDialog(
+                    update = update,
+                    onDismiss = { pendingUpdateDialog = null },
+                    onIgnoreVersion = { ignoredTag ->
+                        scope.launch {
+                            viewModel.settingsRepository.setIgnoredUpdateTag(ignoredTag)
+                        }
+                        Toast.makeText(context, "已忽略版本 $ignoredTag", Toast.LENGTH_SHORT).show()
+                    },
                 )
             }
         }

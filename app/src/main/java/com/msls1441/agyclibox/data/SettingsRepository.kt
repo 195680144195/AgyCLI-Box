@@ -15,6 +15,7 @@ import com.msls1441.agyclibox.model.ProxyConfig
 import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.TerminalAppearance
 import com.msls1441.agyclibox.model.ThemeMode
+import com.msls1441.agyclibox.model.UpdateChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -115,6 +116,18 @@ class SettingsRepository(
     suspend fun setCrossContainerShare(config: CrossContainerShareConfig) = updateSettings {
         val cleanedGuest = config.guestPath.trim().ifEmpty { CrossContainerShareConfig.DEFAULT_GUEST_PATH }
         it.copy(crossContainerShare = config.copy(guestPath = cleanedGuest))
+    }
+
+    suspend fun setUpdateChannel(channel: UpdateChannel) = updateSettings {
+        it.copy(updateChannel = channel, ignoredUpdateTag = "")
+    }
+
+    suspend fun setAutoCheckUpdateOnStart(enabled: Boolean) = updateSettings {
+        it.copy(autoCheckUpdateOnStart = enabled)
+    }
+
+    suspend fun setIgnoredUpdateTag(tag: String) = updateSettings {
+        it.copy(ignoredUpdateTag = tag.trim())
     }
 
     private fun decodeSettings(raw: String?): AppSettings {

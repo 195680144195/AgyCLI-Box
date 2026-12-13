@@ -137,6 +137,7 @@ fun AgySettingsEditorScreen(
     // Dialog states
     var showModelDialog by remember { mutableStateOf(false) }
     var showEditorCmdDialog by remember { mutableStateOf(false) }
+    var showUsageIndicatorsDialog by remember { mutableStateOf(false) }
     var addRuleBucket by remember { mutableStateOf<RuleBucket?>(null) }
     var showAddWorkspaceDialog by remember { mutableStateOf(false) }
     var showInvalidExitDialog by remember { mutableStateOf(false) }
@@ -660,53 +661,20 @@ fun AgySettingsEditorScreen(
                                 onClick = { showEditorCmdDialog = true },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "状态栏用量指示器 (usageIndicators)",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    AgySettingsManager.USAGE_INDICATOR_OPTIONS.forEach { (key, label) ->
-                                        val selected = key in draft.usageIndicators
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (selected) {
-                                                        MiuixTheme.colorScheme.primary
-                                                    } else {
-                                                        MiuixTheme.colorScheme.surface
-                                                    },
-                                                )
-                                                .clickable {
-                                                    val next = if (selected) {
-                                                        draft.usageIndicators - key
-                                                    } else {
-                                                        draft.usageIndicators + key
-                                                    }
-                                                    draft = draft.copy(usageIndicators = next)
-                                                    dirty = true
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (selected) Color.White else MiuixTheme.colorScheme.onSurface,
-                                            )
-                                        }
-                                    }
-                                }
+                            val usageSummary = remember(draft.usageIndicators) {
+                                val knownOptions = AgySettingsManager.USAGE_INDICATOR_OPTIONS
+                                val knownKeys = knownOptions.map { it.value }.toSet()
+                                val labels = knownOptions
+                                    .filter { it.value in draft.usageIndicators }
+                                    .map { it.shortLabel } +
+                                    draft.usageIndicators.filterNot { it in knownKeys }
+                                if (labels.isEmpty()) "未显示任何指示器" else labels.joinToString(" · ")
                             }
+                            ArrowPreference(
+                                title = "状态栏用量指示器 (usageIndicators)",
+                                summary = usageSummary,
+                                onClick = { showUsageIndicatorsDialog = true },
+                            )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             SwitchPreference(
                                 checked = draft.notifications,
@@ -950,6 +918,49 @@ fun AgySettingsEditorScreen(
                         showEditorCmdDialog = false
                     },
                 )
+            }
+        }
+    }
+
+    // Usage Indicators Multi-Select Dialog
+    if (showUsageIndicatorsDialog) {
+        WindowDialog(
+            show = true,
+            title = "状态栏用量指示器",
+            summary = "选择要在终端状态栏展示的用量信息（支持多选）",
+            onDismissRequest = { showUsageIndicatorsDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    val options = AgySettingsManager.USAGE_INDICATOR_OPTIONS
+                    options.forEachIndexed { idx, opt ->
+                        val checked = opt.value in draft.usageIndicators
+                        SwitchPreference(
+                            checked = checked,
+                            onCheckedChange = { enabled ->
+                                val next = if (enabled) {
+                                    (draft.usageIndicators + opt.value).distinct()
+                                } else {
+                                    draft.usageIndicators - opt.value
+                                }
+                                draft = draft.copy(usageIndicators = next)
+                                dirty = true
+                            },
+                            title = opt.shortLabel,
+                            summary = opt.description,
+                        )
+                        if (idx < options.lastIndex) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
+                }
+                Button(
+                    onClick = { showUsageIndicatorsDialog = false },
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = "完成", style = MiuixTheme.textStyles.button)
+                }
             }
         }
     }

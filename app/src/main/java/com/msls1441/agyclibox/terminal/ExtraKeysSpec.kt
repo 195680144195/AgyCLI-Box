@@ -94,7 +94,7 @@ object TerminalKeySequences {
         ExtraKeyId.UP,
         ExtraKeyId.MINUS,
         ExtraKeyId.PASTE,
-        ExtraKeyId.ATTACH_FILE,
+        ExtraKeyId.SCROLL_LOCK,
         ExtraKeyId.EXPAND,
     )
 
@@ -106,7 +106,7 @@ object TerminalKeySequences {
         ExtraKeyId.DOWN,
         ExtraKeyId.RIGHT,
         ExtraKeyId.PGDN,
-        ExtraKeyId.SCROLL_LOCK,
+        ExtraKeyId.ATTACH_FILE,
         ExtraKeyId.ENTER,
     )
 
@@ -135,7 +135,7 @@ object TerminalKeySequences {
         ExtraKeyId.UP,
         ExtraKeyId.MINUS,
         ExtraKeyId.PASTE,
-        ExtraKeyId.ATTACH_FILE,
+        ExtraKeyId.SCROLL_LOCK,
         ExtraKeyId.EXPAND,
     )
 
@@ -147,7 +147,7 @@ object TerminalKeySequences {
         ExtraKeyId.DOWN,
         ExtraKeyId.RIGHT,
         ExtraKeyId.PGDN,
-        ExtraKeyId.SCROLL_LOCK,
+        ExtraKeyId.ATTACH_FILE,
         ExtraKeyId.ENTER,
     )
 

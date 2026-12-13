@@ -9,6 +9,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -27,13 +33,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -126,14 +132,6 @@ private data class FileClipboardState(
     val entries: List<ContainerFileEntry>,
 )
 
-private data class InAppEditorSession(
-    val container: ContainerConfig,
-    val entry: ContainerFileEntry,
-    val initialContent: String,
-    val truncated: Boolean,
-    val totalBytes: Long,
-)
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContainerFileBrowserScreen(
@@ -217,7 +215,41 @@ fun ContainerFileBrowserScreen(
     var deleteTargets by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
     var detailsInfo by remember { mutableStateOf<ContainerFileDetails?>(null) }
     var pendingExportEntry by remember { mutableStateOf<ContainerFileEntry?>(null) }
-    var activeEditor by remember { mutableStateOf<InAppEditorSession?>(null) }
+    var activeEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
+    var lastRenderedEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
+
+    // Per-directory scroll state preservation (containerId:path -> firstVisibleItemIndex, scrollOffset)
+    val listState = rememberLazyListState()
+    val directoryScrollCache = remember { mutableMapOf<String, Pair<Int, Int>>() }
+    var lastLoadedDirKey by remember { mutableStateOf<String?>(null) }
+
+    fun navigateToPath(nextPath: String) {
+        if (nextPath == currentPath) return
+        val cid = currentContainer?.id
+        if (cid != null) {
+            directoryScrollCache["$cid:$currentPath"] =
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+        searchQuery = ""
+        currentPath = nextPath
+    }
+
+    fun switchToContainer(nextContainerId: String) {
+        val cid = currentContainer?.id
+        if (cid != null) {
+            directoryScrollCache["$cid:$currentPath"] =
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+        searchQuery = ""
+        selectedContainerId = nextContainerId
+        currentPath = "/root"
+    }
+
+    LaunchedEffect(activeEditor) {
+        if (activeEditor != null) {
+            lastRenderedEditor = activeEditor
+        }
+    }
 
     // Clear selection when changing directory or container
     LaunchedEffect(currentContainer?.id, currentPath) {
@@ -339,7 +371,7 @@ fun ContainerFileBrowserScreen(
                 guestPath = entry.guestPath,
                 extraMounts = extraMounts,
             ).onSuccess { loaded ->
-                activeEditor = InAppEditorSession(
+                activeEditor = CodeEditorSession(
                     container = container,
                     entry = entry,
                     initialContent = loaded.content,
@@ -354,7 +386,7 @@ fun ContainerFileBrowserScreen(
 
     fun openEntryDirectly(container: ContainerConfig, entry: ContainerFileEntry) {
         if (entry.isDirectory) {
-            currentPath = entry.guestPath
+            navigateToPath(entry.guestPath)
             return
         }
         if (ContainerFileManager.isLikelyTextFile(entry.name)) {
@@ -378,7 +410,7 @@ fun ContainerFileBrowserScreen(
                 showSearchBar = false
                 searchQuery = ""
             }
-            currentPath != "/" -> currentPath = ContainerFileManager.parentGuestPath(currentPath)
+            currentPath != "/" -> navigateToPath(ContainerFileManager.parentGuestPath(currentPath))
             else -> onClose()
         }
     }
@@ -395,6 +427,17 @@ fun ContainerFileBrowserScreen(
         val res = ContainerFileManager.listDirectory(context, target, currentPath, extraMounts)
         res.onSuccess { list ->
             entries = list
+            val dirKey = "${target.id}:$currentPath"
+            if (dirKey != lastLoadedDirKey) {
+                lastLoadedDirKey = dirKey
+                val savedPos = directoryScrollCache[dirKey]
+                if (savedPos != null) {
+                    val safeIndex = savedPos.first.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+                    listState.scrollToItem(safeIndex, savedPos.second.coerceAtLeast(0))
+                } else {
+                    listState.scrollToItem(0, 0)
+                }
+            }
         }.onFailure { err ->
             entries = emptyList()
             errorMessage = err.message ?: "无法读取目录"
@@ -634,7 +677,7 @@ fun ContainerFileBrowserScreen(
                     ) {
                         PathBreadcrumbBar(
                             currentPath = currentPath,
-                            onSelectPath = { currentPath = it },
+                            onSelectPath = { navigateToPath(it) },
                             modifier = Modifier.weight(1f),
                         )
                         Box(
@@ -723,14 +766,14 @@ fun ContainerFileBrowserScreen(
                             QuickJumpChip(
                                 label = "↑ 上级",
                                 selected = false,
-                                onClick = { currentPath = ContainerFileManager.parentGuestPath(currentPath) },
+                                onClick = { navigateToPath(ContainerFileManager.parentGuestPath(currentPath)) },
                             )
                         }
                         quickJumpChips.forEach { (label, targetPath) ->
                             QuickJumpChip(
                                 label = label,
                                 selected = currentPath == targetPath,
-                                onClick = { currentPath = targetPath },
+                                onClick = { navigateToPath(targetPath) },
                             )
                         }
                     }
@@ -780,7 +823,7 @@ fun ContainerFileBrowserScreen(
                                         TextButton(
                                             text = "返回上级",
                                             onClick = {
-                                                currentPath = ContainerFileManager.parentGuestPath(currentPath)
+                                                navigateToPath(ContainerFileManager.parentGuestPath(currentPath))
                                             },
                                         )
                                     }
@@ -824,6 +867,7 @@ fun ContainerFileBrowserScreen(
                         }
                     } else {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         ) {
@@ -971,35 +1015,42 @@ fun ContainerFileBrowserScreen(
             }
         }
 
-        // Full-screen in-app text viewer & editor overlay
-        activeEditor?.let { session ->
-            InAppTextEditorOverlay(
-                session = session,
-                onSave = { updatedContent ->
-                    val res = ContainerFileManager.writeTextFile(
-                        context = context,
-                        container = session.container,
-                        guestPath = session.entry.guestPath,
-                        content = updatedContent,
-                        extraMounts = extraMounts,
-                    )
-                    if (res.isSuccess) {
-                        refreshNonce++
-                    }
-                    res
-                },
-                onInsertPath = {
-                    activeEditor = null
-                    onInsertPathsToTerminal(session.container.id, listOf(session.entry.guestPath))
-                },
-                onOpenExternal = {
-                    openExternalWithChooser(session.container, session.entry, forceChooser = true)
-                },
-                onCopyAll = { text ->
-                    copyTextToClipboard(session.entry.name, text, "已复制全部文本")
-                },
-                onClose = { activeEditor = null },
-            )
+        // Full-screen MT-style code viewer & editor overlay with smooth HyperOS slide transition
+        AnimatedVisibility(
+            visible = activeEditor != null,
+            enter = slideInHorizontally(animationSpec = tween(240)) { it / 2 } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(animationSpec = tween(210)) { it / 2 } + fadeOut(tween(170)),
+        ) {
+            val session = activeEditor ?: lastRenderedEditor
+            if (session != null) {
+                CodeTextEditorOverlay(
+                    session = session,
+                    onSave = { updatedContent ->
+                        val res = ContainerFileManager.writeTextFile(
+                            context = context,
+                            container = session.container,
+                            guestPath = session.entry.guestPath,
+                            content = updatedContent,
+                            extraMounts = extraMounts,
+                        )
+                        if (res.isSuccess) {
+                            refreshNonce++
+                        }
+                        res
+                    },
+                    onInsertPath = {
+                        activeEditor = null
+                        onInsertPathsToTerminal(session.container.id, listOf(session.entry.guestPath))
+                    },
+                    onOpenExternal = {
+                        openExternalWithChooser(session.container, session.entry, forceChooser = true)
+                    },
+                    onCopyAll = { text ->
+                        copyTextToClipboard(session.entry.name, text, "已复制全部文本")
+                    },
+                    onClose = { activeEditor = null },
+                )
+            }
         }
     }
 
@@ -1166,8 +1217,7 @@ fun ContainerFileBrowserScreen(
                         modifier = Modifier.fillMaxWidth(),
                         insideMargin = PaddingValues(12.dp),
                         onClick = {
-                            selectedContainerId = container.id
-                            currentPath = "/root"
+                            switchToContainer(container.id)
                             showContainerPicker = false
                         },
                     ) {
@@ -1825,279 +1875,6 @@ fun ContainerFileBrowserScreen(
 }
 
 @Composable
-private fun InAppTextEditorOverlay(
-    session: InAppEditorSession,
-    onSave: suspend (String) -> Result<ContainerFileEntry>,
-    onInsertPath: () -> Unit,
-    onOpenExternal: () -> Unit,
-    onCopyAll: (String) -> Unit,
-    onClose: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var text by remember(session.entry.guestPath, session.initialContent) {
-        mutableStateOf(session.initialContent)
-    }
-    var savedBaseline by remember(session.entry.guestPath, session.initialContent) {
-        mutableStateOf(session.initialContent)
-    }
-    var isSaving by remember { mutableStateOf(false) }
-    var showUnsavedDialog by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
-
-    val dirty = !session.truncated && text != savedBaseline
-
-    fun requestClose() {
-        if (dirty) {
-            showUnsavedDialog = true
-        } else {
-            onClose()
-        }
-    }
-
-    BackHandler(enabled = true) {
-        requestClose()
-    }
-
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MiuixTheme.colorScheme.surface),
-        topBar = {
-            SmallTopAppBar(
-                title = if (dirty) "${session.entry.name} *" else session.entry.name,
-                subtitle = if (session.truncated) {
-                    "${session.entry.guestPath} · 只读预览"
-                } else {
-                    "${session.entry.guestPath} · ${formatBytes(session.totalBytes)}"
-                },
-                navigationIcon = {
-                    IconButton(onClick = ::requestClose) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = "关闭编辑器",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { onCopyAll(text) }) {
-                        Icon(
-                            imageVector = MiuixIcons.Copy,
-                            contentDescription = "复制全部",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                    IconButton(onClick = { showMoreMenu = true }) {
-                        Icon(
-                            imageVector = MiuixIcons.More,
-                            contentDescription = "更多",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-            )
-        },
-        containerColor = MiuixTheme.colorScheme.surface,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .windowInsetsPadding(WindowInsets.ime),
-        ) {
-            if (session.truncated) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AgySemanticColors.warningColor().copy(alpha = 0.14f))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "文件超过 512 KB（共 ${formatBytes(session.totalBytes)}），当前为只读预览。可点击右上角使用外部应用打开完整文件。",
-                        fontSize = 12.sp,
-                        color = AgySemanticColors.warningColor(),
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
-                    .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-            ) {
-                if (text.isEmpty()) {
-                    Text(
-                        text = if (session.truncated) "(空文件)" else "在此输入文件内容...",
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-                BasicTextField(
-                    value = text,
-                    onValueChange = { if (!session.truncated) text = it },
-                    readOnly = session.truncated,
-                    textStyle = TextStyle(
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 19.sp,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
-                border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.2f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        text = "填入路径",
-                        onClick = onInsertPath,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!session.truncated) {
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    isSaving = true
-                                    onSave(text).onSuccess {
-                                        savedBaseline = text
-                                        Toast.makeText(context, "已保存 ${session.entry.name}", Toast.LENGTH_SHORT).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
-                                    }
-                                    isSaving = false
-                                }
-                            },
-                            enabled = dirty && !isSaving,
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                            modifier = Modifier.weight(1.4f),
-                        ) {
-                            Text(
-                                text = if (isSaving) "保存中..." else if (dirty) "保存修改" else "已保存",
-                                style = MiuixTheme.textStyles.button,
-                            )
-                        }
-                    } else {
-                        Button(
-                            onClick = onOpenExternal,
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                            modifier = Modifier.weight(1.4f),
-                        ) {
-                            Text("外部应用打开", style = MiuixTheme.textStyles.button)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showMoreMenu) {
-        WindowDialog(
-            show = true,
-            title = session.entry.name,
-            summary = session.entry.guestPath,
-            onDismissRequest = { showMoreMenu = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    ArrowPreference(
-                        title = "填入文件路径到终端",
-                        summary = session.entry.guestPath,
-                        onClick = {
-                            showMoreMenu = false
-                            onInsertPath()
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                    ArrowPreference(
-                        title = "用其他应用打开",
-                        summary = "通过系统应用选择器打开",
-                        onClick = {
-                            showMoreMenu = false
-                            onOpenExternal()
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                    ArrowPreference(
-                        title = "复制全部内容",
-                        onClick = {
-                            showMoreMenu = false
-                            onCopyAll(text)
-                        },
-                    )
-                }
-                TextButton(
-                    text = "取消",
-                    onClick = { showMoreMenu = false },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-
-    if (showUnsavedDialog) {
-        WindowDialog(
-            show = true,
-            title = "放弃未保存的修改？",
-            summary = "文件「${session.entry.name}」有未保存的更改。",
-            onDismissRequest = { showUnsavedDialog = false },
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TextButton(
-                    text = "放弃离开",
-                    onClick = {
-                        showUnsavedDialog = false
-                        onClose()
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = {
-                        showUnsavedDialog = false
-                        scope.launch {
-                            isSaving = true
-                            onSave(text).onSuccess {
-                                savedBaseline = text
-                                Toast.makeText(context, "已保存 ${session.entry.name}", Toast.LENGTH_SHORT).show()
-                                onClose()
-                            }.onFailure { err ->
-                                Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
-                            }
-                            isSaving = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("保存并关闭", style = MiuixTheme.textStyles.button)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MultiSelectBottomBar(
     onInsertPaths: () -> Unit,
     onCopy: () -> Unit,
@@ -2519,9 +2296,8 @@ private fun rememberFileVisualStyle(entry: ContainerFileEntry): FileVisualStyle 
     val warning = AgySemanticColors.warningColor()
     val neutral = MiuixTheme.colorScheme.onSurfaceVariantSummary
 
-    return remember(entry.name, entry.isDirectory, entry.isMountPoint, entry.isSymlink, primary, accent, running, warning, neutral) {
+    return remember(entry.name, entry.isDirectory, entry.isSymlink, primary, accent, running, warning, neutral) {
         when {
-            entry.isMountPoint -> FileVisualStyle(MiuixIcons.Layers, accent)
             entry.isDirectory -> FileVisualStyle(MiuixIcons.Folder, primary)
             else -> {
                 val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)

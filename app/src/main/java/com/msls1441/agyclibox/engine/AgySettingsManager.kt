@@ -154,10 +154,10 @@ object AgySettingsManager {
         OptionItem("vim", "vim", "Vim 模态键位编辑"),
     )
 
-    val USAGE_INDICATOR_OPTIONS: List<Pair<String, String>> = listOf(
-        "context" to "上下文占用 (context)",
-        "quota" to "额度余量 (quota)",
-        "reset" to "重置倒计时 (reset)",
+    val USAGE_INDICATOR_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("context", "上下文占用", "context · 显示当前上下文窗口占用比例"),
+        OptionItem("quota", "额度余量", "quota · 显示剩余调用额度"),
+        OptionItem("reset", "重置倒计时", "reset · 显示下次额度重置倒计时"),
     )
 
     val PERMISSION_RULE_TEMPLATES: List<String> = listOf(

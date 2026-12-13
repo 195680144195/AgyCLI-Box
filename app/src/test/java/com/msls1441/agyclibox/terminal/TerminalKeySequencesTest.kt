@@ -105,13 +105,13 @@ class TerminalKeySequencesTest {
         assertEquals(9, row1.size)
         assertEquals(9, row2.size)
         assertEquals(ExtraKeyId.UP, row1[4])
-        assertEquals(ExtraKeyId.ATTACH_FILE, row1[7])
+        assertEquals(ExtraKeyId.SCROLL_LOCK, row1[7])
         assertEquals(ExtraKeyId.ALT, row2[0])
         assertEquals(ExtraKeyId.SHIFT, row2[1])
         assertEquals(ExtraKeyId.LEFT, row2[3])
         assertEquals(ExtraKeyId.DOWN, row2[4])
         assertEquals(ExtraKeyId.RIGHT, row2[5])
-        assertEquals(ExtraKeyId.SCROLL_LOCK, row2[7])
+        assertEquals(ExtraKeyId.ATTACH_FILE, row2[7])
         assertEquals(ExtraKeyId.ENTER, row2[8])
         assertEquals(8, TerminalKeySequences.EXTRA_KEYS_EXPAND_ROW_1.size)
         assertEquals(8, TerminalKeySequences.EXTRA_KEYS_EXPAND_ROW_2.size)
@@ -126,10 +126,11 @@ class TerminalKeySequencesTest {
         assertEquals(ExtraKeyId.HIDE_KEYS, fs1[7])
         assertEquals(ExtraKeyId.EXIT_FULLSCREEN, fs1[8])
         assertEquals(ExtraKeyId.UP, fs2[4])
-        assertEquals(ExtraKeyId.ATTACH_FILE, fs2[7])
+        assertEquals(ExtraKeyId.SCROLL_LOCK, fs2[7])
         assertEquals(ExtraKeyId.LEFT, fs3[3])
         assertEquals(ExtraKeyId.DOWN, fs3[4])
         assertEquals(ExtraKeyId.RIGHT, fs3[5])
+        assertEquals(ExtraKeyId.ATTACH_FILE, fs3[7])
     }
 
     @Test
