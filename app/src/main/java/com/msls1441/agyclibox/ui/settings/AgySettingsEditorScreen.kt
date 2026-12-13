@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,8 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -63,7 +60,6 @@ import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
 import com.msls1441.agyclibox.ui.components.HyperOsInlineAction
-import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,12 +74,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
@@ -106,8 +100,6 @@ fun AgySettingsEditorScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(enabled = true) { onClose() }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -147,6 +139,7 @@ fun AgySettingsEditorScreen(
     var showEditorCmdDialog by remember { mutableStateOf(false) }
     var addRuleBucket by remember { mutableStateOf<RuleBucket?>(null) }
     var showAddWorkspaceDialog by remember { mutableStateOf(false) }
+    var showInvalidExitDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentContainer?.id, reloadNonce) {
         val target = currentContainer ?: return@LaunchedEffect
@@ -190,8 +183,11 @@ fun AgySettingsEditorScreen(
         }
     }
 
-    fun performSave(restartAfterSave: Boolean) {
-        val target = currentContainer ?: return
+    fun performSave(restartAfterSave: Boolean, closeAfterSave: Boolean = false) {
+        val target = currentContainer ?: run {
+            if (closeAfterSave) onClose()
+            return
+        }
         scope.launch {
             val settingsFile = AgySettingsManager.settingsFileForContainer(context.filesDir, target.id)
             val result = withContext(Dispatchers.IO) {
@@ -208,27 +204,59 @@ fun AgySettingsEditorScreen(
                 rawJsonText = saved.rawText
                 parseError = null
                 dirty = false
-                if (restartAfterSave) {
-                    Toast.makeText(
-                        context,
-                        "已保存 settings.json，正在重启「${target.name}」会话",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    onRestartContainerSessions(target.id)
-                    onClose()
-                } else {
-                    Toast.makeText(
-                        context,
-                        "已保存到 ${target.name}，新启动或重启 agy 后生效",
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                when {
+                    restartAfterSave -> {
+                        Toast.makeText(
+                            context,
+                            "已保存 settings.json，正在重启「${target.name}」会话",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        onRestartContainerSessions(target.id)
+                        onClose()
+                    }
+                    closeAfterSave -> {
+                        Toast.makeText(
+                            context,
+                            "已自动保存配置，重启 agy 后生效",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        onClose()
+                    }
+                    else -> {
+                        Toast.makeText(
+                            context,
+                            "已保存到 ${target.name}，重启 agy 后生效",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                 }
             }.onFailure { err ->
                 parseError = err.message ?: "保存失败"
-                Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
+                if (closeAfterSave) {
+                    showInvalidExitDialog = true
+                } else {
+                    Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
+
+    fun handleBackWithAutoSave() {
+        val target = currentContainer
+        if (target == null || !dirty) {
+            onClose()
+            return
+        }
+        if (isRawMode && AgySettingsManager.validateAndFormatRawJson(rawJsonText).isFailure) {
+            parseError = AgySettingsManager.validateAndFormatRawJson(rawJsonText)
+                .exceptionOrNull()?.message ?: "JSON 语法有误"
+            showInvalidExitDialog = true
+            return
+        }
+        performSave(restartAfterSave = false, closeAfterSave = true)
+    }
+
+    BackHandler(enabled = true) { handleBackWithAutoSave() }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -237,43 +265,12 @@ fun AgySettingsEditorScreen(
                 title = "Agy CLI 配置",
                 subtitle = currentContainer?.let { "${it.name} · settings.json" } ?: "无可用容器",
                 navigationIcon = {
-                    IconButton(onClick = onClose) {
+                    IconButton(onClick = { handleBackWithAutoSave() }) {
                         Icon(
                             imageVector = MiuixIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = "返回并自动保存",
                             tint = MiuixTheme.colorScheme.onSurface,
                         )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { reloadNonce++ },
-                        enabled = currentContainer != null && !isLoading,
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Refresh,
-                            contentDescription = "重新读取",
-                            tint = MiuixTheme.colorScheme.onSurface,
-                        )
-                    }
-                    if (currentContainer != null) {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (dirty) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                )
-                                .clickable(enabled = !isLoading) { performSave(restartAfterSave = false) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = if (dirty) "保存*" else "保存",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (dirty) Color.White else MiuixTheme.colorScheme.primary,
-                            )
-                        }
                     }
                 },
             )
@@ -307,6 +304,24 @@ fun AgySettingsEditorScreen(
                 }
             }
         } else {
+            val matchedPreset: AgyPermissionPreset? = remember(draft) {
+                when {
+                    draft.agentMode == "" &&
+                        draft.toolPermission == "request-review" &&
+                        !draft.allowNonWorkspaceAccess &&
+                        draft.artifactReviewPolicy == "asks-for-review" -> AgyPermissionPreset.STANDARD
+                    draft.agentMode == "accept-edits" &&
+                        draft.toolPermission == "always-proceed" &&
+                        draft.allowNonWorkspaceAccess &&
+                        draft.artifactReviewPolicy == "asks-for-review" -> AgyPermissionPreset.AUTO_EXEC_KEEP_PLAN
+                    draft.agentMode == "accept-edits" &&
+                        draft.toolPermission == "always-proceed" &&
+                        draft.allowNonWorkspaceAccess &&
+                        draft.artifactReviewPolicy == "always-proceed" -> AgyPermissionPreset.FULL_OPEN
+                    else -> null
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -315,7 +330,7 @@ fun AgySettingsEditorScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Container picker (when > 1 installed containers) & Mode switcher
+                // Top unified Miuix dropdown card: Container + Edit Mode + Permission Preset
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         if (installedContainers.size > 1) {
@@ -331,24 +346,50 @@ fun AgySettingsEditorScreen(
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ModeSegmentChip(
-                                text = "可视化编辑",
-                                selected = !isRawMode,
-                                onClick = { switchToVisualMode() },
-                                modifier = Modifier.weight(1f),
+
+                        val editModeItems = listOf("可视化编辑", "JSON 源码")
+                        WindowDropdownPreference(
+                            items = editModeItems,
+                            selectedIndex = if (isRawMode) 1 else 0,
+                            title = "编辑模式",
+                            summary = if (isRawMode) "直接编辑原始 JSON 文本" else "通过开关与下拉项配置，保留未知字段",
+                            onSelectedIndexChange = { idx ->
+                                if (idx == 0) switchToVisualMode() else switchToRawMode()
+                            },
+                        )
+
+                        if (!isRawMode) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            val presetLabels = listOf(
+                                "标准审批",
+                                "自动 + 保留计划审批",
+                                "完全免审",
+                                "自定义",
                             )
-                            ModeSegmentChip(
-                                text = "JSON 源码",
-                                selected = isRawMode,
-                                onClick = { switchToRawMode() },
-                                modifier = Modifier.weight(1f),
+                            val presetSelectedIdx = when (matchedPreset) {
+                                AgyPermissionPreset.STANDARD -> 0
+                                AgyPermissionPreset.AUTO_EXEC_KEEP_PLAN -> 1
+                                AgyPermissionPreset.FULL_OPEN -> 2
+                                null -> 3
+                            }
+                            val presetSummary = matchedPreset?.summary ?: "当前为自定义权限组合"
+                            WindowDropdownPreference(
+                                items = presetLabels,
+                                selectedIndex = presetSelectedIdx,
+                                title = "一键权限预设",
+                                summary = presetSummary,
+                                onSelectedIndexChange = { idx ->
+                                    val chosen = when (idx) {
+                                        0 -> AgyPermissionPreset.STANDARD
+                                        1 -> AgyPermissionPreset.AUTO_EXEC_KEEP_PLAN
+                                        2 -> AgyPermissionPreset.FULL_OPEN
+                                        else -> null
+                                    }
+                                    if (chosen != null) {
+                                        draft = AgySettingsManager.applyPreset(draft, chosen)
+                                        dirty = true
+                                    }
+                                },
                             )
                         }
                     }
@@ -378,101 +419,19 @@ fun AgySettingsEditorScreen(
                 }
 
                 if (!isRawMode) {
-                    // 1. One-tap Permission Presets
-                    item { SmallTitle(text = "一键权限预设") }
-                    item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            insideMargin = PaddingValues(14.dp),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AgyPermissionPreset.entries.forEach { preset ->
-                                    val isCurrentPreset = when (preset) {
-                                        AgyPermissionPreset.STANDARD ->
-                                            draft.agentMode == "" &&
-                                                draft.toolPermission == "request-review" &&
-                                                !draft.allowNonWorkspaceAccess &&
-                                                draft.artifactReviewPolicy == "asks-for-review"
-                                        AgyPermissionPreset.AUTO_EXEC_KEEP_PLAN ->
-                                            draft.agentMode == "accept-edits" &&
-                                                draft.toolPermission == "always-proceed" &&
-                                                draft.allowNonWorkspaceAccess &&
-                                                draft.artifactReviewPolicy == "asks-for-review"
-                                        AgyPermissionPreset.FULL_OPEN ->
-                                            draft.agentMode == "accept-edits" &&
-                                                draft.toolPermission == "always-proceed" &&
-                                                draft.allowNonWorkspaceAccess &&
-                                                draft.artifactReviewPolicy == "always-proceed"
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (isCurrentPreset) {
-                                            MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                        } else {
-                                            MiuixTheme.colorScheme.surface
-                                        },
-                                        border = BorderStroke(
-                                            width = if (isCurrentPreset) 1.dp else 0.5.dp,
-                                            color = if (isCurrentPreset) {
-                                                MiuixTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                            } else {
-                                                MiuixTheme.colorScheme.outline.copy(alpha = 0.22f)
-                                            },
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                draft = AgySettingsManager.applyPreset(draft, preset)
-                                                dirty = true
-                                            },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = preset.title,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (isCurrentPreset) {
-                                                        MiuixTheme.colorScheme.primary
-                                                    } else {
-                                                        MiuixTheme.colorScheme.onSurface
-                                                    },
-                                                )
-                                                Text(
-                                                    text = preset.summary,
-                                                    fontSize = 11.sp,
-                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                )
-                                            }
-                                            if (isCurrentPreset) {
-                                                StatusPill(text = "当前", color = MiuixTheme.colorScheme.primary)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. Safety & Permissions
+                    // 1. Safety & Permissions
                     item { SmallTitle(text = "安全与权限") }
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             val modeOptions = AgySettingsManager.AGENT_MODE_OPTIONS
-                            val modeIdx = modeOptions.indexOfFirst { it.first == draft.agentMode }.coerceAtLeast(0)
+                            val modeIdx = modeOptions.indexOfFirst { it.value == draft.agentMode }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = modeOptions.map { it.second },
+                                items = modeOptions.map { it.shortLabel },
                                 selectedIndex = modeIdx,
                                 title = "Agent 模式 (agentMode)",
-                                summary = modeOptions[modeIdx].second,
+                                summary = modeOptions[modeIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(agentMode = modeOptions[idx].first)
+                                    draft = draft.copy(agentMode = modeOptions[idx].value)
                                     dirty = true
                                 },
                             )
@@ -487,14 +446,14 @@ fun AgySettingsEditorScreen(
                             }
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val permOptions = AgySettingsManager.TOOL_PERMISSION_OPTIONS
-                            val permIdx = permOptions.indexOfFirst { it.first == draft.toolPermission }.coerceAtLeast(0)
+                            val permIdx = permOptions.indexOfFirst { it.value == draft.toolPermission }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = permOptions.map { it.second },
+                                items = permOptions.map { it.shortLabel },
                                 selectedIndex = permIdx,
                                 title = "工具权限 (toolPermission)",
-                                summary = permOptions[permIdx].second,
+                                summary = permOptions[permIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(toolPermission = permOptions[idx].first)
+                                    draft = draft.copy(toolPermission = permOptions[idx].value)
                                     dirty = true
                                 },
                             )
@@ -505,26 +464,26 @@ fun AgySettingsEditorScreen(
                                     draft = draft.copy(allowNonWorkspaceAccess = enabled)
                                     dirty = true
                                 },
-                                title = "工作区外文件访问 (allowNonWorkspaceAccess)",
-                                summary = "允许读写当前工作目录以外的文件（含共享目录等）",
+                                title = "工作区外文件访问",
+                                summary = "allowNonWorkspaceAccess · 允许读写当前目录以外的文件",
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val reviewOptions = AgySettingsManager.ARTIFACT_REVIEW_OPTIONS
-                            val reviewIdx = reviewOptions.indexOfFirst { it.first == draft.artifactReviewPolicy }.coerceAtLeast(0)
+                            val reviewIdx = reviewOptions.indexOfFirst { it.value == draft.artifactReviewPolicy }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = reviewOptions.map { it.second },
+                                items = reviewOptions.map { it.shortLabel },
                                 selectedIndex = reviewIdx,
-                                title = "计划 / Artifact 审核 (artifactReviewPolicy)",
-                                summary = reviewOptions[reviewIdx].second,
+                                title = "计划 / Artifact 审核",
+                                summary = reviewOptions[reviewIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(artifactReviewPolicy = reviewOptions[idx].first)
+                                    draft = draft.copy(artifactReviewPolicy = reviewOptions[idx].value)
                                     dirty = true
                                 },
                             )
                         }
                     }
 
-                    // 2b. Permissions Rules & Trusted Workspaces
+                    // 1b. Permissions Rules & Trusted Workspaces
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -578,7 +537,7 @@ fun AgySettingsEditorScreen(
                         }
                     }
 
-                    // 3. Model & Quota
+                    // 2. Model & Quota
                     item { SmallTitle(text = "模型与额度") }
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
@@ -589,14 +548,14 @@ fun AgySettingsEditorScreen(
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val providerOptions = AgySettingsManager.MODEL_PROVIDER_OPTIONS
-                            val providerIdx = providerOptions.indexOfFirst { it.first == draft.modelProvider }.coerceAtLeast(0)
+                            val providerIdx = providerOptions.indexOfFirst { it.value == draft.modelProvider }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = providerOptions.map { it.second },
+                                items = providerOptions.map { it.shortLabel },
                                 selectedIndex = providerIdx,
-                                title = "模型提供方 (modelProvider)",
-                                summary = providerOptions[providerIdx].second,
+                                title = "模型提供方",
+                                summary = providerOptions[providerIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(modelProvider = providerOptions[idx].first)
+                                    draft = draft.copy(modelProvider = providerOptions[idx].value)
                                     dirty = true
                                 },
                             )
@@ -607,90 +566,90 @@ fun AgySettingsEditorScreen(
                                     draft = draft.copy(useG1Credits = enabled)
                                     dirty = true
                                 },
-                                title = "使用 AI Credits (useG1Credits)",
-                                summary = "套餐配额用完后是否自动消耗 AI Credits",
+                                title = "使用 AI Credits",
+                                summary = "useG1Credits · 套餐配额用完后自动消耗 AI Credits",
                             )
                         }
                     }
 
-                    // 4. Interface & Behavior
+                    // 3. Interface & Behavior
                     item { SmallTitle(text = "界面与交互") }
                     item {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             val verbOptions = AgySettingsManager.VERBOSITY_OPTIONS
-                            val verbIdx = verbOptions.indexOfFirst { it.first == draft.verbosity }.coerceAtLeast(0)
+                            val verbIdx = verbOptions.indexOfFirst { it.value == draft.verbosity }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = verbOptions.map { it.second },
+                                items = verbOptions.map { it.shortLabel },
                                 selectedIndex = verbIdx,
-                                title = "输出详细度 (verbosity)",
-                                summary = verbOptions[verbIdx].second,
+                                title = "输出详细度",
+                                summary = verbOptions[verbIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(verbosity = verbOptions[idx].first)
+                                    draft = draft.copy(verbosity = verbOptions[idx].value)
                                     dirty = true
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val schemeOptions = AgySettingsManager.COLOR_SCHEME_OPTIONS
-                            val schemeIdx = schemeOptions.indexOfFirst { it.first == draft.colorScheme }.coerceAtLeast(0)
+                            val schemeIdx = schemeOptions.indexOfFirst { it.value == draft.colorScheme }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = schemeOptions.map { it.second },
+                                items = schemeOptions.map { it.shortLabel },
                                 selectedIndex = schemeIdx,
-                                title = "CLI 配色 (colorScheme)",
-                                summary = schemeOptions[schemeIdx].second,
+                                title = "CLI 配色",
+                                summary = schemeOptions[schemeIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(colorScheme = schemeOptions[idx].first)
+                                    draft = draft.copy(colorScheme = schemeOptions[idx].value)
                                     dirty = true
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val altOptions = AgySettingsManager.ALT_SCREEN_OPTIONS
-                            val altIdx = altOptions.indexOfFirst { it.first == draft.altScreenMode }.coerceAtLeast(0)
+                            val altIdx = altOptions.indexOfFirst { it.value == draft.altScreenMode }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = altOptions.map { it.second },
+                                items = altOptions.map { it.shortLabel },
                                 selectedIndex = altIdx,
-                                title = "渲染模式 (altScreenMode)",
-                                summary = altOptions[altIdx].second,
+                                title = "渲染模式",
+                                summary = altOptions[altIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(altScreenMode = altOptions[idx].first)
+                                    draft = draft.copy(altScreenMode = altOptions[idx].value)
                                     dirty = true
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val queueOptions = AgySettingsManager.QUEUED_MESSAGES_OPTIONS
-                            val queueIdx = queueOptions.indexOfFirst { it.first == draft.queuedMessages }.coerceAtLeast(0)
+                            val queueIdx = queueOptions.indexOfFirst { it.value == draft.queuedMessages }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = queueOptions.map { it.second },
+                                items = queueOptions.map { it.shortLabel },
                                 selectedIndex = queueIdx,
-                                title = "排队消息策略 (queuedMessages)",
-                                summary = queueOptions[queueIdx].second,
+                                title = "排队消息策略",
+                                summary = queueOptions[queueIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(queuedMessages = queueOptions[idx].first)
+                                    draft = draft.copy(queuedMessages = queueOptions[idx].value)
                                     dirty = true
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val speedOptions = AgySettingsManager.ANIMATION_SPEED_OPTIONS
-                            val speedIdx = speedOptions.indexOfFirst { it.first == draft.runningLightSpeed }.coerceAtLeast(0)
+                            val speedIdx = speedOptions.indexOfFirst { it.value == draft.runningLightSpeed }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = speedOptions.map { it.second },
+                                items = speedOptions.map { it.shortLabel },
                                 selectedIndex = speedIdx,
-                                title = "动画速度 (runningLightSpeed)",
-                                summary = speedOptions[speedIdx].second,
+                                title = "动画速度",
+                                summary = speedOptions[speedIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(runningLightSpeed = speedOptions[idx].first)
+                                    draft = draft.copy(runningLightSpeed = speedOptions[idx].value)
                                     dirty = true
                                 },
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val edModeOptions = AgySettingsManager.EDITOR_MODE_OPTIONS
-                            val edModeIdx = edModeOptions.indexOfFirst { it.first == draft.editorMode }.coerceAtLeast(0)
+                            val edModeIdx = edModeOptions.indexOfFirst { it.value == draft.editorMode }.coerceAtLeast(0)
                             WindowDropdownPreference(
-                                items = edModeOptions.map { it.second },
+                                items = edModeOptions.map { it.shortLabel },
                                 selectedIndex = edModeIdx,
-                                title = "输入框编辑模式 (editorMode)",
-                                summary = edModeOptions[edModeIdx].second,
+                                title = "输入框编辑模式",
+                                summary = edModeOptions[edModeIdx].description,
                                 onSelectedIndexChange = { idx ->
-                                    draft = draft.copy(editorMode = edModeOptions[idx].first)
+                                    draft = draft.copy(editorMode = edModeOptions[idx].value)
                                     dirty = true
                                 },
                             )
@@ -755,8 +714,8 @@ fun AgySettingsEditorScreen(
                                     draft = draft.copy(notifications = it)
                                     dirty = true
                                 },
-                                title = "终端响铃通知 (notifications)",
-                                summary = "需要审批或任务完成时发送终端响铃",
+                                title = "终端响铃通知",
+                                summary = "notifications · 需要审批或任务完成时响铃提示",
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             SwitchPreference(
@@ -765,8 +724,8 @@ fun AgySettingsEditorScreen(
                                     draft = draft.copy(showTips = it)
                                     dirty = true
                                 },
-                                title = "显示使用小提示 (showTips)",
-                                summary = "生成回复期间展示使用技巧提示",
+                                title = "显示使用小提示",
+                                summary = "showTips · 生成回复期间展示使用技巧提示",
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             SwitchPreference(
@@ -775,8 +734,8 @@ fun AgySettingsEditorScreen(
                                     draft = draft.copy(copyOnSelect = it)
                                     dirty = true
                                 },
-                                title = "选中即复制 (copyOnSelect)",
-                                summary = "在 alt-screen 模式下选区松手即自动复制",
+                                title = "选中即复制",
+                                summary = "copyOnSelect · 在 alt-screen 模式下选区松手即自动复制",
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             SwitchPreference(
@@ -785,8 +744,8 @@ fun AgySettingsEditorScreen(
                                     draft = draft.copy(useTerminalCursor = it)
                                     dirty = true
                                 },
-                                title = "使用终端原生光标 (useTerminalCursor)",
-                                summary = "改用终端自身的光标形态替代块状光标",
+                                title = "使用终端原生光标",
+                                summary = "useTerminalCursor · 改用终端自身光标形态替代块状光标",
                             )
                         }
                     }
@@ -805,11 +764,15 @@ fun AgySettingsEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = if (fileExists) "已加载现有配置文件" else "文件尚未创建（保存后新建）",
+                                        text = if (fileExists) "已加载现有配置" else "保存后新建文件",
                                         fontSize = 11.sp,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        HyperOsInlineAction(
+                                            text = "重读",
+                                            onClick = { reloadNonce++ },
+                                        )
                                         HyperOsInlineAction(
                                             text = "格式化",
                                             onClick = {
@@ -866,7 +829,7 @@ fun AgySettingsEditorScreen(
                     }
                 }
 
-                // Bottom Save Actions
+                // Bottom Save & Save-and-Restart Actions (kept per user request; Back also auto-saves!)
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -874,7 +837,7 @@ fun AgySettingsEditorScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "保存将原子写入容器内 /root/.gemini/antigravity-cli/settings.json，未展示的高阶或未知字段会原样保留。",
+                                text = "返回时会自动保存修改；也可直接点击下方按钮保存或立即重启终端使配置生效（未知字段原样保留）。",
                                 fontSize = 11.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 lineHeight = 16.sp,
@@ -906,6 +869,26 @@ fun AgySettingsEditorScreen(
 
                 item { Spacer(modifier = Modifier.height(16.dp)) }
             }
+        }
+    }
+
+    // Invalid JSON on exit dialog
+    if (showInvalidExitDialog) {
+        WindowDialog(
+            show = true,
+            title = "JSON 格式有误，无法自动保存",
+            summary = parseError ?: "请修复 JSON 语法后再保存，或放弃本次修改直接返回。",
+            onDismissRequest = { showInvalidExitDialog = false },
+        ) {
+            DialogActionFooter(
+                negativeText = "放弃修改返回",
+                positiveText = "留在此页修复",
+                onNegative = {
+                    showInvalidExitDialog = false
+                    onClose()
+                },
+                onPositive = { showInvalidExitDialog = false },
+            )
         }
     }
 
@@ -1064,32 +1047,6 @@ fun AgySettingsEditorScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ModeSegmentChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surface,
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else MiuixTheme.colorScheme.onSurface,
-        )
     }
 }
 

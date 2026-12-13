@@ -2,6 +2,9 @@ package com.msls1441.agyclibox.engine
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.MountBinding
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +15,9 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Locale
 
 /**
  * Metadata entry for a file, directory, symlink, or bind mount inside a container.
@@ -25,6 +31,20 @@ data class ContainerFileEntry(
     val sizeBytes: Long,
     val lastModifiedMs: Long,
     val symlinkTarget: String? = null,
+)
+
+data class TextFileContent(
+    val content: String,
+    val truncated: Boolean,
+    val totalBytes: Long,
+)
+
+data class ContainerFileDetails(
+    val entry: ContainerFileEntry,
+    val hostPath: String,
+    val permissions: String,
+    val mimeType: String,
+    val childCount: Int? = null,
 )
 
 /**
@@ -117,7 +137,8 @@ object ContainerFileManager {
         val enabledMounts = enabledMountsMap(container, extraMounts)
         val entriesByName = LinkedHashMap<String, ContainerFileEntry>()
 
-        val children = hostDir.listFiles() ?: emptyArray()
+        val children = hostDir.listFiles()
+            ?: throw IllegalStateException("无权访问或读取目录失败: $normalizedDir")
         for (child in children) {
             val childGuestPath = joinGuestPath(normalizedDir, child.name)
             val isMount = enabledMounts.containsKey(childGuestPath)
@@ -207,6 +228,547 @@ object ContainerFileManager {
             rawFileForSymlink = targetFile,
             isMountPoint = enabledMountsMap(container, extraMounts).containsKey(targetGuest),
         )
+    }
+
+    suspend fun createFile(
+        context: Context,
+        container: ContainerConfig,
+        parentGuestPath: String,
+        fileName: String,
+        initialContent: String = "",
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
+        createFile(context.filesDir, container, parentGuestPath, fileName, initialContent, extraMounts)
+    }
+
+    fun createFile(
+        filesDir: File,
+        container: ContainerConfig,
+        parentGuestPath: String,
+        fileName: String,
+        initialContent: String = "",
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = runCatching {
+        val cleanName = validateEntryName(fileName)
+        val targetGuest = joinGuestPath(normalizeGuestPath(parentGuestPath), cleanName)
+        val targetFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = targetGuest,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
+        if (targetFile.exists() || Files.isSymbolicLink(targetFile.toPath())) {
+            throw IllegalStateException("目标已存在: $cleanName")
+        }
+        targetFile.parentFile?.mkdirs()
+        targetFile.writeText(initialContent, Charsets.UTF_8)
+        buildEntry(
+            name = cleanName,
+            guestPath = targetGuest,
+            file = targetFile,
+            rawFileForSymlink = targetFile,
+            isMountPoint = false,
+        )
+    }
+
+    suspend fun readTextForEdit(
+        context: Context,
+        container: ContainerConfig,
+        guestPath: String,
+        maxBytes: Int = 512 * 1024,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<TextFileContent> = withContext(Dispatchers.IO) {
+        readTextForEdit(context.filesDir, container, guestPath, maxBytes, extraMounts)
+    }
+
+    fun readTextForEdit(
+        filesDir: File,
+        container: ContainerConfig,
+        guestPath: String,
+        maxBytes: Int = 512 * 1024,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<TextFileContent> = runCatching {
+        val normalized = normalizeGuestPath(guestPath)
+        val file = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = true,
+            extraMounts = extraMounts,
+        )
+        require(file.exists() && file.isFile) { "不是可读普通文件: $normalized" }
+        val limit = maxBytes.coerceAtLeast(1024)
+        val buffer = ByteArray(limit)
+        val readCount = FileInputStream(file).use { fis ->
+            var total = 0
+            while (total < limit) {
+                val n = fis.read(buffer, total, limit - total)
+                if (n <= 0) break
+                total += n
+            }
+            total
+        }
+        val slice = buffer.copyOf(readCount)
+        val binaryControlCount = slice.count { b ->
+            val u = b.toInt() and 0xFF
+            u == 0 || (u < 0x20 && u != '\n'.code && u != '\r'.code && u != '\t'.code)
+        }
+        if (readCount > 0 && binaryControlCount * 10 > readCount) {
+            throw IllegalStateException("检测到二进制文件，请使用外部应用打开 (${file.length()} bytes)")
+        }
+        val totalBytes = file.length()
+        TextFileContent(
+            content = slice.toString(Charsets.UTF_8),
+            truncated = totalBytes > limit,
+            totalBytes = totalBytes,
+        )
+    }
+
+    suspend fun writeTextFile(
+        context: Context,
+        container: ContainerConfig,
+        guestPath: String,
+        content: String,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
+        writeTextFile(context.filesDir, container, guestPath, content, extraMounts)
+    }
+
+    fun writeTextFile(
+        filesDir: File,
+        container: ContainerConfig,
+        guestPath: String,
+        content: String,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = runCatching {
+        val normalized = normalizeGuestPath(guestPath)
+        if (normalized == "/") {
+            throw SecurityException("禁止写入根目录 '/'")
+        }
+        val targetFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
+        val targetPath = targetFile.toPath()
+        if (Files.isSymbolicLink(targetPath)) {
+            throw SecurityException("为防止路径穿越，禁止直接覆盖符号链接文件: $normalized")
+        }
+        if (Files.isDirectory(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw IllegalArgumentException("目标是目录，无法写入文本: $normalized")
+        }
+        val parent = targetFile.parentFile
+        parent?.mkdirs()
+        val tempFile = if (parent != null) {
+            File(parent, ".${targetFile.name}.agycli.tmp.${System.nanoTime()}")
+        } else {
+            null
+        }
+        if (tempFile != null) {
+            try {
+                tempFile.writeText(content, Charsets.UTF_8)
+                val moved = runCatching {
+                    Files.move(
+                        tempFile.toPath(),
+                        targetPath,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                    true
+                }.getOrElse {
+                    tempFile.renameTo(targetFile)
+                }
+                if (!moved) {
+                    targetFile.writeText(content, Charsets.UTF_8)
+                }
+            } finally {
+                if (tempFile.exists()) {
+                    tempFile.delete()
+                }
+            }
+        } else {
+            targetFile.writeText(content, Charsets.UTF_8)
+        }
+        buildEntry(
+            name = targetFile.name,
+            guestPath = normalized,
+            file = targetFile,
+            rawFileForSymlink = targetFile,
+            isMountPoint = false,
+        )
+    }
+
+    suspend fun copyEntry(
+        context: Context,
+        sourceContainer: ContainerConfig,
+        sourceGuestPath: String,
+        targetContainer: ContainerConfig,
+        targetDirGuestPath: String,
+        sourceExtraMounts: List<MountBinding> = emptyList(),
+        targetExtraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
+        copyEntry(
+            filesDir = context.filesDir,
+            sourceContainer = sourceContainer,
+            sourceGuestPath = sourceGuestPath,
+            targetContainer = targetContainer,
+            targetDirGuestPath = targetDirGuestPath,
+            sourceExtraMounts = sourceExtraMounts,
+            targetExtraMounts = targetExtraMounts,
+        )
+    }
+
+    fun copyEntry(
+        filesDir: File,
+        sourceContainer: ContainerConfig,
+        sourceGuestPath: String,
+        targetContainer: ContainerConfig,
+        targetDirGuestPath: String,
+        sourceExtraMounts: List<MountBinding> = emptyList(),
+        targetExtraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = runCatching {
+        val normSrc = normalizeGuestPath(sourceGuestPath)
+        val normTargetDir = normalizeGuestPath(targetDirGuestPath)
+        if (normSrc == "/") {
+            throw SecurityException("禁止复制根目录 '/'")
+        }
+        val sourceFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = sourceContainer,
+            guestPath = normSrc,
+            followLeafSymlink = false,
+            extraMounts = sourceExtraMounts,
+        )
+        val targetParentDir = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = targetContainer,
+            guestPath = normTargetDir,
+            followLeafSymlink = true,
+            extraMounts = targetExtraMounts,
+        )
+        val srcPath = sourceFile.toPath()
+        if (!Files.exists(srcPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw IllegalArgumentException("源文件或目录不存在: $normSrc")
+        }
+        require(targetParentDir.exists() && targetParentDir.isDirectory) {
+            "目标目录不存在: $normTargetDir"
+        }
+
+        val srcIsDir = Files.isDirectory(srcPath, LinkOption.NOFOLLOW_LINKS)
+        if (srcIsDir) {
+            val srcCanonical = sourceFile.canonicalFile.toPath()
+            val dstParentCanonical = targetParentDir.canonicalFile.toPath()
+            if (dstParentCanonical == srcCanonical || dstParentCanonical.startsWith(srcCanonical)) {
+                throw IllegalArgumentException("不能将目录复制到其自身或子目录中")
+            }
+        }
+
+        val uniqueName = resolveUniqueTargetName(targetParentDir, sourceFile.name, srcIsDir)
+        val destGuest = joinGuestPath(normTargetDir, uniqueName)
+        val destFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = targetContainer,
+            guestPath = destGuest,
+            followLeafSymlink = false,
+            extraMounts = targetExtraMounts,
+        )
+        val destPath = destFile.toPath()
+
+        when {
+            Files.isSymbolicLink(srcPath) -> {
+                val linkTarget = Files.readSymbolicLink(srcPath)
+                Files.createSymbolicLink(destPath, linkTarget)
+            }
+            srcIsDir -> {
+                SafeFileWalker.copyTreePreservingSymlinks(sourceFile, destFile)
+            }
+            else -> {
+                destFile.parentFile?.mkdirs()
+                Files.copy(srcPath, destPath, LinkOption.NOFOLLOW_LINKS)
+            }
+        }
+
+        buildEntry(
+            name = uniqueName,
+            guestPath = destGuest,
+            file = destFile,
+            rawFileForSymlink = destFile,
+            isMountPoint = false,
+        )
+    }
+
+    suspend fun moveEntry(
+        context: Context,
+        sourceContainer: ContainerConfig,
+        sourceGuestPath: String,
+        targetContainer: ContainerConfig,
+        targetDirGuestPath: String,
+        sourceExtraMounts: List<MountBinding> = emptyList(),
+        targetExtraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
+        moveEntry(
+            filesDir = context.filesDir,
+            sourceContainer = sourceContainer,
+            sourceGuestPath = sourceGuestPath,
+            targetContainer = targetContainer,
+            targetDirGuestPath = targetDirGuestPath,
+            sourceExtraMounts = sourceExtraMounts,
+            targetExtraMounts = targetExtraMounts,
+        )
+    }
+
+    fun moveEntry(
+        filesDir: File,
+        sourceContainer: ContainerConfig,
+        sourceGuestPath: String,
+        targetContainer: ContainerConfig,
+        targetDirGuestPath: String,
+        sourceExtraMounts: List<MountBinding> = emptyList(),
+        targetExtraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileEntry> = runCatching {
+        val normSrc = normalizeGuestPath(sourceGuestPath)
+        val normTargetDir = normalizeGuestPath(targetDirGuestPath)
+        if (normSrc == "/") {
+            throw SecurityException("禁止移动根目录 '/'")
+        }
+        if (enabledMountsMap(sourceContainer, sourceExtraMounts).containsKey(normSrc)) {
+            throw SecurityException("禁止移动活动挂载点根目录: $normSrc")
+        }
+        val sourceFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = sourceContainer,
+            guestPath = normSrc,
+            followLeafSymlink = false,
+            extraMounts = sourceExtraMounts,
+        )
+        val targetParentDir = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = targetContainer,
+            guestPath = normTargetDir,
+            followLeafSymlink = true,
+            extraMounts = targetExtraMounts,
+        )
+        val srcPath = sourceFile.toPath()
+        if (!Files.exists(srcPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw IllegalArgumentException("源文件或目录不存在: $normSrc")
+        }
+        require(targetParentDir.exists() && targetParentDir.isDirectory) {
+            "目标目录不存在: $normTargetDir"
+        }
+
+        if (sourceContainer.id == targetContainer.id && parentGuestPath(normSrc) == normTargetDir) {
+            return@runCatching buildEntry(
+                name = sourceFile.name,
+                guestPath = normSrc,
+                file = sourceFile,
+                rawFileForSymlink = sourceFile,
+                isMountPoint = false,
+            )
+        }
+
+        val srcIsDir = Files.isDirectory(srcPath, LinkOption.NOFOLLOW_LINKS)
+        if (srcIsDir) {
+            val srcCanonical = sourceFile.canonicalFile.toPath()
+            val dstParentCanonical = targetParentDir.canonicalFile.toPath()
+            if (dstParentCanonical == srcCanonical || dstParentCanonical.startsWith(srcCanonical)) {
+                throw IllegalArgumentException("不能将目录移动到其自身或子目录中")
+            }
+        }
+
+        val uniqueName = resolveUniqueTargetName(targetParentDir, sourceFile.name, srcIsDir)
+        val destGuest = joinGuestPath(normTargetDir, uniqueName)
+        val destFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = targetContainer,
+            guestPath = destGuest,
+            followLeafSymlink = false,
+            extraMounts = targetExtraMounts,
+        )
+
+        if (sourceFile.renameTo(destFile)) {
+            return@runCatching buildEntry(
+                name = uniqueName,
+                guestPath = destGuest,
+                file = destFile,
+                rawFileForSymlink = destFile,
+                isMountPoint = false,
+            )
+        }
+
+        // Cross-filesystem fallback: copy safely then remove source without following symlinks.
+        val copied = copyEntry(
+            filesDir = filesDir,
+            sourceContainer = sourceContainer,
+            sourceGuestPath = normSrc,
+            targetContainer = targetContainer,
+            targetDirGuestPath = normTargetDir,
+            sourceExtraMounts = sourceExtraMounts,
+            targetExtraMounts = targetExtraMounts,
+        ).getOrThrow()
+
+        val deleted = if (Files.isSymbolicLink(srcPath)) {
+            Files.deleteIfExists(srcPath)
+        } else if (srcIsDir) {
+            SafeFileWalker.deleteTreeSafely(sourceFile)
+        } else {
+            sourceFile.delete()
+        }
+        if (!deleted) {
+            throw IllegalStateException("已复制到目标目录，但清理源文件失败: $normSrc")
+        }
+        copied
+    }
+
+    suspend fun prepareFileForExternalOpen(
+        context: Context,
+        container: ContainerConfig,
+        guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<Pair<Uri, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val normalized = normalizeGuestPath(guestPath)
+            val sourceFile = resolveGuestPathToHostFile(
+                filesDir = context.filesDir,
+                container = container,
+                guestPath = normalized,
+                followLeafSymlink = true,
+                extraMounts = extraMounts,
+            )
+            require(sourceFile.exists() && sourceFile.isFile) { "只能打开普通文件: $normalized" }
+
+            val canonicalSource = sourceFile.canonicalFile
+            val filesRoot = context.filesDir.canonicalFile
+            val cacheRoot = context.cacheDir.canonicalFile
+            val isDirectlyShared = canonicalSource.toPath().startsWith(filesRoot.toPath()) ||
+                canonicalSource.toPath().startsWith(cacheRoot.toPath())
+
+            val shareableFile = if (isDirectlyShared) {
+                canonicalSource
+            } else {
+                val previewBase = File(context.cacheDir, "open-preview").apply { mkdirs() }
+                // Clean preview subdirs older than 24 hours to prevent unbounded cache growth.
+                val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+                previewBase.listFiles()?.forEach { old ->
+                    if (old.lastModified() < cutoff) {
+                        SafeFileWalker.deleteTreeSafely(old)
+                    }
+                }
+                val batchDir = File(previewBase, System.currentTimeMillis().toString()).apply { mkdirs() }
+                val cachedCopy = File(batchDir, sourceFile.name)
+                sourceFile.copyTo(cachedCopy, overwrite = true)
+                cachedCopy
+            }
+
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                shareableFile,
+            )
+            uri to guessMimeType(sourceFile.name)
+        }
+    }
+
+    suspend fun getEntryDetails(
+        context: Context,
+        container: ContainerConfig,
+        guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileDetails> = withContext(Dispatchers.IO) {
+        getEntryDetails(context.filesDir, container, guestPath, extraMounts)
+    }
+
+    fun getEntryDetails(
+        filesDir: File,
+        container: ContainerConfig,
+        guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Result<ContainerFileDetails> = runCatching {
+        val normalized = normalizeGuestPath(guestPath)
+        val rawFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
+        val resolvedFile = runCatching {
+            resolveGuestPathToHostFile(
+                filesDir = filesDir,
+                container = container,
+                guestPath = normalized,
+                followLeafSymlink = true,
+                extraMounts = extraMounts,
+            )
+        }.getOrNull() ?: rawFile
+
+        val isMount = enabledMountsMap(container, extraMounts).containsKey(normalized)
+        val entry = buildEntry(
+            name = if (normalized == "/") "/" else normalized.substringAfterLast('/'),
+            guestPath = normalized,
+            file = resolvedFile,
+            rawFileForSymlink = rawFile,
+            isMountPoint = isMount,
+        )
+        val permString = runCatching {
+            PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(resolvedFile.toPath(), LinkOption.NOFOLLOW_LINKS),
+            )
+        }.getOrElse {
+            buildString {
+                append(if (resolvedFile.canRead()) 'r' else '-')
+                append(if (resolvedFile.canWrite()) 'w' else '-')
+                append(if (resolvedFile.canExecute()) 'x' else '-')
+            }
+        }
+        val childCount = if (entry.isDirectory) {
+            runCatching { resolvedFile.listFiles()?.size }.getOrNull()
+        } else {
+            null
+        }
+        ContainerFileDetails(
+            entry = entry,
+            hostPath = resolvedFile.absolutePath,
+            permissions = permString,
+            mimeType = if (entry.isDirectory) "inode/directory" else guessMimeType(entry.name),
+            childCount = childCount,
+        )
+    }
+
+    fun resolveDisplayName(context: Context, uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun isLikelyTextFile(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        if (lower in EXTENSIONLESS_TEXT_NAMES) return true
+        val ext = lower.substringAfterLast('.', missingDelimiterValue = "")
+        if (ext.isNotEmpty() && ext in TEXT_EXTENSIONS) return true
+        if (lower.startsWith(".") && lower in DOTFILE_TEXT_NAMES) return true
+        return false
+    }
+
+    fun guessMimeType(name: String): String {
+        val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
+        if (ext.isNotEmpty()) {
+            COMMON_MIME_TYPES[ext]?.let { return it }
+            runCatching { MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        return if (isLikelyTextFile(name)) "text/plain" else "*/*"
     }
 
     suspend fun deleteEntry(
@@ -606,6 +1168,29 @@ object ContainerFileManager {
         )
     }
 
+    private fun resolveUniqueTargetName(
+        parentHostDir: File,
+        originalName: String,
+        isDirectory: Boolean,
+    ): String {
+        fun exists(name: String): Boolean {
+            val f = File(parentHostDir, name)
+            return f.exists() || Files.isSymbolicLink(f.toPath())
+        }
+        if (!exists(originalName)) return originalName
+
+        val dotIdx = if (isDirectory) -1 else originalName.lastIndexOf('.')
+        val hasExt = dotIdx > 0 && dotIdx < originalName.lastIndex
+        val stem = if (hasExt) originalName.substring(0, dotIdx) else originalName
+        val ext = if (hasExt) originalName.substring(dotIdx) else ""
+
+        for (index in 1..999) {
+            val candidate = "$stem ($index)$ext"
+            if (!exists(candidate)) return candidate
+        }
+        return "${stem}_${System.currentTimeMillis()}$ext"
+    }
+
     private fun joinGuestPath(parent: String, child: String): String =
         if (parent == "/") "/$child" else "$parent/$child"
 
@@ -618,4 +1203,58 @@ object ContainerFileManager {
         }
         return trimmed
     }
+
+    private val TEXT_EXTENSIONS = setOf(
+        "txt", "md", "markdown", "json", "jsonc", "yaml", "yml", "toml",
+        "ini", "conf", "cfg", "properties", "env", "sh", "bash", "zsh", "fish",
+        "py", "kt", "kts", "java", "js", "jsx", "ts", "tsx", "mjs", "cjs",
+        "c", "h", "cpp", "hpp", "cc", "cxx", "rs", "go", "rb", "php", "lua",
+        "sql", "html", "htm", "css", "scss", "less", "xml", "svg", "csv", "tsv",
+        "log", "gradle", "list", "sources", "service", "socket", "timer", "diff", "patch",
+    )
+
+    private val EXTENSIONLESS_TEXT_NAMES = setOf(
+        "dockerfile", "makefile", "license", "readme", "changelog", "hosts",
+        "fstab", "passwd", "group", "bashrc", "profile", "procfile", "gemfile",
+    )
+
+    private val DOTFILE_TEXT_NAMES = setOf(
+        ".bashrc", ".bash_profile", ".bash_logout", ".profile", ".zshrc",
+        ".vimrc", ".gitconfig", ".gitignore", ".gitattributes", ".editorconfig",
+        ".env", ".npmrc", ".tmux.conf", ".inputrc", ".wgetrc", ".curlrc",
+    )
+
+    private val COMMON_MIME_TYPES = mapOf(
+        "png" to "image/png",
+        "jpg" to "image/jpeg",
+        "jpeg" to "image/jpeg",
+        "webp" to "image/webp",
+        "gif" to "image/gif",
+        "bmp" to "image/bmp",
+        "svg" to "image/svg+xml",
+        "pdf" to "application/pdf",
+        "mp4" to "video/mp4",
+        "mkv" to "video/x-matroska",
+        "webm" to "video/webm",
+        "mov" to "video/quicktime",
+        "mp3" to "audio/mpeg",
+        "wav" to "audio/wav",
+        "ogg" to "audio/ogg",
+        "flac" to "audio/flac",
+        "m4a" to "audio/mp4",
+        "apk" to "application/vnd.android.package-archive",
+        "zip" to "application/zip",
+        "gz" to "application/gzip",
+        "tar" to "application/x-tar",
+        "xz" to "application/x-xz",
+        "7z" to "application/x-7z-compressed",
+        "json" to "application/json",
+        "html" to "text/html",
+        "htm" to "text/html",
+        "xml" to "application/xml",
+        "md" to "text/markdown",
+        "txt" to "text/plain",
+        "log" to "text/plain",
+        "csv" to "text/csv",
+    )
 }

@@ -130,6 +130,7 @@ fun SettingsScreen(
     // Mirror sync log dialog state
     var showMirrorSyncDialog by remember { mutableStateOf(false) }
     var isSyncingMirror by remember { mutableStateOf(false) }
+    var mirrorSyncFailed by remember { mutableStateOf(false) }
     var mirrorSyncTitle by remember { mutableStateOf("同步 APT 镜像源") }
     val mirrorSyncLogs = remember { mutableStateListOf<String>() }
 
@@ -185,6 +186,7 @@ fun SettingsScreen(
                 mirrorSyncLogs.clear()
                 mirrorSyncTitle = "同步镜像源：${mirror.displayName}"
                 isSyncingMirror = true
+                mirrorSyncFailed = false
                 showMirrorSyncDialog = true
                 val res = mirrorSyncManager.updateAndSyncMirror(
                     containerId = target.id,
@@ -195,6 +197,7 @@ fun SettingsScreen(
                 )
                 isSyncingMirror = false
                 if (res.isFailure) {
+                    mirrorSyncFailed = true
                     mirrorSyncLogs += "[Error] ${res.exceptionOrNull()?.message ?: "Sync failed"}"
                 }
             }
@@ -768,7 +771,11 @@ fun SettingsScreen(
         WindowDialog(
             show = true,
             title = mirrorSyncTitle,
-            summary = if (isSyncingMirror) "正在同步 /etc/apt/sources.list.d/ubuntu.sources 并执行 apt-get update..." else "镜像同步已完成",
+            summary = when {
+                isSyncingMirror -> "正在同步 /etc/apt/sources.list.d/ubuntu.sources 并执行 apt-get update..."
+                mirrorSyncFailed -> "镜像同步失败，请查看下方日志"
+                else -> "镜像同步已完成"
+            },
             onDismissRequest = { if (!isSyncingMirror) showMirrorSyncDialog = false },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

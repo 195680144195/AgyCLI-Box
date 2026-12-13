@@ -339,13 +339,19 @@ class ContainerManager(
     suspend fun testProxyConnection(proxyConfig: ProxyConfig): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val testUrl = "https://antigravity.google/cli/install.sh"
+            if (proxyConfig.enabled) {
+                val resolved = resolveJavaProxy(proxyConfig, URL(testUrl))
+                    ?: throw IllegalArgumentException("代理地址为空或格式无效，请检查 HTTP/HTTPS/SOCKS5 代理配置")
+                require(resolved != Proxy.NO_PROXY) { "代理地址解析失败" }
+            }
             val startMs = System.currentTimeMillis()
             val conn = openConnectionFollowingRedirects(testUrl, proxyConfig)
             try {
                 val code = conn.responseCode
                 val elapsed = System.currentTimeMillis() - startMs
+                val modeLabel = if (proxyConfig.enabled) "代理连通成功" else "直连连通成功（代理未启用）"
                 if (code in 200..399) {
-                    "连通成功: HTTP $code (${elapsed}ms)"
+                    "$modeLabel: HTTP $code (${elapsed}ms)"
                 } else {
                     throw IllegalStateException("HTTP $code (${conn.responseMessage ?: "Error"}) (${elapsed}ms)")
                 }
@@ -1293,31 +1299,52 @@ class ContainerManager(
 
     private fun openConnection(urlString: String, proxyConfig: ProxyConfig): HttpURLConnection {
         val url = URL(urlString)
-        val proxy = resolveJavaProxy(proxyConfig)
+        val proxy = resolveJavaProxy(proxyConfig, url)
         val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         conn.instanceFollowRedirects = false
-        conn.setRequestProperty("User-Agent", "AgyCLIBox/1.0.12 (Linux; arm64)")
+        conn.setRequestProperty("User-Agent", "AgyCLIBox/1.1.0 (Linux; arm64)")
         return conn
     }
 
-    private fun resolveJavaProxy(proxyConfig: ProxyConfig): Proxy? {
+    private fun resolveJavaProxy(proxyConfig: ProxyConfig, targetUrl: URL? = null): Proxy? {
         if (!proxyConfig.enabled) return null
-        val raw = proxyConfig.httpsProxy.trim()
-            .ifEmpty { proxyConfig.httpProxy.trim() }
-            .ifEmpty { proxyConfig.socksProxy.trim() }
+        val targetHost = targetUrl?.host?.lowercase().orEmpty()
+        if (targetHost.isNotEmpty() && isHostBypassedByNoProxy(targetHost, proxyConfig.noProxy)) {
+            return null
+        }
+        val isHttpOnly = targetUrl?.protocol.equals("http", ignoreCase = true)
+        val raw = if (isHttpOnly) {
+            proxyConfig.httpProxy.trim()
+                .ifEmpty { proxyConfig.httpsProxy.trim() }
+                .ifEmpty { proxyConfig.socksProxy.trim() }
+        } else {
+            proxyConfig.httpsProxy.trim()
+                .ifEmpty { proxyConfig.httpProxy.trim() }
+                .ifEmpty { proxyConfig.socksProxy.trim() }
+        }
         if (raw.isEmpty()) return null
         return runCatching {
             val uri = URI(if (raw.contains("://")) raw else "http://$raw")
             val host = uri.host ?: return null
             val scheme = uri.scheme?.lowercase() ?: "http"
             val isSocks = scheme.startsWith("socks")
-            val defaultPort = if (isSocks) 7890 else 7890
+            val defaultPort = 7890
             val port = if (uri.port > 0) uri.port else defaultPort
             val type = if (isSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP
             Proxy(type, InetSocketAddress(host, port))
         }.getOrNull()
+    }
+
+    private fun isHostBypassedByNoProxy(host: String, noProxy: String): Boolean {
+        if (noProxy.isBlank()) return false
+        return noProxy.split(',')
+            .map { it.trim().lowercase().removePrefix(".") }
+            .filter { it.isNotEmpty() }
+            .any { rule ->
+                rule == "*" || host == rule || host.endsWith(".$rule")
+            }
     }
 
     private suspend fun syncKeepAliveService(activeContainer: ContainerConfig) {

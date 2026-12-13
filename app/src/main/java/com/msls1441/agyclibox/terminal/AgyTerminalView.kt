@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
  *    [TouchScrollMode.AUTO] and [TouchScrollMode.WHEEL_LOCK] for crisp, jitter-free scrolling
  *    across both normal scrollback and TUI/alternate screens (`agy`, `less`, `tmux`, `vim`).
  * 3. Uses bundled `fonts/DejaVuSansMono.ttf` for full Unicode / box-drawing / Braille glyphs.
- * 4. Detects tapped URLs (including hard-wrapped OAuth URLs) and supports pinch-to-zoom font size.
+ * 4. Supports pinch-to-zoom font size adjustment and sticky extra-key modifiers.
  */
 /**
  * Snapshot of the terminal cursor's vertical position inside the viewport,
@@ -75,7 +75,6 @@ class AgyTerminalView @JvmOverloads constructor(
 
     var onFontSizeChanged: ((Int) -> Unit)? = null
     var onModifierConsumed: (() -> Unit)? = null
-    var onUrlClicked: ((String) -> Unit)? = null
     var onCopyModeChanged: ((Boolean) -> Unit)? = null
     var onCursorMetricsChanged: ((CursorViewportMetrics) -> Unit)? = null
 
@@ -93,7 +92,7 @@ class AgyTerminalView @JvmOverloads constructor(
     private var scrollRemainderPx = 0f
     private var isVerticalDragging = false
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
-    private var pinchScaleAccumulator = 1.0f
+    private var multiTouchActive = false
 
     private var appearanceInitialized = false
     private var lastBackgroundArgb: Int? = null
@@ -136,13 +135,14 @@ class AgyTerminalView @JvmOverloads constructor(
 
     private val viewClient = object : TerminalViewClient {
         override fun onScale(scale: Float): Float {
-            pinchScaleAccumulator *= scale
-            if (pinchScaleAccumulator < 0.9f || pinchScaleAccumulator > 1.1f) {
-                val delta = if (pinchScaleAccumulator > 1f) 1 else -1
-                pinchScaleAccumulator = 1.0f
+            // Termux TerminalView already accumulates mScaleFactor *= detector.scaleFactor before
+            // invoking onScale(mScaleFactor). Returning 1.0f resets its accumulator; returning scale keeps it.
+            if (scale < 0.9f || scale > 1.1f) {
+                val delta = if (scale > 1f) 1 else -1
                 val updated = (appearance.fontSizeSp + delta)
                     .coerceIn(appearance.minFontSizeSp, appearance.maxFontSizeSp)
                 if (updated != appearance.fontSizeSp) {
+                    appearance = appearance.copy(fontSizeSp = updated)
                     applyFontSizeSp(updated)
                     onFontSizeChanged?.invoke(updated)
                 }
@@ -153,47 +153,6 @@ class AgyTerminalView @JvmOverloads constructor(
 
         override fun onSingleTapUp(e: MotionEvent) {
             val emulator = terminalView.mEmulator ?: return
-
-            // Check if user tapped a URL (e.g., Google OAuth login link printed by `agy`, including hard-wrapped lines)
-            val colAndRow = terminalView.getColumnAndRow(e, true)
-            val col = colAndRow[0].coerceAtLeast(0)
-            val row = colAndRow[1]
-            val wordAtTap = runCatching {
-                emulator.screen.getWordAtLocation(col, row)
-            }.getOrNull()?.trim()
-            val tappedPrefix = TerminalUrlDetector.extractUrlAt(wordAtTap, column = col)
-            val contextWindow = runCatching {
-                emulator.screen.getSelectedText(
-                    0,
-                    row - 6,
-                    (emulator.mColumns - 1).coerceAtLeast(0),
-                    row + 18,
-                    true,
-                    true,
-                )
-            }.getOrNull()
-            val fullTranscript = runCatching { emulator.screen.transcriptTextWithFullLinesJoined }.getOrNull()
-                ?: runCatching { emulator.screen.transcriptText }.getOrNull()
-            val candidateUrls = buildList {
-                contextWindow?.let { addAll(TerminalUrlDetector.extractUrls(it)) }
-                fullTranscript?.let { addAll(TerminalUrlDetector.extractUrls(it)) }
-            }.distinct()
-
-            val detectedUrl = when {
-                tappedPrefix != null -> {
-                    candidateUrls.firstOrNull {
-                        it.startsWith(tappedPrefix) || tappedPrefix.startsWith(it)
-                    } ?: tappedPrefix
-                }
-                !wordAtTap.isNullOrBlank() && wordAtTap.length >= 6 -> {
-                    candidateUrls.firstOrNull { it.contains(wordAtTap) }
-                }
-                else -> null
-            }
-            if (detectedUrl != null) {
-                onUrlClicked?.invoke(detectedUrl)
-                return
-            }
 
             if (touchScrollMode == TouchScrollMode.WHEEL_LOCK) {
                 return
@@ -217,7 +176,20 @@ class AgyTerminalView @JvmOverloads constructor(
             onCopyModeChanged?.invoke(copyMode)
         }
 
-        override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean = false
+        override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
+            if ((isCtrlActive || isAltActive || isShiftActive) && !isModifierKeyCode(keyCode)) {
+                // Defer clearing sticky modifiers until after TerminalView finishes handleKeyCode().
+                post {
+                    if (isCtrlActive || isAltActive || isShiftActive) {
+                        isCtrlActive = false
+                        isAltActive = false
+                        isShiftActive = false
+                        onModifierConsumed?.invoke()
+                    }
+                }
+            }
+            return false
+        }
 
         override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
 
@@ -278,31 +250,42 @@ class AgyTerminalView @JvmOverloads constructor(
     private fun setupTouchInterception() {
         terminalView.setOnTouchListener { view, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN,
-                MotionEvent.ACTION_POINTER_DOWN,
-                MotionEvent.ACTION_MOVE,
-                -> {
+                MotionEvent.ACTION_DOWN -> {
+                    multiTouchActive = false
+                    requestParentsDisallowIntercept(true)
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    multiTouchActive = true
+                    isVerticalDragging = false
+                    resetTouchVelocity()
+                    requestParentsDisallowIntercept(true)
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
                     requestParentsDisallowIntercept(true)
                     view.parent?.requestDisallowInterceptTouchEvent(true)
                 }
                 MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_CANCEL,
                 -> {
+                    val wasMultiTouch = multiTouchActive
+                    multiTouchActive = false
                     requestParentsDisallowIntercept(false)
                     view.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (wasMultiTouch) {
+                        resetTouchVelocity()
+                        return@setOnTouchListener false
+                    }
                 }
             }
 
-            if (event.pointerCount == 1 &&
+            if (!multiTouchActive &&
+                event.pointerCount == 1 &&
                 !terminalView.isSelectingText() &&
                 !event.isFromSource(InputDevice.SOURCE_MOUSE)
             ) {
                 return@setOnTouchListener handleSingleFingerScrollTouch(event)
-            }
-
-            if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-                isVerticalDragging = false
-                resetTouchVelocity()
             }
 
             // Multi-touch pinch-to-zoom, active text selection, or mouse events pass to TerminalView.
@@ -666,13 +649,16 @@ class AgyTerminalView @JvmOverloads constructor(
         clipboard.setPrimaryClip(ClipData.newPlainText("AgyCLI Terminal", text))
     }
 
-    fun extractRecentUrls(): List<String> {
-        val screen = terminalView.mEmulator?.screen ?: return emptyList()
-        val transcript = runCatching { screen.transcriptTextWithFullLinesJoined }.getOrNull()
-            ?: runCatching { screen.transcriptText }.getOrNull()
-            ?: return emptyList()
-        return TerminalUrlDetector.extractUrlsFromBuffer(transcript)
-    }
+    private fun isModifierKeyCode(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_CTRL_LEFT ||
+            keyCode == KeyEvent.KEYCODE_CTRL_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_ALT_LEFT ||
+            keyCode == KeyEvent.KEYCODE_ALT_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_SHIFT_LEFT ||
+            keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_META_LEFT ||
+            keyCode == KeyEvent.KEYCODE_META_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_FUNCTION
 
     override fun onDetachedFromWindow() {
         scroller.abortAnimation()

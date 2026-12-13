@@ -82,70 +82,76 @@ object AgySettingsManager {
         prettyPrintIndent = "  "
     }
 
-    val AGENT_MODE_OPTIONS: List<Pair<String, String>> = listOf(
-        "" to "default（修改文件前询问）",
-        "accept-edits" to "accept-edits（自动批准工作区文件修改）",
-        "plan" to "plan（先规划方案再执行）",
-        "auto" to "auto（依赖内核沙箱，Android PRoot 不可用）",
+    data class OptionItem(
+        val value: String,
+        val shortLabel: String,
+        val description: String,
     )
 
-    val TOOL_PERMISSION_OPTIONS: List<Pair<String, String>> = listOf(
-        "request-review" to "request-review（默认：执行命令/网络/MCP 前询问）",
-        "always-proceed" to "always-proceed（免审执行命令/网络/MCP）",
-        "strict" to "strict（严格：含读文件在内的所有工具均询问）",
-        "proceed-in-sandbox" to "proceed-in-sandbox（仅沙箱内免审，PRoot 下等同询问）",
+    val AGENT_MODE_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("", "default", "修改文件前弹窗询问"),
+        OptionItem("accept-edits", "accept-edits", "自动批准工作区文件修改"),
+        OptionItem("plan", "plan", "先规划方案再执行"),
+        OptionItem("auto", "auto", "依赖内核沙箱，Android PRoot 不可用"),
     )
 
-    val ARTIFACT_REVIEW_OPTIONS: List<Pair<String, String>> = listOf(
-        "asks-for-review" to "asks-for-review（等待你确认计划后再继续）",
-        "agent-decides" to "agent-decides（由 Agent 决定，当前等同等待确认）",
-        "always-proceed" to "always-proceed（跳过计划审核自动继续）",
+    val TOOL_PERMISSION_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("request-review", "request-review", "默认：执行命令/网络/MCP 前询问"),
+        OptionItem("always-proceed", "always-proceed", "免审执行命令/网络/MCP"),
+        OptionItem("strict", "strict", "严格：含读文件在内的所有工具均询问"),
+        OptionItem("proceed-in-sandbox", "proceed-in-sandbox", "仅沙箱内免审，PRoot 下等同询问"),
     )
 
-    val MODEL_PROVIDER_OPTIONS: List<Pair<String, String>> = listOf(
-        "" to "默认（Google 账号登录）",
-        "gemini" to "gemini（使用 GEMINI_API_KEY 直连）",
+    val ARTIFACT_REVIEW_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("asks-for-review", "asks-for-review", "等待你确认计划后再继续"),
+        OptionItem("agent-decides", "agent-decides", "由 Agent 决定，当前等同等待确认"),
+        OptionItem("always-proceed", "always-proceed", "跳过计划审核自动继续"),
     )
 
-    val VERBOSITY_OPTIONS: List<Pair<String, String>> = listOf(
-        "high" to "high（完整展示工具与思考）",
-        "medium" to "medium（默认：适度折叠）",
-        "low" to "low（精简：仅展示回复）",
+    val MODEL_PROVIDER_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("", "Google 账号", "默认使用已登录的 Google 账号"),
+        OptionItem("gemini", "Gemini API", "使用 GEMINI_API_KEY 直连 Gemini API"),
     )
 
-    val COLOR_SCHEME_OPTIONS: List<Pair<String, String>> = listOf(
-        "terminal" to "terminal（跟随终端配色）",
-        "dark" to "dark",
-        "light" to "light",
-        "tokyo night" to "tokyo night",
-        "solarized dark" to "solarized dark",
-        "solarized light" to "solarized light",
-        "colorblind-friendly dark" to "colorblind-friendly dark",
-        "colorblind-friendly light" to "colorblind-friendly light",
-        "adaptive" to "adaptive（自动适配明暗）",
+    val VERBOSITY_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("high", "high", "完整展示工具调用与思考过程"),
+        OptionItem("medium", "medium", "默认：适度折叠工具与思考"),
+        OptionItem("low", "low", "精简：仅展示主要回复"),
     )
 
-    val ALT_SCREEN_OPTIONS: List<Pair<String, String>> = listOf(
-        "default" to "default（推荐：内联滚动，便于手机回看）",
-        "always" to "always（全屏备用缓冲区）",
-        "never" to "never（始终禁用备用缓冲区）",
+    val COLOR_SCHEME_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("terminal", "terminal", "跟随终端自身配色"),
+        OptionItem("dark", "dark", "深色主题"),
+        OptionItem("light", "light", "浅色主题"),
+        OptionItem("tokyo night", "tokyo night", "Tokyo Night 配色"),
+        OptionItem("solarized dark", "solarized dark", "Solarized 深色"),
+        OptionItem("solarized light", "solarized light", "Solarized 浅色"),
+        OptionItem("colorblind-friendly dark", "cb-dark", "色盲友好深色"),
+        OptionItem("colorblind-friendly light", "cb-light", "色盲友好浅色"),
+        OptionItem("adaptive", "adaptive", "按终端明暗自动切换"),
     )
 
-    val QUEUED_MESSAGES_OPTIONS: List<Pair<String, String>> = listOf(
-        "queue" to "queue（当前轮结束后排队发送）",
-        "send-immediately" to "send-immediately（立即中断并发送）",
+    val ALT_SCREEN_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("default", "default", "推荐：内联滚动，便于手机回看"),
+        OptionItem("always", "always", "全屏备用缓冲区"),
+        OptionItem("never", "never", "始终禁用备用缓冲区"),
     )
 
-    val ANIMATION_SPEED_OPTIONS: List<Pair<String, String>> = listOf(
-        "fast" to "fast（快）",
-        "medium" to "medium（中）",
-        "slow" to "slow（慢）",
-        "off" to "off（关闭动画）",
+    val QUEUED_MESSAGES_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("queue", "queue", "当前轮结束后排队发送"),
+        OptionItem("send-immediately", "send-immediately", "立即中断当前轮并发送"),
     )
 
-    val EDITOR_MODE_OPTIONS: List<Pair<String, String>> = listOf(
-        "default" to "default（常规编辑）",
-        "vim" to "vim（Vim 键位模式）",
+    val ANIMATION_SPEED_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("fast", "fast", "较快动画"),
+        OptionItem("medium", "medium", "默认中等速度"),
+        OptionItem("slow", "slow", "较慢动画"),
+        OptionItem("off", "off", "关闭进度动画"),
+    )
+
+    val EDITOR_MODE_OPTIONS: List<OptionItem> = listOf(
+        OptionItem("default", "default", "常规文本输入编辑"),
+        OptionItem("vim", "vim", "Vim 模态键位编辑"),
     )
 
     val USAGE_INDICATOR_OPTIONS: List<Pair<String, String>> = listOf(

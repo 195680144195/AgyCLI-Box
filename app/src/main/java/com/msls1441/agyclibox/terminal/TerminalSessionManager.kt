@@ -20,7 +20,6 @@ import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -67,16 +66,12 @@ class TerminalSessionManager(
     private val _appearance = MutableStateFlow(TerminalAppearance())
     val appearance: StateFlow<TerminalAppearance> = _appearance.asStateFlow()
 
-    private val _detectedUrls = MutableStateFlow<List<String>>(emptyList())
-    val detectedUrls: StateFlow<List<String>> = _detectedUrls.asStateFlow()
-
     @Volatile
     private var attachedView: AgyTerminalView? = null
 
     private var lastObservedRepoContainerId: String? = null
     private var latestCrossContainerShare = CrossContainerShareConfig()
     private var latestAppSettings = AppSettings()
-    private var urlScanJob: Job? = null
     private val autoStartedContainers = ConcurrentHashMap.newKeySet<String>()
     private val inFlightAutoStartContainers = ConcurrentHashMap.newKeySet<String>()
     private val userClosedOrStoppedContainers = ConcurrentHashMap.newKeySet<String>()
@@ -297,7 +292,6 @@ class TerminalSessionManager(
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, target.containerId)
         tabStore.selectTab(tabId, isContainerInstalled = installed)
         syncActiveSessionPointer()
-        scheduleUrlScan()
     }
 
     fun closeTab(tabId: String) {
@@ -448,19 +442,21 @@ class TerminalSessionManager(
                 launchAgyInActiveSession()
                 return
             }
-            ExtraKeyId.URLS -> {
-                refreshDetectedUrlsFromActiveView()
-                return
-            }
+            ExtraKeyId.ATTACH_FILE,
+            ExtraKeyId.HIDE_KEYS,
+            ExtraKeyId.EXIT_FULLSCREEN,
+            -> return
             else -> Unit
         }
 
         val state = tabStore.state.value
+        val applicationCursorKeys = _activeSession.value?.emulator?.isCursorKeysApplicationMode() == true
         val sequence = TerminalKeySequences.resolveSequence(
             keyId = keyId,
             ctrlActive = state.ctrlSticky,
             altActive = state.altSticky,
             shiftActive = state.shiftSticky,
+            applicationCursorKeys = applicationCursorKeys,
         ) ?: return
 
         _activeSession.value?.let { session ->
@@ -480,6 +476,27 @@ class TerminalSessionManager(
         if (!session.isRunning()) return
         session.write(text)
         attachedView?.scrollToBottom()
+    }
+
+    /**
+     * Inserts one or more container paths directly at the active terminal cursor (no Enter/cd).
+     */
+    fun insertPathsAtCursor(paths: List<String>, trailingSpace: Boolean = true): Boolean {
+        val formatted = TerminalKeySequences.formatPathsForTerminal(paths)
+        if (formatted.isEmpty()) return false
+        val textToSend = if (trailingSpace) "$formatted " else formatted
+        val activeId = tabStore.state.value.activeTabId
+        val managed = activeId?.let { sessions[it] }
+        val session = managed?.session ?: _activeSession.value ?: return false
+        if (!session.isRunning()) return false
+        if (session.pid > 0) {
+            session.write(textToSend)
+            attachedView?.scrollToBottom()
+            attachedView?.requestTerminalFocusAndKeyboard()
+        } else if (managed != null) {
+            managed.pendingCommand = (managed.pendingCommand.orEmpty()) + textToSend
+        }
+        return true
     }
 
     fun consumeStickyModifiersFromView() {
@@ -506,21 +523,6 @@ class TerminalSessionManager(
         }
     }
 
-    fun refreshDetectedUrlsFromActiveView(): List<String> {
-        val activeContainerId = tabStore.state.value.activeContainerId
-        val bridgeLogUrls = if (activeContainerId != null) {
-            readUrlLogFromContainer(activeContainerId)
-        } else {
-            emptyList()
-        }
-        val screenUrls = attachedView?.extractRecentUrls().orEmpty()
-        val merged = mergePrioritizedUrls(bridgeLogUrls, screenUrls)
-        if (merged != _detectedUrls.value) {
-            _detectedUrls.value = merged
-        }
-        return merged
-    }
-
     fun openUrlInBrowser(url: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -539,7 +541,6 @@ class TerminalSessionManager(
     }
 
     fun shutdownAll() {
-        urlScanJob?.cancel()
         sessions.values.forEach { managed ->
             safelyFinishSession(managed.session)
         }
@@ -554,6 +555,10 @@ class TerminalSessionManager(
         }
     }
 
+    /**
+     * Polls `/tmp/.agycli/open_url.req` so `agy` Google OAuth login redirects automatically
+     * open in the Android system browser.
+     */
     private fun startUrlBridgePoller() {
         scope.launch {
             while (isActive) {
@@ -581,7 +586,6 @@ class TerminalSessionManager(
                 }
 
                 if (requestedUrls.isNotEmpty()) {
-                    _detectedUrls.value = mergePrioritizedUrls(requestedUrls, _detectedUrls.value)
                     val now = System.currentTimeMillis()
                     recentAutoOpenedUrls.entries.removeIf { now - it.value > 10_000L }
                     for (url in requestedUrls) {
@@ -596,13 +600,6 @@ class TerminalSessionManager(
         }
     }
 
-    private fun readUrlLogFromContainer(containerId: String): List<String> {
-        val logFile = ContainerPaths.agycliUrlLogFile(context.filesDir, containerId)
-        if (!logFile.exists() || logFile.length() == 0L) return emptyList()
-        val raw = runCatching { logFile.readText() }.getOrNull().orEmpty()
-        return parseRawBridgeUrls(raw).asReversed()
-    }
-
     private fun parseRawBridgeUrls(raw: String): List<String> {
         if (raw.isBlank()) return emptyList()
         return raw.lineSequence()
@@ -613,27 +610,6 @@ class TerminalSessionManager(
             }
             .distinct()
             .toList()
-    }
-
-    private fun mergePrioritizedUrls(
-        primary: List<String>,
-        secondary: List<String>,
-        maxResults: Int = 20,
-    ): List<String> {
-        val seen = LinkedHashSet<String>()
-        primary.forEach { if (it.isNotBlank()) seen.add(it) }
-        secondary.forEach { if (it.isNotBlank()) seen.add(it) }
-        val oauth = seen.filter { TerminalUrlDetector.isOAuthUrl(it) }
-        val other = seen.filterNot { TerminalUrlDetector.isOAuthUrl(it) }
-        return (oauth + other).take(maxResults)
-    }
-
-    private fun scheduleUrlScan() {
-        urlScanJob?.cancel()
-        urlScanJob = scope.launch {
-            delay(450L)
-            refreshDetectedUrlsFromActiveView()
-        }
     }
 
     private fun syncActiveSessionPointer() {
@@ -673,7 +649,6 @@ class TerminalSessionManager(
                 }
                 if (changedSession === _activeSession.value) {
                     attachedView?.notifyScreenUpdated()
-                    scheduleUrlScan()
                 }
             }
 
@@ -704,7 +679,7 @@ class TerminalSessionManager(
                 if (clip.itemCount == 0) return
                 val text = clip.getItemAt(0).coerceToText(context)?.toString() ?: return
                 if (text.isNotEmpty()) {
-                    session?.write(text)
+                    session?.emulator?.paste(text) ?: session?.write(text)
                 }
             }
 
@@ -717,10 +692,12 @@ class TerminalSessionManager(
             }
 
             override fun onTerminalCursorStateChange(state: Boolean) {
-                attachedView?.terminalView?.setTerminalCursorBlinkerState(
-                    state && _appearance.value.cursorBlink,
-                    false,
-                )
+                if (sessions[tabId]?.session === _activeSession.value) {
+                    attachedView?.terminalView?.setTerminalCursorBlinkerState(
+                        state && _appearance.value.cursorBlink,
+                        false,
+                    )
+                }
             }
 
             override fun getTerminalCursorStyle(): Int = TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE

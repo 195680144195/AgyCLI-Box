@@ -26,12 +26,16 @@ enum class ExtraKeyId(
     MINUS("-", "Minus"),
     PGUP("PgUp", "Page Up"),
     PGDN("PgDn", "Page Down"),
+    HOME("HOME", "Home"),
+    END("END", "End"),
     SCROLL_LOCK("滚动", "Touch Scroll Lock"),
     AGY_QUICK("agy", "Launch Antigravity CLI"),
-    URLS("URL", "Open Detected URLs"),
+    ATTACH_FILE("文件", "Attach File or Image"),
     PASTE("粘贴", "Paste Clipboard"),
     ENTER("回车", "Enter"),
     EXPAND("展开", "Expand Extra Keys"),
+    HIDE_KEYS("隐藏", "Hide Extra Keys"),
+    EXIT_FULLSCREEN("退出", "Exit Fullscreen"),
 
     // Expanded common programming / shell symbols & shortcuts (16 keys)
     TILDE("~", "Tilde"),
@@ -90,13 +94,54 @@ object TerminalKeySequences {
         ExtraKeyId.UP,
         ExtraKeyId.MINUS,
         ExtraKeyId.PASTE,
-        ExtraKeyId.URLS,
+        ExtraKeyId.ATTACH_FILE,
         ExtraKeyId.EXPAND,
     )
 
     val EXTRA_KEYS_ROW_2 = listOf(
         ExtraKeyId.ALT,
         ExtraKeyId.SHIFT,
+        ExtraKeyId.PGUP,
+        ExtraKeyId.LEFT,
+        ExtraKeyId.DOWN,
+        ExtraKeyId.RIGHT,
+        ExtraKeyId.PGDN,
+        ExtraKeyId.SCROLL_LOCK,
+        ExtraKeyId.ENTER,
+    )
+
+    /**
+     * Fullscreen 3x9 layout embedding Hide/Exit controls directly inside the extra-keys bar
+     * (no floating corner pill) plus extra high-frequency developer keys (`HOME`, `END`, `^C`, `^D`,
+     * `~`, `|`, `_`) while preserving inverted-T arrows (`UP` at index 4 above `DOWN`).
+     */
+    val EXTRA_KEYS_FULLSCREEN_ROW_1 = listOf(
+        ExtraKeyId.ESC,
+        ExtraKeyId.TAB,
+        ExtraKeyId.CTRL,
+        ExtraKeyId.HOME,
+        ExtraKeyId.END,
+        ExtraKeyId.CTRL_C,
+        ExtraKeyId.CTRL_D,
+        ExtraKeyId.HIDE_KEYS,
+        ExtraKeyId.EXIT_FULLSCREEN,
+    )
+
+    val EXTRA_KEYS_FULLSCREEN_ROW_2 = listOf(
+        ExtraKeyId.ALT,
+        ExtraKeyId.TILDE,
+        ExtraKeyId.PIPE,
+        ExtraKeyId.SLASH,
+        ExtraKeyId.UP,
+        ExtraKeyId.MINUS,
+        ExtraKeyId.PASTE,
+        ExtraKeyId.ATTACH_FILE,
+        ExtraKeyId.EXPAND,
+    )
+
+    val EXTRA_KEYS_FULLSCREEN_ROW_3 = listOf(
+        ExtraKeyId.SHIFT,
+        ExtraKeyId.UNDERSCORE,
         ExtraKeyId.PGUP,
         ExtraKeyId.LEFT,
         ExtraKeyId.DOWN,
@@ -133,22 +178,26 @@ object TerminalKeySequences {
 
     /**
      * Resolves the byte/UTF-8 sequence for a non-modifier extra key, taking [ctrlActive],
-     * [altActive], and [shiftActive] into account. Returns null for UI-only keys.
+     * [altActive], [shiftActive], and terminal DECCKM [applicationCursorKeys] mode into account.
+     * Returns null for UI-only keys.
      */
     fun resolveSequence(
         keyId: ExtraKeyId,
         ctrlActive: Boolean = false,
         altActive: Boolean = false,
         shiftActive: Boolean = false,
+        applicationCursorKeys: Boolean = false,
     ): String? {
         val base = when (keyId) {
             ExtraKeyId.ESC -> "\u001B"
             ExtraKeyId.TAB -> if (shiftActive && !ctrlActive) "\u001B[Z" else "\t"
             ExtraKeyId.ENTER -> "\r"
-            ExtraKeyId.LEFT -> modifierArrow('D', ctrlActive, altActive, shiftActive)
-            ExtraKeyId.DOWN -> modifierArrow('B', ctrlActive, altActive, shiftActive)
-            ExtraKeyId.UP -> modifierArrow('A', ctrlActive, altActive, shiftActive)
-            ExtraKeyId.RIGHT -> modifierArrow('C', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.LEFT -> modifierArrow('D', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.DOWN -> modifierArrow('B', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.UP -> modifierArrow('A', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.RIGHT -> modifierArrow('C', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.HOME -> modifierArrow('H', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.END -> modifierArrow('F', ctrlActive, altActive, shiftActive, applicationCursorKeys)
             ExtraKeyId.SLASH -> return applyModifiersToChar('/', ctrlActive, altActive, shiftActive)
             ExtraKeyId.MINUS -> return applyModifiersToChar('-', ctrlActive, altActive, shiftActive)
             ExtraKeyId.PGUP -> modifierTilde(5, ctrlActive, altActive, shiftActive)
@@ -174,9 +223,11 @@ object TerminalKeySequences {
             ExtraKeyId.ALT,
             ExtraKeyId.SHIFT,
             ExtraKeyId.SCROLL_LOCK,
-            ExtraKeyId.URLS,
+            ExtraKeyId.ATTACH_FILE,
             ExtraKeyId.PASTE,
             ExtraKeyId.EXPAND,
+            ExtraKeyId.HIDE_KEYS,
+            ExtraKeyId.EXIT_FULLSCREEN,
             -> return null
         }
         return if (altActive && (keyId == ExtraKeyId.TAB || keyId == ExtraKeyId.ENTER)) {
@@ -185,6 +236,34 @@ object TerminalKeySequences {
             base
         }
     }
+
+    /**
+     * Quotes a POSIX path safely for shell/CLI cursor insertion: simple ASCII paths without spaces
+     * or shell metacharacters are emitted verbatim, while anything else is single-quoted.
+     */
+    fun quoteShellPath(path: String): String {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return ""
+        val isSafeUnquoted = trimmed.all { ch ->
+            ch in 'A'..'Z' ||
+                ch in 'a'..'z' ||
+                ch in '0'..'9' ||
+                ch == '.' || ch == '_' || ch == '/' || ch == '@' || ch == ':' || ch == '+' || ch == '-'
+        }
+        return if (isSafeUnquoted) {
+            trimmed
+        } else {
+            "'${trimmed.replace("'", "'\\''")}'"
+        }
+    }
+
+    /**
+     * Formats one or more container paths for direct insertion at the active terminal cursor.
+     */
+    fun formatPathsForTerminal(paths: List<String>): String =
+        paths.mapNotNull { raw ->
+            quoteShellPath(raw).takeIf { it.isNotEmpty() }
+        }.joinToString(" ")
 
     /**
      * Encodes a printable character or ASCII symbol with optional Ctrl / Alt / Shift modifiers.
@@ -246,9 +325,14 @@ object TerminalKeySequences {
         ctrlActive: Boolean,
         altActive: Boolean,
         shiftActive: Boolean = false,
+        applicationCursorKeys: Boolean = false,
     ): String {
         val mod = modifierParam(ctrlActive, altActive, shiftActive)
-        return if (mod == 1) "\u001B[$direction" else "\u001B[1;$mod$direction"
+        return when {
+            mod != 1 -> "\u001B[1;$mod$direction"
+            applicationCursorKeys -> "\u001BO$direction"
+            else -> "\u001B[$direction"
+        }
     }
 
     private fun modifierTilde(

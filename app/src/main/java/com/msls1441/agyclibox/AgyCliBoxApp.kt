@@ -48,12 +48,18 @@ class AgyCliBoxApp : Application() {
     private fun installCrashHandler() {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            val report = formatCrashReport(thread, throwable)
+            val report = runCatching { formatCrashReport(thread, throwable) }
+                .getOrElse { "AgyCLI Box crash: ${throwable.javaClass.name}: ${throwable.message}" }
             persistCrashReport(report)
             val launched = runCatching {
+                val safeExtra = if (report.length > 120_000) {
+                    report.take(120_000) + "\n\n... [truncated; full report saved to last_crash.txt]"
+                } else {
+                    report
+                }
                 val intent = Intent().apply {
                     setClassName(packageName, CRASH_REPORT_ACTIVITY_CLASS)
-                    putExtra(EXTRA_CRASH_REPORT, report)
+                    putExtra(EXTRA_CRASH_REPORT, safeExtra)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 }
                 startActivity(intent)

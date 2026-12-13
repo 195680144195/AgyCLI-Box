@@ -40,6 +40,7 @@ import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.ContainerRepairManager
 import com.msls1441.agyclibox.engine.MirrorSyncManager
+import com.msls1441.agyclibox.engine.ProotProcessRunner
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.ThemeMode
@@ -69,20 +70,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settingsRepository: SettingsRepository = app.settingsRepository
     val containerRepository: ContainerRepository = app.containerRepository
 
+    private val sharedProcessRunner = ProotProcessRunner(app)
+
     val containerManager = ContainerManager(
         context = app,
         containerRepository = containerRepository,
         settingsRepository = settingsRepository,
+        processRunner = sharedProcessRunner,
     )
     val mirrorSyncManager = MirrorSyncManager(
         context = app,
         containerRepository = containerRepository,
         settingsRepository = settingsRepository,
+        processRunner = sharedProcessRunner,
     )
     val repairManager = ContainerRepairManager(
         context = app,
         containerRepository = containerRepository,
         settingsRepository = settingsRepository,
+        processRunner = sharedProcessRunner,
     )
     val terminalSessionManager = TerminalSessionManager(
         context = app,
@@ -267,6 +273,16 @@ private fun AgyCliBoxRoot(
                 onCompleted = { manualOnboardingStep = null },
             )
         } else {
+            val atTopLevelScreen = !showAboutScreen &&
+                !isAgySettingsEditorOpen &&
+                !isFileBrowserOpen &&
+                !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
+            // Move task to background instead of finishing MainActivity so active PRoot terminals
+            // and keep-alive service stay alive when pressing system Back to return to Home.
+            BackHandler(enabled = atTopLevelScreen) {
+                activity.moveTaskToBack(true)
+            }
+
             val density = LocalDensity.current
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
@@ -335,6 +351,22 @@ private fun AgyCliBoxRoot(
                             initialContainerId = fileBrowserInitialContainerId ?: activeContainer?.id,
                             initialPath = fileBrowserInitialPath ?: "/root",
                             crossContainerShare = settings.crossContainerShare,
+                            onInsertPathsToTerminal = { containerId, paths ->
+                                isFileBrowserOpen = false
+                                fileBrowserInitialPath = null
+                                selectedTab = MainTab.TERMINAL
+                                scope.launch {
+                                    val activeTab = viewModel.terminalSessionManager.uiState.value.activeTab
+                                    if (activeTab == null || activeTab.containerId != containerId) {
+                                        viewModel.containerRepository.setActiveContainer(containerId)
+                                        viewModel.terminalSessionManager.ensureSessionForContainer(
+                                            containerId = containerId,
+                                            launchAgy = false,
+                                        )
+                                    }
+                                    viewModel.terminalSessionManager.insertPathsAtCursor(paths)
+                                }
+                            },
                             onClose = {
                                 isFileBrowserOpen = false
                                 fileBrowserInitialPath = null

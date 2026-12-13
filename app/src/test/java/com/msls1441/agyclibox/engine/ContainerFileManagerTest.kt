@@ -160,4 +160,91 @@ class ContainerFileManagerTest {
         ).getOrThrow()
         assertEquals("shared between containers", content)
     }
+
+    @Test
+    fun `createFile readTextForEdit writeTextFile and symlink write guard work properly`() {
+        val created = ContainerFileManager.createFile(
+            filesDir = filesDir,
+            container = container,
+            parentGuestPath = "/root",
+            fileName = "script.sh",
+            initialContent = "#!/bin/bash\necho hi\n",
+        ).getOrThrow()
+        assertEquals("/root/script.sh", created.guestPath)
+        assertFalse(created.isDirectory)
+
+        val loaded = ContainerFileManager.readTextForEdit(filesDir, container, "/root/script.sh").getOrThrow()
+        assertFalse(loaded.truncated)
+        assertEquals("#!/bin/bash\necho hi\n", loaded.content)
+
+        ContainerFileManager.writeTextFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = "/root/script.sh",
+            content = "#!/bin/bash\necho updated\n",
+        ).getOrThrow()
+        val reloaded = ContainerFileManager.readTextForEdit(filesDir, container, "/root/script.sh").getOrThrow()
+        assertEquals("#!/bin/bash\necho updated\n", reloaded.content)
+
+        // Refuses writing directly through a symlink
+        val rootfs = ContainerPaths.rootfsDir(filesDir, "c1")
+        Files.createSymbolicLink(File(rootfs, "root/link.txt").toPath(), Paths.get("hello.txt"))
+        assertTrue(
+            ContainerFileManager.writeTextFile(filesDir, container, "/root/link.txt", "evil").isFailure,
+        )
+    }
+
+    @Test
+    fun `copyEntry and moveEntry support collision deduplication self-copy block and cross-container transfer`() {
+        val rootfs1 = ContainerPaths.rootfsDir(filesDir, "c1")
+        File(rootfs1, "root/srcDir/sub").mkdirs()
+        File(rootfs1, "root/srcDir/sub/a.txt").writeText("nested")
+
+        // Same-directory copy auto-deduplicates to "hello (1).txt"
+        val dup = ContainerFileManager.copyEntry(
+            filesDir = filesDir,
+            sourceContainer = container,
+            sourceGuestPath = "/root/hello.txt",
+            targetContainer = container,
+            targetDirGuestPath = "/root",
+        ).getOrThrow()
+        assertEquals("hello (1).txt", dup.name)
+        assertEquals("hello container", File(rootfs1, "root/hello (1).txt").readText())
+
+        // Copying a directory into itself / descendant must fail
+        assertTrue(
+            ContainerFileManager.copyEntry(
+                filesDir = filesDir,
+                sourceContainer = container,
+                sourceGuestPath = "/root/srcDir",
+                targetContainer = container,
+                targetDirGuestPath = "/root/srcDir/sub",
+            ).isFailure,
+        )
+
+        // Cross-container move into c2
+        val rootfs2 = ContainerPaths.rootfsDir(filesDir, "c2")
+        File(rootfs2, "root").mkdirs()
+        val container2 = ContainerConfig(id = "c2", name = "Ubuntu 2", mounts = emptyList())
+
+        val moved = ContainerFileManager.moveEntry(
+            filesDir = filesDir,
+            sourceContainer = container,
+            sourceGuestPath = "/root/srcDir",
+            targetContainer = container2,
+            targetDirGuestPath = "/root",
+        ).getOrThrow()
+        assertEquals("/root/srcDir", moved.guestPath)
+        assertFalse(File(rootfs1, "root/srcDir").exists())
+        assertEquals("nested", File(rootfs2, "root/srcDir/sub/a.txt").readText())
+
+        // Details & MIME / text heuristics
+        val details = ContainerFileManager.getEntryDetails(filesDir, container, "/root/hello.txt").getOrThrow()
+        assertEquals("/root/hello.txt", details.entry.guestPath)
+        assertEquals("text/plain", details.mimeType)
+        assertTrue(ContainerFileManager.isLikelyTextFile("settings.json"))
+        assertTrue(ContainerFileManager.isLikelyTextFile(".bashrc"))
+        assertFalse(ContainerFileManager.isLikelyTextFile("photo.png"))
+        assertEquals("image/png", ContainerFileManager.guessMimeType("photo.png"))
+    }
 }

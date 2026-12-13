@@ -14,6 +14,18 @@ class TerminalKeySequencesTest {
         assertEquals("\u001B[B", TerminalKeySequences.resolveSequence(ExtraKeyId.DOWN))
         assertEquals("\u001B[C", TerminalKeySequences.resolveSequence(ExtraKeyId.RIGHT))
         assertEquals("\u001B[D", TerminalKeySequences.resolveSequence(ExtraKeyId.LEFT))
+        assertEquals("\u001B[H", TerminalKeySequences.resolveSequence(ExtraKeyId.HOME))
+        assertEquals("\u001B[F", TerminalKeySequences.resolveSequence(ExtraKeyId.END))
+        assertEquals("\u001BOA", TerminalKeySequences.resolveSequence(ExtraKeyId.UP, applicationCursorKeys = true))
+        assertEquals("\u001BOB", TerminalKeySequences.resolveSequence(ExtraKeyId.DOWN, applicationCursorKeys = true))
+        assertEquals("\u001BOC", TerminalKeySequences.resolveSequence(ExtraKeyId.RIGHT, applicationCursorKeys = true))
+        assertEquals("\u001BOD", TerminalKeySequences.resolveSequence(ExtraKeyId.LEFT, applicationCursorKeys = true))
+        assertEquals("\u001BOH", TerminalKeySequences.resolveSequence(ExtraKeyId.HOME, applicationCursorKeys = true))
+        assertEquals("\u001BOF", TerminalKeySequences.resolveSequence(ExtraKeyId.END, applicationCursorKeys = true))
+        assertEquals(
+            "\u001B[1;5A",
+            TerminalKeySequences.resolveSequence(ExtraKeyId.UP, ctrlActive = true, applicationCursorKeys = true),
+        )
         assertEquals("\u001B[5~", TerminalKeySequences.resolveSequence(ExtraKeyId.PGUP))
         assertEquals("\u001B[6~", TerminalKeySequences.resolveSequence(ExtraKeyId.PGDN))
         assertEquals("/", TerminalKeySequences.resolveSequence(ExtraKeyId.SLASH))
@@ -49,9 +61,11 @@ class TerminalKeySequencesTest {
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.ALT))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.SHIFT))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.SCROLL_LOCK))
-        assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.URLS))
+        assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.ATTACH_FILE))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.PASTE))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.EXPAND))
+        assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.HIDE_KEYS))
+        assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.EXIT_FULLSCREEN))
     }
 
     @Test
@@ -91,6 +105,7 @@ class TerminalKeySequencesTest {
         assertEquals(9, row1.size)
         assertEquals(9, row2.size)
         assertEquals(ExtraKeyId.UP, row1[4])
+        assertEquals(ExtraKeyId.ATTACH_FILE, row1[7])
         assertEquals(ExtraKeyId.ALT, row2[0])
         assertEquals(ExtraKeyId.SHIFT, row2[1])
         assertEquals(ExtraKeyId.LEFT, row2[3])
@@ -100,6 +115,32 @@ class TerminalKeySequencesTest {
         assertEquals(ExtraKeyId.ENTER, row2[8])
         assertEquals(8, TerminalKeySequences.EXTRA_KEYS_EXPAND_ROW_1.size)
         assertEquals(8, TerminalKeySequences.EXTRA_KEYS_EXPAND_ROW_2.size)
+
+        // Fullscreen 3x9 layout embeds Hide/Exit keys and keeps inverted-T arrows aligned
+        val fs1 = TerminalKeySequences.EXTRA_KEYS_FULLSCREEN_ROW_1
+        val fs2 = TerminalKeySequences.EXTRA_KEYS_FULLSCREEN_ROW_2
+        val fs3 = TerminalKeySequences.EXTRA_KEYS_FULLSCREEN_ROW_3
+        assertEquals(9, fs1.size)
+        assertEquals(9, fs2.size)
+        assertEquals(9, fs3.size)
+        assertEquals(ExtraKeyId.HIDE_KEYS, fs1[7])
+        assertEquals(ExtraKeyId.EXIT_FULLSCREEN, fs1[8])
+        assertEquals(ExtraKeyId.UP, fs2[4])
+        assertEquals(ExtraKeyId.ATTACH_FILE, fs2[7])
+        assertEquals(ExtraKeyId.LEFT, fs3[3])
+        assertEquals(ExtraKeyId.DOWN, fs3[4])
+        assertEquals(ExtraKeyId.RIGHT, fs3[5])
+    }
+
+    @Test
+    fun `quoteShellPath and formatPathsForTerminal safely quote paths with spaces or special chars`() {
+        assertEquals("/root/agycli/photo.png", TerminalKeySequences.quoteShellPath("/root/agycli/photo.png"))
+        assertEquals("'/root/agycli/my photo (1).png'", TerminalKeySequences.quoteShellPath("/root/agycli/my photo (1).png"))
+        assertEquals("'/root/agycli/it'\\''s.txt'", TerminalKeySequences.quoteShellPath("/root/agycli/it's.txt"))
+        assertEquals(
+            "/root/a.txt '/root/my file.png'",
+            TerminalKeySequences.formatPathsForTerminal(listOf("/root/a.txt", "/root/my file.png", "  ")),
+        )
     }
 
     @Test

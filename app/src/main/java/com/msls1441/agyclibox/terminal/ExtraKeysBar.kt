@@ -38,8 +38,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /**
  * HyperOS-styled compact terminal extra-keys bar with:
  * - Expandable 2x8 common symbol/shortcut rows toggled by [ExtraKeyId.EXPAND].
- * - Primary 2x9 inverted-T navigation, sticky CTRL/ALT/SHIFT, PgUp/PgDn,
- *   Touch-Scroll Lock (滚动), URL picker, Paste, and Enter (回车) button.
+ * - Normal mode: 2x9 inverted-T navigation, sticky CTRL/ALT/SHIFT, PgUp/PgDn,
+ *   Touch-Scroll Lock (滚动), Attach File/Image (文件), Paste, and Enter (回车).
+ * - Fullscreen mode: 3x9 layout with Hide/Exit controls and extra developer shortcuts.
  */
 @Composable
 fun ExtraKeysBar(
@@ -48,7 +49,7 @@ fun ExtraKeysBar(
     shiftSticky: Boolean,
     touchScrollMode: TouchScrollMode,
     isExpanded: Boolean,
-    detectedUrlCount: Int,
+    isFullscreen: Boolean,
     vibrateOnKey: Boolean,
     onKeyPress: (ExtraKeyId) -> Unit,
     modifier: Modifier = Modifier,
@@ -59,6 +60,19 @@ fun ExtraKeysBar(
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
         onKeyPress(keyId)
+    }
+
+    val primaryRows = if (isFullscreen) {
+        listOf(
+            TerminalKeySequences.EXTRA_KEYS_FULLSCREEN_ROW_1,
+            TerminalKeySequences.EXTRA_KEYS_FULLSCREEN_ROW_2,
+            TerminalKeySequences.EXTRA_KEYS_FULLSCREEN_ROW_3,
+        )
+    } else {
+        listOf(
+            TerminalKeySequences.EXTRA_KEYS_ROW_1,
+            TerminalKeySequences.EXTRA_KEYS_ROW_2,
+        )
     }
 
     Surface(
@@ -89,7 +103,6 @@ fun ExtraKeysBar(
                         shiftSticky = shiftSticky,
                         touchScrollMode = touchScrollMode,
                         isExpanded = isExpanded,
-                        detectedUrlCount = detectedUrlCount,
                         onKeyPress = triggerKey,
                     )
                     ExtraKeysRow(
@@ -99,32 +112,22 @@ fun ExtraKeysBar(
                         shiftSticky = shiftSticky,
                         touchScrollMode = touchScrollMode,
                         isExpanded = isExpanded,
-                        detectedUrlCount = detectedUrlCount,
                         onKeyPress = triggerKey,
                     )
                 }
             }
 
-            ExtraKeysRow(
-                keys = TerminalKeySequences.EXTRA_KEYS_ROW_1,
-                ctrlSticky = ctrlSticky,
-                altSticky = altSticky,
-                shiftSticky = shiftSticky,
-                touchScrollMode = touchScrollMode,
-                isExpanded = isExpanded,
-                detectedUrlCount = detectedUrlCount,
-                onKeyPress = triggerKey,
-            )
-            ExtraKeysRow(
-                keys = TerminalKeySequences.EXTRA_KEYS_ROW_2,
-                ctrlSticky = ctrlSticky,
-                altSticky = altSticky,
-                shiftSticky = shiftSticky,
-                touchScrollMode = touchScrollMode,
-                isExpanded = isExpanded,
-                detectedUrlCount = detectedUrlCount,
-                onKeyPress = triggerKey,
-            )
+            primaryRows.forEach { rowKeys ->
+                ExtraKeysRow(
+                    keys = rowKeys,
+                    ctrlSticky = ctrlSticky,
+                    altSticky = altSticky,
+                    shiftSticky = shiftSticky,
+                    touchScrollMode = touchScrollMode,
+                    isExpanded = isExpanded,
+                    onKeyPress = triggerKey,
+                )
+            }
         }
     }
 }
@@ -137,7 +140,6 @@ private fun ExtraKeysRow(
     shiftSticky: Boolean,
     touchScrollMode: TouchScrollMode,
     isExpanded: Boolean,
-    detectedUrlCount: Int,
     onKeyPress: (ExtraKeyId) -> Unit,
 ) {
     Row(
@@ -155,14 +157,14 @@ private fun ExtraKeysRow(
                 else -> false
             }
             val isAccentAction = keyId == ExtraKeyId.ENTER || keyId == ExtraKeyId.AGY_QUICK
-            val hasUrlBadge = keyId == ExtraKeyId.URLS && detectedUrlCount > 0
+            val isHighlightKey = keyId == ExtraKeyId.EXIT_FULLSCREEN || keyId == ExtraKeyId.ATTACH_FILE
 
             ExtraKeyButton(
                 keyId = keyId,
                 isActive = isActive,
                 isAccentAction = isAccentAction,
+                isHighlightKey = isHighlightKey,
                 isExpanded = isExpanded,
-                badgeCount = if (hasUrlBadge) detectedUrlCount else 0,
                 onClick = { onKeyPress(keyId) },
                 modifier = Modifier.weight(1f),
             )
@@ -175,8 +177,8 @@ private fun ExtraKeyButton(
     keyId: ExtraKeyId,
     isActive: Boolean,
     isAccentAction: Boolean,
+    isHighlightKey: Boolean,
     isExpanded: Boolean,
-    badgeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -186,7 +188,7 @@ private fun ExtraKeyButton(
     val targetBg = when {
         isActive -> accent
         isAccentAction -> running.copy(alpha = 0.18f)
-        badgeCount > 0 -> accent.copy(alpha = 0.16f)
+        isHighlightKey -> accent.copy(alpha = 0.14f)
         else -> MiuixTheme.colorScheme.surface.copy(alpha = 0.92f)
     }
     val bgColor by animateColorAsState(targetValue = targetBg, label = "keyBg")
@@ -194,14 +196,13 @@ private fun ExtraKeyButton(
     val textColor = when {
         isActive -> Color.White
         isAccentAction -> running
-        badgeCount > 0 -> accent
+        isHighlightKey -> accent
         else -> MiuixTheme.colorScheme.onSurface
     }
 
     val label = when {
         keyId == ExtraKeyId.SCROLL_LOCK && isActive -> "锁滑"
         keyId == ExtraKeyId.EXPAND -> if (isExpanded) "收起" else "展开"
-        badgeCount > 0 -> "URL·$badgeCount"
         else -> keyId.label
     }
 
@@ -209,10 +210,15 @@ private fun ExtraKeyButton(
         keyId == ExtraKeyId.CTRL ||
         keyId == ExtraKeyId.PGUP ||
         keyId == ExtraKeyId.PGDN ||
+        keyId == ExtraKeyId.HOME ||
+        keyId == ExtraKeyId.END ||
         keyId == ExtraKeyId.EXPAND ||
         keyId == ExtraKeyId.ENTER ||
         keyId == ExtraKeyId.SCROLL_LOCK ||
-        badgeCount > 0
+        keyId == ExtraKeyId.ATTACH_FILE ||
+        keyId == ExtraKeyId.PASTE ||
+        keyId == ExtraKeyId.HIDE_KEYS ||
+        keyId == ExtraKeyId.EXIT_FULLSCREEN
 
     Box(
         modifier = modifier
@@ -226,7 +232,7 @@ private fun ExtraKeyButton(
         Text(
             text = label,
             fontSize = if (compactLabel) 10.sp else 12.sp,
-            fontWeight = if (isActive || isAccentAction) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (isActive || isAccentAction || isHighlightKey) FontWeight.SemiBold else FontWeight.Medium,
             fontFamily = if (keyId == ExtraKeyId.AGY_QUICK || keyId == ExtraKeyId.SLASH || keyId == ExtraKeyId.MINUS) {
                 FontFamily.Monospace
             } else {

@@ -3,6 +3,7 @@ package com.msls1441.agyclibox.engine
 import android.content.Context
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ProxyConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -123,6 +124,12 @@ class ProotProcessRunner(private val context: Context) {
             }
             val exitCode = runCatching { process.exitValue() }.getOrDefault(-1)
             ExecutionResult(exitCode = exitCode, outputLines = lines)
+        } catch (ce: CancellationException) {
+            runCatching { process.destroyForcibly() }
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { process.destroyForcibly() }
+            throw t
         } finally {
             trackedSet?.remove(process)
         }
