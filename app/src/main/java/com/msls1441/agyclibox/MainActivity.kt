@@ -5,9 +5,11 @@ import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.viewModelScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,6 +52,7 @@ import com.msls1441.agyclibox.ui.components.MainTab
 import com.msls1441.agyclibox.ui.container.ContainersScreen
 import com.msls1441.agyclibox.ui.files.ContainerFileBrowserScreen
 import com.msls1441.agyclibox.ui.onboarding.OnboardingScreen
+import com.msls1441.agyclibox.ui.settings.AgySettingsEditorScreen
 import com.msls1441.agyclibox.ui.settings.SettingsScreen
 import com.msls1441.agyclibox.ui.theme.AgyCliBoxTheme
 import com.msls1441.agyclibox.ui.theme.isDarkThemeActive
@@ -88,8 +91,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         containerManager = containerManager,
     )
 
+    fun deleteContainerSafely(containerId: String) {
+        viewModelScope.launch {
+            terminalSessionManager.stopContainerSessions(containerId)
+            containerManager.deleteContainer(containerId)
+            containerRepository.ensureDefaultContainer()
+        }
+    }
+
     override fun onCleared() {
         terminalSessionManager.shutdownAll()
+        runCatching { ContainerKeepAliveService.stop(app) }
         super.onCleared()
     }
 }
@@ -131,16 +143,24 @@ private fun AgyCliBoxRoot(
         .collectAsStateWithLifecycle()
 
     var manualOnboardingStep by rememberSaveable { mutableStateOf<Int?>(null) }
-    var selectedTab by rememberSaveable { mutableStateOf(MainTab.TERMINAL) }
-    var initializedStartupTab by rememberSaveable { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var isTerminalFullscreen by rememberSaveable { mutableStateOf(false) }
     var isTerminalDrawerOpen by rememberSaveable { mutableStateOf(false) }
     var isFileBrowserOpen by rememberSaveable { mutableStateOf(false) }
     var fileBrowserInitialContainerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var fileBrowserInitialPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var isAgySettingsEditorOpen by rememberSaveable { mutableStateOf(false) }
+    var agySettingsContainerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(selectedTab) {
-        if (selectedTab != MainTab.TERMINAL) {
+    val loadedSettings = settingsState
+    val effectiveTab = selectedTab ?: when (loadedSettings?.startupTab) {
+        StartupTab.CONTAINERS -> MainTab.CONTAINERS
+        else -> MainTab.TERMINAL
+    }
+
+    LaunchedEffect(effectiveTab) {
+        if (effectiveTab != MainTab.TERMINAL) {
             isTerminalFullscreen = false
             isTerminalDrawerOpen = false
         }
@@ -148,9 +168,10 @@ private fun AgyCliBoxRoot(
 
     val inFullscreen = isTerminalFullscreen &&
         !isFileBrowserOpen &&
+        !isAgySettingsEditorOpen &&
         !showAboutScreen &&
-        selectedTab == MainTab.TERMINAL &&
-        settingsState?.onboardingCompleted == true &&
+        effectiveTab == MainTab.TERMINAL &&
+        loadedSettings?.onboardingCompleted == true &&
         manualOnboardingStep == null
 
     DisposableEffect(inFullscreen) {
@@ -188,20 +209,7 @@ private fun AgyCliBoxRoot(
         viewModel.containerRepository.ensureDefaultContainer()
     }
 
-    val loadedSettings = settingsState
-
-    LaunchedEffect(loadedSettings) {
-        val currentSettings = loadedSettings ?: return@LaunchedEffect
-        if (!initializedStartupTab) {
-            initializedStartupTab = true
-            selectedTab = when (currentSettings.startupTab) {
-                StartupTab.TERMINAL -> MainTab.TERMINAL
-                StartupTab.CONTAINERS -> MainTab.CONTAINERS
-            }
-        }
-    }
-
-    // Keep ForegroundService synchronized with active sessions / settings
+    // Keep ForegroundService synchronized with active running sessions / settings
     LaunchedEffect(
         loadedSettings?.onboardingCompleted,
         loadedSettings?.keepAliveEnabled,
@@ -209,13 +217,13 @@ private fun AgyCliBoxRoot(
         loadedSettings?.wifiLockEnabled,
         activeContainer?.id,
         activeContainer?.name,
-        terminalUiState.tabs.size,
+        terminalUiState.tabs,
         statuses,
     ) {
         val settings = loadedSettings ?: return@LaunchedEffect
         if (!settings.onboardingCompleted) return@LaunchedEffect
         val runningContainers = statuses.values.count { it.state == ContainerState.RUNNING }
-        val activeSessions = terminalUiState.tabs.size
+        val activeSessions = terminalUiState.tabs.count { it.isRunning }
         if (settings.keepAliveEnabled && (runningContainers > 0 || activeSessions > 0)) {
             runCatching {
                 ContainerKeepAliveService.startOrUpdate(
@@ -227,7 +235,7 @@ private fun AgyCliBoxRoot(
                     wifiLock = settings.wifiLockEnabled,
                 )
             }
-        } else if (!settings.keepAliveEnabled) {
+        } else {
             runCatching {
                 ContainerKeepAliveService.stop(context)
             }
@@ -247,6 +255,9 @@ private fun AgyCliBoxRoot(
         }
         val showOnboarding = !settings.onboardingCompleted || manualOnboardingStep != null
         if (showOnboarding) {
+            BackHandler(enabled = manualOnboardingStep != null) {
+                manualOnboardingStep = null
+            }
             OnboardingScreen(
                 settings = settings,
                 containerRepository = viewModel.containerRepository,
@@ -260,10 +271,11 @@ private fun AgyCliBoxRoot(
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
             val reserveBottomBarPadding = !isFileBrowserOpen &&
+                !isAgySettingsEditorOpen &&
                 !showAboutScreen &&
                 !isTerminalFullscreen
             val showBottomBar = reserveBottomBarPadding &&
-                !(selectedTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen))
+                !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen))
 
             // Reserve clearance above the floating capsule Liquid Glass bar
             val bottomOverlayPadding = if (reserveBottomBarPadding) {
@@ -302,16 +314,35 @@ private fun AgyCliBoxRoot(
                             onBack = { showAboutScreen = false },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    } else if (isAgySettingsEditorOpen) {
+                        AgySettingsEditorScreen(
+                            containers = containers,
+                            statuses = statuses,
+                            initialContainerId = agySettingsContainerId ?: activeContainer?.id,
+                            onRestartContainerSessions = { containerId ->
+                                selectedTab = MainTab.TERMINAL
+                                scope.launch {
+                                    viewModel.terminalSessionManager.restartContainerSessions(containerId)
+                                }
+                            },
+                            onClose = { isAgySettingsEditorOpen = false },
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     } else if (isFileBrowserOpen) {
                         ContainerFileBrowserScreen(
                             containers = containers,
                             statuses = statuses,
                             initialContainerId = fileBrowserInitialContainerId ?: activeContainer?.id,
-                            onClose = { isFileBrowserOpen = false },
+                            initialPath = fileBrowserInitialPath ?: "/root",
+                            crossContainerShare = settings.crossContainerShare,
+                            onClose = {
+                                isFileBrowserOpen = false
+                                fileBrowserInitialPath = null
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        when (selectedTab) {
+                        when (effectiveTab) {
                             MainTab.TERMINAL -> {
                                 TerminalTabScreen(
                                     sessionManager = viewModel.terminalSessionManager,
@@ -323,7 +354,12 @@ private fun AgyCliBoxRoot(
                                     onToggleFullscreen = { isTerminalFullscreen = it },
                                     onOpenFileBrowser = { containerId ->
                                         fileBrowserInitialContainerId = containerId
+                                        fileBrowserInitialPath = null
                                         isFileBrowserOpen = true
+                                    },
+                                    onOpenAgySettings = { containerId ->
+                                        agySettingsContainerId = containerId
+                                        isAgySettingsEditorOpen = true
                                     },
                                     onDrawerVisibilityChanged = { isTerminalDrawerOpen = it },
                                 )
@@ -334,6 +370,7 @@ private fun AgyCliBoxRoot(
                                     containers = containers,
                                     activeContainer = activeContainer,
                                     statuses = statuses,
+                                    crossContainerShare = settings.crossContainerShare,
                                     containerRepository = viewModel.containerRepository,
                                     containerManager = viewModel.containerManager,
                                     repairManager = viewModel.repairManager,
@@ -364,14 +401,29 @@ private fun AgyCliBoxRoot(
                                             viewModel.terminalSessionManager.restartContainerSessions(containerId)
                                         }
                                     },
+                                    onRestartAllSessions = {
+                                        selectedTab = MainTab.TERMINAL
+                                        scope.launch {
+                                            viewModel.terminalSessionManager.restartAllRunningSessions()
+                                        }
+                                    },
                                     onStopContainer = { containerId ->
                                         scope.launch {
                                             viewModel.terminalSessionManager.stopContainerSessions(containerId)
                                             viewModel.containerManager.stopContainer(containerId)
                                         }
                                     },
-                                    onOpenFileBrowser = { containerId ->
+                                    onDeleteContainer = { containerId ->
+                                        viewModel.deleteContainerSafely(containerId)
+                                    },
+                                    onUpdateCrossContainerShare = { nextShare ->
+                                        scope.launch {
+                                            viewModel.settingsRepository.setCrossContainerShare(nextShare)
+                                        }
+                                    },
+                                    onOpenFileBrowser = { containerId, initialPath ->
                                         fileBrowserInitialContainerId = containerId
+                                        fileBrowserInitialPath = initialPath
                                         isFileBrowserOpen = true
                                     },
                                     modifier = Modifier.fillMaxSize(),
@@ -385,11 +437,16 @@ private fun AgyCliBoxRoot(
                                     activeContainer = activeContainer,
                                     statuses = statuses,
                                     settingsRepository = viewModel.settingsRepository,
+                                    containerRepository = viewModel.containerRepository,
                                     containerManager = viewModel.containerManager,
                                     mirrorSyncManager = viewModel.mirrorSyncManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
                                     onOpenOnboarding = { startStep ->
                                         manualOnboardingStep = startStep
+                                    },
+                                    onOpenAgySettingsEditor = { containerId ->
+                                        agySettingsContainerId = containerId
+                                        isAgySettingsEditorOpen = true
                                     },
                                     onOpenAbout = { showAboutScreen = true },
                                     modifier = Modifier.fillMaxSize(),
@@ -401,7 +458,7 @@ private fun AgyCliBoxRoot(
 
                 // Floating capsule Liquid Glass bottom navigation bar
                 LiquidGlassBottomBar(
-                    selectedTab = selectedTab,
+                    selectedTab = effectiveTab,
                     onSelectTab = { selectedTab = it },
                     backdrop = backdrop,
                     liquidGlassEnabled = settings.liquidGlassEnabled,

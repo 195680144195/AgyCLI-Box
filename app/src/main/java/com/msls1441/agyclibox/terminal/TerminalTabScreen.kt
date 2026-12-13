@@ -2,6 +2,8 @@ package com.msls1441.agyclibox.terminal
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -43,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -96,9 +101,11 @@ fun TerminalTabScreen(
     isFullscreen: Boolean = false,
     onToggleFullscreen: (Boolean) -> Unit = {},
     onOpenFileBrowser: (String) -> Unit = {},
+    onOpenAgySettings: (String) -> Unit = {},
     onDrawerVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val uiState by sessionManager.uiState.collectAsStateWithLifecycle()
     val activeSession by sessionManager.activeSession.collectAsStateWithLifecycle()
     val appearance by sessionManager.appearance.collectAsStateWithLifecycle()
@@ -110,6 +117,10 @@ fun TerminalTabScreen(
     var showDrawer by remember { mutableStateOf(false) }
     var showExtraKeysInFullscreen by remember { mutableStateOf(true) }
     var terminalViewRef by remember { mutableStateOf<AgyTerminalView?>(null) }
+    var cursorMetrics by remember { mutableStateOf(CursorViewportMetrics()) }
+    var terminalViewportHeightPx by remember { mutableIntStateOf(0) }
+    var baseExtraKeysHeightPx by remember { mutableIntStateOf(0) }
+    var currentExtraKeysHeightPx by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = showDrawer) {
         showDrawer = false
@@ -119,8 +130,42 @@ fun TerminalTabScreen(
     }
 
     val stableBottomPadding = if (isFullscreen) 0.dp else bottomOverlayPadding
-    val stableBottomPaddingPx = with(LocalDensity.current) { stableBottomPadding.roundToPx() }
-    val imeInsets = WindowInsets.ime
+    val stableBottomPaddingPx = with(density) { stableBottomPadding.roundToPx() }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val extraKeysShiftPx = (imeBottomPx - stableBottomPaddingPx).coerceAtLeast(0)
+    val showExtraKeys = appearance.showExtraKeys &&
+        uiState.isContainerInstalled &&
+        uiState.tabs.isNotEmpty() &&
+        (!isFullscreen || showExtraKeysInFullscreen)
+
+    // Reserve constant bottom clearance for the collapsed extra-keys bar so neither IME toggle
+    // nor expanding symbol rows changes the PTY dimensions (preventing TUI corruption).
+    val collapsedExtraKeysReserveDp = if (showExtraKeys) {
+        if (baseExtraKeysHeightPx > 0) with(density) { baseExtraKeysHeightPx.toDp() } else 81.dp
+    } else {
+        0.dp
+    }
+    val expandedExtraDeltaPx = if (showExtraKeys && baseExtraKeysHeightPx > 0) {
+        (currentExtraKeysHeightPx - baseExtraKeysHeightPx).coerceAtLeast(0)
+    } else {
+        0
+    }
+    val occludedBottomPx = extraKeysShiftPx + expandedExtraDeltaPx
+    val effectiveViewportHeightPx = cursorMetrics.viewportHeightPx
+        .takeIf { it > 0 }
+        ?: terminalViewportHeightPx
+    val targetTerminalPanPx = TerminalScrollPhysics.computeCursorAwareImePanPx(
+        cursorBottomPx = cursorMetrics.cursorBottomPx,
+        lineHeightPx = cursorMetrics.lineHeightPx,
+        viewportHeightPx = effectiveViewportHeightPx,
+        occludedBottomPx = occludedBottomPx,
+        comfortMarginRows = 2,
+    )
+    val animatedTerminalPanPx by animateIntAsState(
+        targetValue = targetTerminalPanPx,
+        animationSpec = tween(durationMillis = 120),
+        label = "cursorAwareImePan",
+    )
 
     LaunchedEffect(uiState.activeContainerId, uiState.isContainerInstalled) {
         val activeId = uiState.activeContainerId
@@ -169,10 +214,6 @@ fun TerminalTabScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .offset {
-                    val panUpPx = (imeInsets.getBottom(this) - stableBottomPaddingPx).coerceAtLeast(0)
-                    IntOffset(0, -panUpPx)
-                }
                 .padding(bottom = stableBottomPadding),
         ) {
             if (!isFullscreen) {
@@ -203,7 +244,8 @@ fun TerminalTabScreen(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .clipToBounds(),
             ) {
                 val palette = TerminalColorSchemes.paletteFor(appearance.colorScheme)
                 if (!uiState.isContainerInstalled) {
@@ -219,7 +261,7 @@ fun TerminalTabScreen(
                             .fillMaxSize()
                             .background(palette.backgroundColor),
                     )
-                } else if (uiState.tabs.isEmpty()) {
+                } else if (uiState.tabs.isEmpty() || activeSession == null) {
                     TerminalNoOpenTabsCard(
                         containerName = uiState.activeContainerName.ifEmpty { "Ubuntu 24.04" },
                         onOpenTerminal = openNewTabAction,
@@ -232,20 +274,28 @@ fun TerminalTabScreen(
                             sessionManager.attachTerminalView(null)
                         }
                     }
+                    // Fixed-height terminal container: pans upward smoothly ONLY as needed so the
+                    // cursor stays visible above the IME + ExtraKeysBar without resizing the PTY.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(palette.backgroundColor),
+                            .padding(bottom = collapsedExtraKeysReserveDp)
+                            .background(palette.backgroundColor)
+                            .onSizeChanged { size ->
+                                terminalViewportHeightPx = size.height
+                            },
                     ) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset { IntOffset(0, -animatedTerminalPanPx) },
                             factory = { ctx ->
                                 AgyTerminalView(ctx).apply {
                                     applyAppearance(appearance)
                                     touchScrollMode = uiState.touchScrollMode
-                                    inputMode = uiState.inputMode
                                     isCtrlActive = uiState.ctrlSticky
                                     isAltActive = uiState.altSticky
+                                    isShiftActive = uiState.shiftSticky
                                     onFontSizeChanged = { updatedSp ->
                                         sessionManager.updateFontSizeSp(updatedSp)
                                     }
@@ -255,6 +305,9 @@ fun TerminalTabScreen(
                                     onUrlClicked = { url ->
                                         sessionManager.openUrlInBrowser(url)
                                     }
+                                    onCursorMetricsChanged = { metrics ->
+                                        cursorMetrics = metrics
+                                    }
                                     terminalViewRef = this
                                     sessionManager.attachTerminalView(this)
                                 }
@@ -263,68 +316,74 @@ fun TerminalTabScreen(
                                 terminalViewRef = view
                                 view.applyAppearance(appearance)
                                 view.touchScrollMode = uiState.touchScrollMode
-                                view.inputMode = uiState.inputMode
                                 view.isCtrlActive = uiState.ctrlSticky
                                 view.isAltActive = uiState.altSticky
+                                view.isShiftActive = uiState.shiftSticky
+                                view.onCursorMetricsChanged = { metrics ->
+                                    cursorMetrics = metrics
+                                }
                                 if (activeSession != null) {
                                     view.attachSession(activeSession)
                                 }
                             },
                         )
+                    }
 
-                        if (isFullscreen) {
-                            FullscreenFloatingControls(
-                                showExtraKeysToggle = appearance.showExtraKeys && uiState.isContainerInstalled,
-                                extraKeysVisible = showExtraKeysInFullscreen,
-                                onToggleExtraKeys = {
-                                    showExtraKeysInFullscreen = !showExtraKeysInFullscreen
-                                },
-                                onExitFullscreen = { onToggleFullscreen(false) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .displayCutoutPadding()
-                                    .padding(8.dp),
-                            )
-                        }
+                    if (isFullscreen) {
+                        FullscreenFloatingControls(
+                            showExtraKeysToggle = appearance.showExtraKeys && uiState.isContainerInstalled,
+                            extraKeysVisible = showExtraKeysInFullscreen,
+                            onToggleExtraKeys = {
+                                showExtraKeysInFullscreen = !showExtraKeysInFullscreen
+                            },
+                            onExitFullscreen = { onToggleFullscreen(false) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .displayCutoutPadding()
+                                .padding(8.dp),
+                        )
+                    }
 
-                        if (uiState.touchScrollMode == TouchScrollMode.WHEEL_LOCK) {
-                            ScrollLockFloatingIndicator(
-                                onJumpToBottom = { terminalViewRef?.scrollToBottom() },
-                                onUnlock = { sessionManager.toggleTouchScrollMode() },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(12.dp),
-                            )
-                        }
+                    if (uiState.touchScrollMode == TouchScrollMode.WHEEL_LOCK) {
+                        ScrollLockFloatingIndicator(
+                            onJumpToBottom = { terminalViewRef?.scrollToBottom() },
+                            onUnlock = { sessionManager.toggleTouchScrollMode() },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = collapsedExtraKeysReserveDp + 12.dp, end = 12.dp)
+                                .offset { IntOffset(0, -extraKeysShiftPx) },
+                        )
                     }
                 }
-            }
 
-            if (appearance.showExtraKeys &&
-                uiState.isContainerInstalled &&
-                uiState.tabs.isNotEmpty() &&
-                (!isFullscreen || showExtraKeysInFullscreen)
-            ) {
-                ExtraKeysBar(
-                    ctrlSticky = uiState.ctrlSticky,
-                    altSticky = uiState.altSticky,
-                    touchScrollMode = uiState.touchScrollMode,
-                    inputMode = uiState.inputMode,
-                    isExpanded = uiState.extraKeysExpanded,
-                    detectedUrlCount = detectedUrls.size,
-                    vibrateOnKey = appearance.vibrateOnKey,
-                    onKeyPress = { keyId ->
-                        if (keyId == ExtraKeyId.URLS) {
-                            sessionManager.refreshDetectedUrlsFromActiveView()
-                            showUrlPickerDialog = true
-                        } else {
-                            sessionManager.sendExtraKey(keyId)
-                        }
-                    },
-                    onSendImeText = { text ->
-                        sessionManager.sendText(text)
-                    },
-                )
+                if (showExtraKeys) {
+                    ExtraKeysBar(
+                        ctrlSticky = uiState.ctrlSticky,
+                        altSticky = uiState.altSticky,
+                        shiftSticky = uiState.shiftSticky,
+                        touchScrollMode = uiState.touchScrollMode,
+                        isExpanded = uiState.extraKeysExpanded,
+                        detectedUrlCount = detectedUrls.size,
+                        vibrateOnKey = appearance.vibrateOnKey,
+                        onKeyPress = { keyId ->
+                            if (keyId == ExtraKeyId.URLS) {
+                                sessionManager.refreshDetectedUrlsFromActiveView()
+                                showUrlPickerDialog = true
+                            } else {
+                                sessionManager.sendExtraKey(keyId)
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset { IntOffset(0, -extraKeysShiftPx) }
+                            .onSizeChanged { size ->
+                                currentExtraKeysHeightPx = size.height
+                                if (!uiState.extraKeysExpanded && size.height > 0) {
+                                    baseExtraKeysHeightPx = size.height
+                                }
+                            },
+                    )
+                }
             }
         }
 
@@ -353,14 +412,18 @@ fun TerminalTabScreen(
                 showDrawer = false
                 scope.launch { sessionManager.restartActiveTab() }
             },
-            onToggleInputMode = {
-                sessionManager.toggleInputMode()
-            },
             onOpenFileBrowser = {
                 showDrawer = false
                 val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
                 if (targetId != null) {
                     onOpenFileBrowser(targetId)
+                }
+            },
+            onOpenAgySettings = {
+                showDrawer = false
+                val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
+                if (targetId != null) {
+                    onOpenAgySettings(targetId)
                 }
             },
             onNavigateToContainers = {
@@ -538,8 +601,8 @@ private fun TerminalSidebarDrawer(
     onCloseTab: (String) -> Unit,
     onEnterFullscreen: () -> Unit,
     onRestartActiveTab: () -> Unit,
-    onToggleInputMode: () -> Unit,
     onOpenFileBrowser: () -> Unit,
+    onOpenAgySettings: () -> Unit,
     onNavigateToContainers: () -> Unit,
 ) {
     val accent = AgySemanticColors.accentColor()
@@ -758,14 +821,10 @@ private fun TerminalSidebarDrawer(
                         }
                         item {
                             DrawerActionRow(
-                                title = "切换输入模式 (${uiState.inputMode.label})",
-                                subtitle = if (uiState.inputMode == TerminalInputMode.DIRECT) {
-                                    "当前：直接按键发送"
-                                } else {
-                                    "当前：中文输入法组合栏"
-                                },
-                                enabled = uiState.isContainerInstalled,
-                                onClick = onToggleInputMode,
+                                title = "Agy CLI 配置编辑器",
+                                subtitle = "可视化修改 settings.json 权限与外观",
+                                enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
+                                onClick = onOpenAgySettings,
                             )
                         }
                         item {

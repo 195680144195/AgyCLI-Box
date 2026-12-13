@@ -58,4 +58,35 @@ class TerminalScrollPhysicsTest {
         val gentle = TerminalScrollPhysics.clampFlingVelocityPxPerSec(200f, lineHeight, isTuiMode = true, speedMultiplier = 1.2f)
         assertTrue(gentle in 239..241)
     }
+
+    @Test
+    fun `computeCursorAwareImePanPx pans only as much as needed to uncover cursor`() {
+        val viewport = 1800
+        val occluded = 700 // visibleHeight = 1100
+        val lineH = 40 // 2-row margin = 80
+
+        // IME closed -> 0 pan
+        assertEquals(
+            0,
+            TerminalScrollPhysics.computeCursorAwareImePanPx(1700, lineH, viewport, occludedBottomPx = 0),
+        )
+
+        // Cursor near top (row 3 -> bottom=120, +80=200 <= 1100) -> 0 pan
+        assertEquals(
+            0,
+            TerminalScrollPhysics.computeCursorAwareImePanPx(120, lineH, viewport, occluded),
+        )
+
+        // Cursor in lower-middle (bottom=1200, +80=1280 -> deficit=180)
+        assertEquals(
+            180,
+            TerminalScrollPhysics.computeCursorAwareImePanPx(1200, lineH, viewport, occluded),
+        )
+
+        // Cursor at very bottom (bottom=1780, +80=1860 -> clamped to occluded=700)
+        assertEquals(
+            700,
+            TerminalScrollPhysics.computeCursorAwareImePanPx(1780, lineH, viewport, occluded),
+        )
+    }
 }

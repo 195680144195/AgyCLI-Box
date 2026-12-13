@@ -92,27 +92,55 @@ class TerminalTabStateStoreTest {
         val store = TerminalTabStateStore()
         assertFalse(store.state.value.ctrlSticky)
         assertFalse(store.state.value.altSticky)
+        assertFalse(store.state.value.shiftSticky)
         assertEquals(TouchScrollMode.AUTO, store.state.value.touchScrollMode)
 
         store.toggleCtrl()
         store.toggleAlt()
+        store.toggleShift()
         assertTrue(store.state.value.ctrlSticky)
         assertTrue(store.state.value.altSticky)
+        assertTrue(store.state.value.shiftSticky)
 
         store.consumeModifiers()
         assertFalse(store.state.value.ctrlSticky)
         assertFalse(store.state.value.altSticky)
+        assertFalse(store.state.value.shiftSticky)
 
         assertEquals(TouchScrollMode.WHEEL_LOCK, store.toggleTouchScrollMode())
         assertEquals(TouchScrollMode.AUTO, store.toggleTouchScrollMode())
 
-        assertEquals(TerminalInputMode.DIRECT, store.state.value.inputMode)
-        assertEquals(TerminalInputMode.IME, store.toggleInputMode())
-        assertEquals(TerminalInputMode.DIRECT, store.toggleInputMode())
-
         assertFalse(store.state.value.extraKeysExpanded)
         assertTrue(store.toggleExtraKeysExpanded())
         assertFalse(store.toggleExtraKeysExpanded())
+    }
+
+    @Test
+    fun `newly activated container with zero tabs receives installed update and rename sync`() {
+        val store = TerminalTabStateStore()
+        val c1 = sampleContainer("c1")
+        val c2Uninstalled = sampleContainer("c2").copy(rootfsInstalled = false)
+        val sig1 = TerminalTabStateStore.computeConfigSignature(c1)
+
+        store.setActiveContainer(c1, isInstalled = true)
+        store.addTab(TerminalTabDescriptor("t1", "c1", "Ubuntu c1", "终端 1", mountsSignature = sig1))
+
+        // Switch active container to newly created c2 (0 tabs -> activeTabId == null)
+        store.setActiveContainer(c2Uninstalled, isInstalled = false)
+        assertNull(store.state.value.activeTabId)
+        assertNull(store.state.value.activeTab)
+        assertFalse(store.state.value.isContainerInstalled)
+
+        // When c2 finishes installation, updateContainerMetadata must update isContainerInstalled = true
+        val c2Installed = c2Uninstalled.copy(rootfsInstalled = true, name = "Work Ubuntu")
+        store.updateContainerMetadata(c2Installed, isInstalled = true)
+        assertTrue(store.state.value.isContainerInstalled)
+        assertEquals("Work Ubuntu", store.state.value.activeContainerName)
+
+        // Renaming c1 updates its existing tab containerName without stealing focus
+        val c1Renamed = c1.copy(name = "Main Dev")
+        store.syncAllContainersMetadata(listOf(c1Renamed, c2Installed))
+        assertEquals("Main Dev", store.state.value.tabs.single().containerName)
     }
 
     @Test

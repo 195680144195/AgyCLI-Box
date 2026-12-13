@@ -1,6 +1,7 @@
 package com.msls1441.agyclibox.terminal
 
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,15 +25,15 @@ data class TerminalUiState(
     val activeContainerName: String = "",
     val isContainerInstalled: Boolean = false,
     val touchScrollMode: TouchScrollMode = TouchScrollMode.AUTO,
-    val inputMode: TerminalInputMode = TerminalInputMode.DIRECT,
     val extraKeysExpanded: Boolean = false,
     val ctrlSticky: Boolean = false,
     val altSticky: Boolean = false,
+    val shiftSticky: Boolean = false,
     val hasMountChangesPendingRestart: Boolean = false,
     val statusBanner: String? = null,
 ) {
     val activeTab: TerminalTabDescriptor?
-        get() = tabs.firstOrNull { it.tabId == activeTabId } ?: tabs.firstOrNull()
+        get() = activeTabId?.let { id -> tabs.firstOrNull { it.tabId == id } }
 
     fun tabsForContainer(containerId: String): List<TerminalTabDescriptor> =
         tabs.filter { it.containerId == containerId }
@@ -49,15 +50,30 @@ class TerminalTabStateStore {
 
     private val latestContainerSignatures = LinkedHashMap<String, String>()
 
-    fun setActiveContainer(container: ContainerConfig?, isInstalled: Boolean) {
+    fun setActiveContainer(
+        container: ContainerConfig?,
+        isInstalled: Boolean,
+        crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
+    ) {
         _state.update { current ->
             val containerId = container?.id
-            val newSig = container?.let { computeConfigSignature(it) }.orEmpty()
+            val newSig = container?.let { computeConfigSignature(it, crossContainerShare) }.orEmpty()
             if (containerId != null) {
                 latestContainerSignatures[containerId] = newSig
             }
+            val updatedTabs = if (container != null) {
+                current.tabs.map { tab ->
+                    if (tab.containerId == container.id && tab.containerName != container.name) {
+                        tab.copy(containerName = container.name)
+                    } else {
+                        tab
+                    }
+                }
+            } else {
+                current.tabs
+            }
             val containerTabs = if (containerId != null) {
-                current.tabs.filter { it.containerId == containerId }
+                updatedTabs.filter { it.containerId == containerId }
             } else {
                 emptyList()
             }
@@ -68,6 +84,7 @@ class TerminalTabStateStore {
             }
             val mountChanged = containerTabs.any { it.isRunning && it.mountsSignature != newSig }
             current.copy(
+                tabs = updatedTabs,
                 activeContainerId = containerId,
                 activeContainerName = container?.name ?: "",
                 isContainerInstalled = isInstalled,
@@ -78,26 +95,78 @@ class TerminalTabStateStore {
     }
 
     /**
-     * Updates container signature/metadata when the repository emits for the same container without
-     * forcibly switching [TerminalUiState.activeTabId] away from a tab in another container.
+     * Updates container signature/metadata when the repository emits without forcibly switching
+     * [TerminalUiState.activeTabId] away from a tab in another container, while keeping all tab
+     * container names synchronized when a container is renamed.
      */
-    fun updateContainerMetadata(container: ContainerConfig, isInstalled: Boolean) {
+    fun updateContainerMetadata(
+        container: ContainerConfig,
+        isInstalled: Boolean,
+        crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
+    ) {
         _state.update { current ->
-            val newSig = computeConfigSignature(container)
+            val newSig = computeConfigSignature(container, crossContainerShare)
             latestContainerSignatures[container.id] = newSig
-            val displayContainerId = current.activeTab?.containerId ?: current.activeContainerId
+            val updatedTabs = current.tabs.map { tab ->
+                if (tab.containerId == container.id && tab.containerName != container.name) {
+                    tab.copy(containerName = container.name)
+                } else {
+                    tab
+                }
+            }
+            val selectedTab = current.activeTabId?.let { id ->
+                updatedTabs.firstOrNull { it.tabId == id }
+            }
+            val displayContainerId = selectedTab?.containerId ?: current.activeContainerId
             if (displayContainerId == container.id) {
-                val tabs = current.tabs.filter { it.containerId == container.id }
+                val tabs = updatedTabs.filter { it.containerId == container.id }
                 val mountChanged = tabs.any { it.isRunning && it.mountsSignature != newSig }
                 current.copy(
+                    tabs = updatedTabs,
                     activeContainerId = container.id,
                     activeContainerName = container.name,
                     isContainerInstalled = isInstalled,
                     hasMountChangesPendingRestart = mountChanged,
                 )
             } else {
-                current
+                current.copy(tabs = updatedTabs)
             }
+        }
+    }
+
+    /**
+     * Synchronizes renamed containers and config signatures across all containers in the store.
+     */
+    fun syncAllContainersMetadata(
+        containers: List<ContainerConfig>,
+        crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
+    ) {
+        _state.update { current ->
+            val byId = containers.associateBy { it.id }
+            containers.forEach { c ->
+                latestContainerSignatures[c.id] = computeConfigSignature(c, crossContainerShare)
+            }
+            val updatedTabs = current.tabs.map { tab ->
+                val c = byId[tab.containerId]
+                if (c != null && tab.containerName != c.name) {
+                    tab.copy(containerName = c.name)
+                } else {
+                    tab
+                }
+            }
+            val selectedTab = current.activeTabId?.let { id ->
+                updatedTabs.firstOrNull { it.tabId == id }
+            }
+            val displayContainerId = selectedTab?.containerId ?: current.activeContainerId
+            val displayContainer = displayContainerId?.let { byId[it] }
+            val latestSig = displayContainerId?.let { latestContainerSignatures[it] }
+            val mountChanged = latestSig != null && displayContainerId != null &&
+                updatedTabs.any { it.containerId == displayContainerId && it.isRunning && it.mountsSignature != latestSig }
+            current.copy(
+                tabs = updatedTabs,
+                activeContainerName = displayContainer?.name ?: current.activeContainerName,
+                hasMountChangesPendingRestart = mountChanged,
+            )
         }
     }
 
@@ -225,9 +294,17 @@ class TerminalTabStateStore {
         _state.update { it.copy(altSticky = !it.altSticky) }
     }
 
+    fun toggleShift() {
+        _state.update { it.copy(shiftSticky = !it.shiftSticky) }
+    }
+
     fun consumeModifiers() {
         _state.update {
-            if (it.ctrlSticky || it.altSticky) it.copy(ctrlSticky = false, altSticky = false) else it
+            if (it.ctrlSticky || it.altSticky || it.shiftSticky) {
+                it.copy(ctrlSticky = false, altSticky = false, shiftSticky = false)
+            } else {
+                it
+            }
         }
     }
 
@@ -240,19 +317,6 @@ class TerminalTabStateStore {
                 TouchScrollMode.AUTO
             }
             current.copy(touchScrollMode = next)
-        }
-        return next
-    }
-
-    fun toggleInputMode(): TerminalInputMode {
-        var next = TerminalInputMode.DIRECT
-        _state.update { current ->
-            next = if (current.inputMode == TerminalInputMode.DIRECT) {
-                TerminalInputMode.IME
-            } else {
-                TerminalInputMode.DIRECT
-            }
-            current.copy(inputMode = next)
         }
         return next
     }
@@ -271,14 +335,22 @@ class TerminalTabStateStore {
     }
 
     companion object {
-        fun computeConfigSignature(container: ContainerConfig): String {
+        fun computeConfigSignature(
+            container: ContainerConfig,
+            crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
+        ): String {
             val mountsPart = container.mounts
                 .filter { it.enabled }
                 .joinToString(";") { "${it.hostPath.trim()}:${it.guestPath.trim()}:${it.readOnly}" }
             val envPart = container.envVars.entries
                 .sortedBy { it.key }
                 .joinToString(";") { "${it.key}=${it.value}" }
-            return "$mountsPart|$envPart|${container.effectiveAptMirrorUrl()}"
+            val sharePart = if (crossContainerShare.enabled) {
+                "share:${crossContainerShare.guestPath.trim()}"
+            } else {
+                "share:off"
+            }
+            return "$mountsPart|$envPart|$sharePart|${container.effectiveAptMirrorUrl()}"
         }
     }
 }

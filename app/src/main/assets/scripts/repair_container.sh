@@ -33,7 +33,8 @@ printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99agyclibox-proot
 if [ -L /etc/resolv.conf ] && [ ! -e /etc/resolv.conf ]; then
     rm -f /etc/resolv.conf
 fi
-if [ ! -s /etc/resolv.conf ] || ! grep -q '^nameserver' /etc/resolv.conf 2>/dev/null || grep -q '^nameserver 223\.5\.5\.5' /etc/resolv.conf 2>/dev/null; then
+FIRST_NS="$(grep -m1 '^[[:space:]]*nameserver[[:space:]]' /etc/resolv.conf 2>/dev/null || true)"
+if [ ! -s /etc/resolv.conf ] || [ -z "$FIRST_NS" ] || echo "$FIRST_NS" | grep -q '223\.5\.5\.5'; then
     printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 223.5.5.5\n" > /etc/resolv.conf
     log "Configured /etc/resolv.conf with 8.8.8.8 / 1.1.1.1 primary DNS."
 else
@@ -142,13 +143,18 @@ log "Pre-Flight Versions: node=$(node -v 2>/dev/null || echo missing), npm=$(npm
 log "=== Phase 2 (Step 6/6): Verifying Google Antigravity CLI (agy) ==="
 log "Proxy env: http_proxy=${http_proxy:-<unset>} https_proxy=${https_proxy:-<unset>} all_proxy=${all_proxy:-<unset>}"
 
-if [ -x /root/.local/bin/agy ] && [ -s /root/.local/bin/agy ]; then
-    ln -sf /root/.local/bin/agy /usr/local/bin/agy
+if [ -f /root/.local/bin/agy ] && [ ! -L /root/.local/bin/agy ] && [ -s /root/.local/bin/agy ]; then
     chmod 755 /root/.local/bin/agy
+    ln -sf /root/.local/bin/agy /usr/local/bin/agy
     log "Verified /root/.local/bin/agy and linked /usr/local/bin/agy."
-elif [ -x /usr/local/bin/agy ] && [ -s /usr/local/bin/agy ]; then
+elif [ -f /usr/local/bin/agy ] && [ ! -L /usr/local/bin/agy ] && [ -s /usr/local/bin/agy ]; then
+    chmod 755 /usr/local/bin/agy
     ln -sf /usr/local/bin/agy /root/.local/bin/agy
     log "Verified /usr/local/bin/agy and linked /root/.local/bin/agy."
+elif [ -x /root/.local/bin/agy ] && [ -s /root/.local/bin/agy ]; then
+    log "Verified existing symlinked /root/.local/bin/agy."
+elif [ -x /usr/local/bin/agy ] && [ -s /usr/local/bin/agy ]; then
+    log "Verified existing symlinked /usr/local/bin/agy."
 elif [ -f "${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}" ] && [ -s "${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}" ]; then
     cp -f "${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}" /root/.local/bin/agy
     chmod 755 /root/.local/bin/agy

@@ -37,6 +37,16 @@ import kotlin.math.roundToInt
  * 3. Uses bundled `fonts/DejaVuSansMono.ttf` for full Unicode / box-drawing / Braille glyphs.
  * 4. Detects tapped URLs (including hard-wrapped OAuth URLs) and supports pinch-to-zoom font size.
  */
+/**
+ * Snapshot of the terminal cursor's vertical position inside the viewport,
+ * used by [TerminalTabScreen] to pan upward only as far as needed to keep the cursor above the IME.
+ */
+data class CursorViewportMetrics(
+    val cursorBottomPx: Int = 0,
+    val lineHeightPx: Int = 24,
+    val viewportHeightPx: Int = 0,
+)
+
 class AgyTerminalView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -59,22 +69,17 @@ class AgyTerminalView @JvmOverloads constructor(
 
     var touchScrollMode: TouchScrollMode = TouchScrollMode.AUTO
 
-    var inputMode: TerminalInputMode = TerminalInputMode.DIRECT
-        set(value) {
-            if (field != value) {
-                field = value
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.restartInput(terminalView)
-            }
-        }
-
     var isCtrlActive: Boolean = false
     var isAltActive: Boolean = false
+    var isShiftActive: Boolean = false
 
     var onFontSizeChanged: ((Int) -> Unit)? = null
     var onModifierConsumed: (() -> Unit)? = null
     var onUrlClicked: ((String) -> Unit)? = null
     var onCopyModeChanged: ((Boolean) -> Unit)? = null
+    var onCursorMetricsChanged: ((CursorViewportMetrics) -> Unit)? = null
+
+    private var lastReportedCursorMetrics: CursorViewportMetrics? = null
 
     private val scroller = OverScroller(context)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -201,7 +206,7 @@ class AgyTerminalView @JvmOverloads constructor(
 
         override fun shouldBackButtonBeMappedToEscape(): Boolean = false
 
-        override fun shouldEnforceCharBasedInput(): Boolean = inputMode == TerminalInputMode.DIRECT
+        override fun shouldEnforceCharBasedInput(): Boolean = true
 
         override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
 
@@ -225,14 +230,15 @@ class AgyTerminalView @JvmOverloads constructor(
 
         override fun readAltKey(): Boolean = isAltActive
 
-        override fun readShiftKey(): Boolean = false
+        override fun readShiftKey(): Boolean = isShiftActive
 
         override fun readFnKey(): Boolean = false
 
         override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
-            if (isCtrlActive || isAltActive) {
+            if (isCtrlActive || isAltActive || isShiftActive) {
                 isCtrlActive = false
                 isAltActive = false
+                isShiftActive = false
                 onModifierConsumed?.invoke()
             }
             return false
@@ -244,6 +250,7 @@ class AgyTerminalView @JvmOverloads constructor(
             terminalView.setTerminalCursorBlinkerRate(500)
             terminalView.setTerminalCursorBlinkerState(appearance.cursorBlink, true)
             terminalView.invalidate()
+            reportCursorMetrics()
         }
 
         override fun logError(tag: String?, message: String?) = Unit
@@ -459,11 +466,45 @@ class AgyTerminalView @JvmOverloads constructor(
     fun attachSession(session: TerminalSession?) {
         if (session == null) return
         if (terminalView.currentSession === session) return
+        scroller.abortAnimation()
+        removeCallbacks(flingRunnable)
         terminalView.attachSession(session)
         terminalView.mEmulator?.let {
             TerminalColorSchemes.applyToEmulator(it, appearance.colorScheme)
             terminalView.setTerminalCursorBlinkerState(appearance.cursorBlink, true)
             terminalView.onScreenUpdated()
+            reportCursorMetrics()
+        }
+    }
+
+    fun notifyScreenUpdated() {
+        terminalView.onScreenUpdated()
+        reportCursorMetrics()
+    }
+
+    fun reportCursorMetrics() {
+        val emulator = terminalView.mEmulator ?: return
+        val rows = emulator.mRows
+        val viewHeight = terminalView.height.takeIf { it > 0 } ?: height
+        if (rows <= 0 || viewHeight <= 0) return
+        val lineHeightPx = estimatedLineHeightPx()
+        val visibleRow = (emulator.cursorRow - terminalView.topRow).coerceIn(0, (rows - 1).coerceAtLeast(0))
+        val cursorBottomPx = ((visibleRow + 1) * lineHeightPx).roundToInt().coerceIn(0, viewHeight)
+        val metrics = CursorViewportMetrics(
+            cursorBottomPx = cursorBottomPx,
+            lineHeightPx = lineHeightPx.roundToInt().coerceAtLeast(16),
+            viewportHeightPx = viewHeight,
+        )
+        if (metrics != lastReportedCursorMetrics) {
+            lastReportedCursorMetrics = metrics
+            onCursorMetricsChanged?.invoke(metrics)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (changed) {
+            post { reportCursorMetrics() }
         }
     }
 
@@ -539,6 +580,7 @@ class AgyTerminalView @JvmOverloads constructor(
             if (nextTop != terminalView.topRow) {
                 terminalView.topRow = nextTop
                 terminalView.invalidate()
+                reportCursorMetrics()
             }
             return
         }
@@ -595,6 +637,7 @@ class AgyTerminalView @JvmOverloads constructor(
     fun scrollToBottom() {
         terminalView.topRow = 0
         terminalView.invalidate()
+        reportCursorMetrics()
     }
 
     fun requestTerminalFocusAndKeyboard() {
@@ -635,6 +678,9 @@ class AgyTerminalView @JvmOverloads constructor(
         scroller.abortAnimation()
         removeCallbacks(flingRunnable)
         resetTouchVelocity()
+        // Prevent Termux TerminalView cursor blinker runnable & selection PopupWindows from leaking this View/Activity.
+        runCatching { terminalView.setTerminalCursorBlinkerState(false, true) }
+        runCatching { terminalView.stopTextSelectionMode() }
         super.onDetachedFromWindow()
     }
 

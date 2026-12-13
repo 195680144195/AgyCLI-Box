@@ -17,6 +17,7 @@ import com.msls1441.agyclibox.model.SetupPhase
 import com.msls1441.agyclibox.model.SetupProgress
 import com.msls1441.agyclibox.service.ContainerKeepAliveService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
 import java.net.URL
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -125,8 +127,16 @@ class ContainerManager(
             activate = activate,
         )
 
-        val effectiveCreated = if (source.envVars.isNotEmpty() || source.notes.isNotEmpty()) {
-            created.copy(envVars = source.envVars, notes = source.notes).also {
+        val effectiveCreated = if (
+            source.envVars.isNotEmpty() ||
+            source.notes.isNotEmpty() ||
+            source.agyLaunchArgsOverride.isNotEmpty()
+        ) {
+            created.copy(
+                envVars = source.envVars,
+                notes = source.notes,
+                agyLaunchArgsOverride = source.agyLaunchArgsOverride,
+            ).also {
                 containerRepository.upsertContainer(it)
             }
         } else {
@@ -200,11 +210,15 @@ class ContainerManager(
             )
         } catch (t: Throwable) {
             val err = t.message ?: t.javaClass.simpleName
-            runCatching {
-                ContainerPaths.containerDir(context.filesDir, effectiveCreated.id).deleteRecursively()
-            }
-            runCatching {
-                containerRepository.deleteContainer(effectiveCreated.id)
+            withContext(NonCancellable) {
+                runCatching {
+                    SafeFileWalker.deleteTreeSafely(
+                        ContainerPaths.containerDir(context.filesDir, effectiveCreated.id),
+                    )
+                }
+                runCatching {
+                    containerRepository.deleteContainer(effectiveCreated.id)
+                }
             }
             emitProgress(
                 SetupProgress(
@@ -260,24 +274,24 @@ class ContainerManager(
         }
     }
 
-    suspend fun deleteContainer(containerId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteContainer(containerId: String) = withContext(Dispatchers.IO + NonCancellable) {
         stopContainer(containerId)
         val dir = ContainerPaths.containerDir(context.filesDir, containerId)
         if (dir.exists()) {
-            dir.deleteRecursively()
+            SafeFileWalker.deleteTreeSafely(dir)
         }
         containerRepository.deleteContainer(containerId)
     }
 
-    suspend fun resetContainer(containerId: String) = withContext(Dispatchers.IO) {
+    suspend fun resetContainer(containerId: String) = withContext(Dispatchers.IO + NonCancellable) {
         stopContainer(containerId)
         val rootfs = ContainerPaths.rootfsDir(context.filesDir, containerId)
         if (rootfs.exists()) {
-            rootfs.deleteRecursively()
+            SafeFileWalker.deleteTreeSafely(rootfs)
         }
         val tmpDir = ContainerPaths.prootTmpDir(context.filesDir, containerId)
         if (tmpDir.exists()) {
-            tmpDir.deleteRecursively()
+            SafeFileWalker.deleteTreeSafely(tmpDir)
         }
         containerRepository.markInstalled(containerId, rootfsInstalled = false, agyInstalled = false)
         containerRepository.updateStatus(
@@ -288,6 +302,14 @@ class ContainerManager(
                 agyInstalled = false,
             ),
         )
+    }
+
+    suspend fun prepareContainerEnvironmentSuspend(
+        container: ContainerConfig,
+        proxyConfig: ProxyConfig? = null,
+    ): ProotPathsConfig = withContext(Dispatchers.IO) {
+        val effectiveProxy = proxyConfig ?: settingsRepository.getSnapshot().proxyConfig
+        prepareContainerEnvironment(container, effectiveProxy)
     }
 
     fun prepareContainerEnvironment(
@@ -351,6 +373,13 @@ class ContainerManager(
         val container = containerRepository.getContainer(containerId)
         if (activeSessionCount > 0 && container != null) {
             syncKeepAliveService(container)
+        } else {
+            val anyActive = containerRepository.statuses.value.values.any {
+                it.state == ContainerState.RUNNING || it.activeSessionCount > 0
+            }
+            if (!anyActive) {
+                ContainerKeepAliveService.stop(context)
+            }
         }
     }
 
@@ -742,7 +771,7 @@ class ContainerManager(
             )
         } finally {
             stagedInput?.delete()
-            unpackDir?.deleteRecursively()
+            unpackDir?.let { SafeFileWalker.deleteTreeSafely(it) }
         }
     }.flowOn(Dispatchers.IO)
 
@@ -757,7 +786,7 @@ class ContainerManager(
     ) {
         val rootfsDir = ContainerPaths.rootfsDir(context.filesDir, container.id)
         if (rootfsDir.exists()) {
-            rootfsDir.deleteRecursively()
+            SafeFileWalker.deleteTreeSafely(rootfsDir)
         }
         rootfsDir.mkdirs()
 
@@ -1063,7 +1092,7 @@ class ContainerManager(
         zipFile: File,
         unpackDir: File,
     ): UnpackedBundle {
-        unpackDir.deleteRecursively()
+        SafeFileWalker.deleteTreeSafely(unpackDir)
         unpackDir.mkdirs()
         RootfsArchiveExtractor.extract(zipFile, unpackDir, RootfsArchiveExtractor.ArchiveFormat.ZIP)
 
@@ -1085,16 +1114,19 @@ class ContainerManager(
                     lower == "libtalloc.so" || lower == "libtalloc.so.2" ||
                     lower == "libandroid-shmem.so" -> {
                     val dest = File(prootLibsDir, file.name)
+                    runCatching { Files.deleteIfExists(dest.toPath()) }
                     file.copyTo(dest, overwrite = true)
                     dest.setExecutable(true, false)
                 }
                 lower == "proot" -> {
                     val dest = File(prootLibsDir, ProotBinaryResolver.LIB_PROOT)
+                    runCatching { Files.deleteIfExists(dest.toPath()) }
                     file.copyTo(dest, overwrite = true)
                     dest.setExecutable(true, false)
                 }
                 lower == "loader" -> {
                     val dest = File(prootLibsDir, ProotBinaryResolver.LIB_PROOT_LOADER)
+                    runCatching { Files.deleteIfExists(dest.toPath()) }
                     file.copyTo(dest, overwrite = true)
                     dest.setExecutable(true, false)
                 }
@@ -1112,7 +1144,7 @@ class ContainerManager(
     private fun extractProotOfflineBundle(bundleFile: File) {
         val prootLibsDir = ContainerPaths.prootLibsDir(context.filesDir).apply { mkdirs() }
         val tempDir = File(context.cacheDir, "proot-bundle-extract").apply {
-            deleteRecursively()
+            SafeFileWalker.deleteTreeSafely(this)
             mkdirs()
         }
         try {
@@ -1131,12 +1163,13 @@ class ContainerManager(
                 }
                 if (targetName != null) {
                     val dest = File(prootLibsDir, targetName)
+                    runCatching { Files.deleteIfExists(dest.toPath()) }
                     file.copyTo(dest, overwrite = true)
                     dest.setExecutable(true, false)
                 }
             }
         } finally {
-            tempDir.deleteRecursively()
+            SafeFileWalker.deleteTreeSafely(tempDir)
         }
     }
 

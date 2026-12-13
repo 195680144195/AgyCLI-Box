@@ -15,6 +15,7 @@ import kotlinx.serialization.json.booleanOrNull
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
 
 /**
  * Executes one-click container repair (一键修复环境) to fix DNS, /etc/hosts,
@@ -214,6 +215,11 @@ class ContainerRepairManager(
         fun ensureHostSideBaselineFiles(rootfsDir: File, mirrorUrl: String) {
             val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
             val resolv = File(etcDir, "resolv.conf")
+            val resolvPath = resolv.toPath()
+            if (Files.isSymbolicLink(resolvPath) && !resolv.exists()) {
+                // Remove dangling symlink shipped by Ubuntu LXC rootfs images before writing.
+                runCatching { Files.deleteIfExists(resolvPath) }
+            }
             val existingResolv = if (resolv.exists()) runCatching { resolv.readText() }.getOrDefault("") else ""
             val firstNameserver = existingResolv.lineSequence()
                 .map { it.trim() }
@@ -222,6 +228,9 @@ class ContainerRepairManager(
                 firstNameserver == null ||
                 firstNameserver.contains("223.5.5.5")
             ) {
+                if (Files.isSymbolicLink(resolvPath)) {
+                    runCatching { Files.deleteIfExists(resolvPath) }
+                }
                 resolv.writeText(DEFAULT_RESOLV_CONF)
             }
 
@@ -265,7 +274,10 @@ class ContainerRepairManager(
                         "toolPermission" to JsonPrimitive("request-review"),
                     ),
                 )
-                settingsFile.writeText(agySettingsJson.encodeToString(JsonObject.serializer(), initial) + "\n")
+                writeTextAtomic(
+                    settingsFile,
+                    agySettingsJson.encodeToString(JsonObject.serializer(), initial) + "\n",
+                )
                 return
             }
 
@@ -299,9 +311,38 @@ class ContainerRepairManager(
             }
 
             if (changed) {
-                settingsFile.writeText(
+                writeTextAtomic(
+                    settingsFile,
                     agySettingsJson.encodeToString(JsonObject.serializer(), JsonObject(updated)) + "\n",
                 )
+            }
+        }
+
+        fun writeTextAtomic(targetFile: File, content: String) {
+            val parent = targetFile.parentFile?.apply { mkdirs() }
+            val tmpFile = File(parent, ".${targetFile.name}.${System.nanoTime()}.tmp")
+            try {
+                tmpFile.writeText(content, Charsets.UTF_8)
+                runCatching {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                }.recoverCatching {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }.getOrElse {
+                    targetFile.writeText(content, Charsets.UTF_8)
+                }
+            } finally {
+                if (tmpFile.exists()) {
+                    runCatching { tmpFile.delete() }
+                }
             }
         }
 

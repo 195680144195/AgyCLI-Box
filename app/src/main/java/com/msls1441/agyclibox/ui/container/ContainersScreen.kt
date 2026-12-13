@@ -54,10 +54,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.engine.ContainerManager
+import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.engine.ContainerRepairManager
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.InstallProfile
 import com.msls1441.agyclibox.model.MirrorSource
 import com.msls1441.agyclibox.model.MountBinding
@@ -110,25 +112,32 @@ fun ContainersScreen(
     containers: List<ContainerConfig>,
     activeContainer: ContainerConfig?,
     statuses: Map<String, ContainerStatus>,
+    crossContainerShare: CrossContainerShareConfig,
     containerRepository: ContainerRepository,
     containerManager: ContainerManager,
     repairManager: ContainerRepairManager,
     bottomOverlayPadding: Dp,
     onOpenInTerminal: (containerId: String, launchAgy: Boolean) -> Unit,
     onRestartSessionsForContainer: (containerId: String) -> Unit,
+    onRestartAllSessions: () -> Unit,
     onStartContainer: (containerId: String) -> Unit,
     onStopContainer: (containerId: String) -> Unit,
-    onOpenFileBrowser: (containerId: String?) -> Unit,
+    onDeleteContainer: (containerId: String) -> Unit,
+    onUpdateCrossContainerShare: (CrossContainerShareConfig) -> Unit,
+    onOpenFileBrowser: (containerId: String?, initialPath: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var renameCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var deleteCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var showMountEditorDialog by remember { mutableStateOf(false) }
     var editingMount by remember { mutableStateOf<MountBinding?>(null) }
-    var pendingMountRestartBanner by remember { mutableStateOf(false) }
+    var showSharedPathEditorDialog by remember { mutableStateOf(false) }
+    var pendingMountRestartContainerId by remember { mutableStateOf<String?>(null) }
+    var pendingSharedRestartBanner by remember { mutableStateOf(false) }
 
     // Active setup/import job modal
     var showSetupDialog by remember { mutableStateOf(false) }
@@ -230,7 +239,7 @@ fun ContainersScreen(
                 subtitle = activeContainer?.let { "当前主容器：${it.name}" } ?: "PRoot Ubuntu 24.04",
                 actions = {
                     IconButton(
-                        onClick = { onOpenFileBrowser(activeContainer?.id) },
+                        onClick = { onOpenFileBrowser(activeContainer?.id, null) },
                     ) {
                         Icon(
                             imageVector = MiuixIcons.Folder,
@@ -295,12 +304,154 @@ fun ContainersScreen(
                         }
                     },
                     onRepairOrInstallAgy = { launchRepairOrInstallAgy(container) },
-                    onOpenFiles = { onOpenFileBrowser(container.id) },
+                    onRename = { renameCandidate = container },
+                    onOpenFiles = { onOpenFileBrowser(container.id, null) },
                     onOpenTerminal = { launchAgy ->
                         onOpenInTerminal(container.id, launchAgy)
                     },
                     onDelete = { deleteCandidate = container },
                 )
+            }
+
+            // Cross-Container Shared Directory (visible to all containers & AI agents)
+            item {
+                Spacer(modifier = Modifier.height(6.dp))
+                SmallTitle(
+                    text = "多容器互通共享目录",
+                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            if (pendingSharedRestartBanner) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = AgySemanticColors.warningColor().copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(16.dp),
+                            ),
+                        insideMargin = PaddingValues(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "多容器共享路径已变更",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AgySemanticColors.warningColor(),
+                                )
+                                Text(
+                                    text = "需要重启运行中的终端会话以生效",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Button(
+                                onClick = {
+                                    pendingSharedRestartBanner = false
+                                    onRestartAllSessions()
+                                },
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text("重启全部", style = MiuixTheme.textStyles.button)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val sharedHostPath = remember {
+                    ContainerPaths.sharedContainersDir(context.filesDir).absolutePath
+                }
+                val effectiveGuestPath = crossContainerShare.guestPath
+                    .trim()
+                    .ifEmpty { CrossContainerShareConfig.DEFAULT_GUEST_PATH }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    insideMargin = PaddingValues(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "自动挂载跨容器共享空间",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                                StatusPill(
+                                    text = "全容器互通",
+                                    color = if (crossContainerShare.enabled) {
+                                        AgySemanticColors.runningColor()
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "容器内路径：$effectiveGuestPath\n环境变量：AGYCLI_SHARED_DIR=$effectiveGuestPath",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MiuixTheme.colorScheme.primary,
+                                lineHeight = 16.sp,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "位于应用私有存储 ($sharedHostPath)，免存储权限，删除单个容器不丢失数据",
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = crossContainerShare.enabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateCrossContainerShare(crossContainerShare.copy(enabled = enabled))
+                                pendingSharedRestartBanner = true
+                            },
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HyperOsInlineAction(
+                            text = "修改容器内路径",
+                            onClick = { showSharedPathEditorDialog = true },
+                        )
+                        if (crossContainerShare.enabled && activeContainer != null) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            HyperOsInlineAction(
+                                text = "浏览共享目录",
+                                onClick = {
+                                    ContainerPaths.sharedContainersDir(context.filesDir).mkdirs()
+                                    onOpenFileBrowser(activeContainer.id, effectiveGuestPath)
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             // Multi-Shared-Directory Mount Manager for Active Container
@@ -326,7 +477,7 @@ fun ContainersScreen(
                     }
                 }
 
-                if (pendingMountRestartBanner) {
+                if (pendingMountRestartContainerId == activeContainer.id) {
                     item {
                         Card(
                             modifier = Modifier
@@ -359,7 +510,7 @@ fun ContainersScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Button(
                                     onClick = {
-                                        pendingMountRestartBanner = false
+                                        pendingMountRestartContainerId = null
                                         onRestartSessionsForContainer(activeContainer.id)
                                     },
                                     colors = ButtonDefaults.buttonColorsPrimary(),
@@ -382,7 +533,7 @@ fun ContainersScreen(
                                 onToggle = { enabled ->
                                     scope.launch {
                                         containerRepository.toggleMount(activeContainer.id, mount.id, enabled)
-                                        pendingMountRestartBanner = true
+                                        pendingMountRestartContainerId = activeContainer.id
                                     }
                                 },
                                 onEdit = {
@@ -392,7 +543,7 @@ fun ContainersScreen(
                                 onDelete = {
                                     scope.launch {
                                         containerRepository.removeMount(activeContainer.id, mount.id)
-                                        pendingMountRestartBanner = true
+                                        pendingMountRestartContainerId = activeContainer.id
                                     }
                                 },
                             )
@@ -527,17 +678,100 @@ fun ContainersScreen(
                     } else {
                         containerRepository.updateMount(activeContainer.id, saved)
                     }
-                    pendingMountRestartBanner = true
+                    pendingMountRestartContainerId = activeContainer.id
                 }
             },
         )
+    }
+
+    if (showSharedPathEditorDialog) {
+        val guestPathState = rememberTextFieldState(
+            crossContainerShare.guestPath.ifBlank { CrossContainerShareConfig.DEFAULT_GUEST_PATH },
+        )
+        var pathErr by remember { mutableStateOf<String?>(null) }
+        WindowDialog(
+            show = true,
+            title = "修改多容器共享路径",
+            summary = "所有容器将统一挂载到该容器内路径，并导出 AGYCLI_SHARED_DIR 环境变量",
+            onDismissRequest = { showSharedPathEditorDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    state = guestPathState,
+                    label = "容器内共享路径 (默认 /root/containers-shared)",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                pathErr?.let { err ->
+                    Text(text = err, fontSize = 12.sp, color = AgySemanticColors.errorColor())
+                }
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "保存",
+                    onNegative = { showSharedPathEditorDialog = false },
+                    onPositive = {
+                        val cleaned = guestPathState.text.toString().trim()
+                        val segments = cleaned.split('/').filter { it.isNotEmpty() }
+                        if (!cleaned.startsWith("/") || cleaned == "/" || segments.any { it == ".." }) {
+                            pathErr = "请输入合法的绝对子路径（如 /root/containers-shared），不能为 / 或包含 .."
+                            return@DialogActionFooter
+                        }
+                        showSharedPathEditorDialog = false
+                        onUpdateCrossContainerShare(crossContainerShare.copy(guestPath = cleaned))
+                        pendingSharedRestartBanner = true
+                    },
+                )
+            }
+        }
+    }
+
+    renameCandidate?.let { target ->
+        val nameState = rememberTextFieldState(target.name)
+        var renameErr by remember { mutableStateOf<String?>(null) }
+        WindowDialog(
+            show = true,
+            title = "重命名容器",
+            summary = "仅修改显示名称，不影响容器目录与正在运行的终端会话",
+            onDismissRequest = { renameCandidate = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    state = nameState,
+                    label = "新容器名称",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                renameErr?.let { err ->
+                    Text(text = err, fontSize = 12.sp, color = AgySemanticColors.errorColor())
+                }
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "保存",
+                    onNegative = { renameCandidate = null },
+                    onPositive = {
+                        val nextName = nameState.text.toString().trim()
+                        if (nextName.isEmpty()) {
+                            renameErr = "容器名称不能为空"
+                            return@DialogActionFooter
+                        }
+                        val targetId = target.id
+                        renameCandidate = null
+                        scope.launch {
+                            containerRepository.renameContainer(targetId, nextName)
+                        }
+                    },
+                )
+            }
+        }
     }
 
     deleteCandidate?.let { target ->
         WindowDialog(
             show = true,
             title = "删除容器「${target.name}」",
-            summary = "此操作将永久删除容器根目录 (${formatBytes(statuses[target.id]?.diskUsageBytes ?: 0L)})，不会删除宿主机共享目录中的文件。",
+            summary = "此操作将永久删除容器根目录 (${formatBytes(statuses[target.id]?.diskUsageBytes ?: 0L)})，不会删除宿主机共享目录与多容器共享目录中的文件。",
             onDismissRequest = { deleteCandidate = null },
         ) {
             DialogActionFooter(
@@ -548,10 +782,7 @@ fun ContainersScreen(
                 onPositive = {
                     val id = target.id
                     deleteCandidate = null
-                    scope.launch {
-                        containerManager.deleteContainer(id)
-                        containerRepository.ensureDefaultContainer()
-                    }
+                    onDeleteContainer(id)
                 },
             )
         }
@@ -687,11 +918,15 @@ private fun ContainerItemCard(
     onStop: () -> Unit,
     onInstallOnline: () -> Unit,
     onRepairOrInstallAgy: () -> Unit,
+    onRename: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenTerminal: (launchAgy: Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isInstalled = status.state != ContainerState.NOT_INSTALLED || container.rootfsInstalled
+    val isInstalled = container.rootfsInstalled ||
+        status.state == ContainerState.RUNNING ||
+        status.state == ContainerState.STOPPED ||
+        status.state == ContainerState.REPAIRING
     val isRunning = status.state == ContainerState.RUNNING
     val agyReady = status.agyInstalled || container.agyInstalled
 
@@ -713,7 +948,7 @@ private fun ContainerItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = container.name,
@@ -722,7 +957,22 @@ private fun ContainerItemCard(
                         color = MiuixTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onRename),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = MiuixIcons.Edit,
+                            contentDescription = "重命名容器",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     if (isActive) {
                         StatusPill(text = "主容器", color = MiuixTheme.colorScheme.primary)
                     }
@@ -1099,8 +1349,13 @@ private fun MountEditorDialog(
                 onPositive = {
                     val host = hostPathState.text.toString().trim()
                     val guest = guestPathState.text.toString().trim()
+                    val guestSegments = guest.split('/').filter { it.isNotEmpty() }
                     if (!host.startsWith("/") || !guest.startsWith("/")) {
                         errorMsg = "宿主机路径和容器内路径都必须以 / 开头"
+                        return@DialogActionFooter
+                    }
+                    if (guest == "/" || guestSegments.any { it == ".." }) {
+                        errorMsg = "容器内挂载路径不能为 / 或包含 .."
                         return@DialogActionFooter
                     }
                     onSave(

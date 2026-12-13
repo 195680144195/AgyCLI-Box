@@ -28,7 +28,11 @@ chmod 1777 /tmp /tmp/.agycli /var/tmp 2>/dev/null || true
 
 printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99agyclibox-proot
 
-if [ ! -s /etc/resolv.conf ] || grep -q '^nameserver 223\.5\.5\.5' /etc/resolv.conf 2>/dev/null; then
+if [ -L /etc/resolv.conf ] && [ ! -e /etc/resolv.conf ]; then
+    rm -f /etc/resolv.conf
+fi
+FIRST_NS="$(grep -m1 '^[[:space:]]*nameserver[[:space:]]' /etc/resolv.conf 2>/dev/null || true)"
+if [ ! -s /etc/resolv.conf ] || [ -z "$FIRST_NS" ] || echo "$FIRST_NS" | grep -q '223\.5\.5\.5'; then
     printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 223.5.5.5\n" > /etc/resolv.conf
 fi
 

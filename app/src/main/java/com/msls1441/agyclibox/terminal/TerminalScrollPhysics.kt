@@ -41,4 +41,27 @@ object TerminalScrollPhysics {
         val scaled = velocityYPxPerSec * speedMultiplier
         return scaled.coerceIn(-maxPxPerSec, maxPxPerSec).roundToInt()
     }
+
+    /**
+     * Computes how many pixels the fixed-size terminal viewport should pan upward when the soft
+     * keyboard (and/or expanded extra-keys bar) occludes [occludedBottomPx] pixels at the bottom.
+     *
+     * - Returns `0` when the cursor (plus [comfortMarginRows]) already sits above the occluded zone.
+     * - Pans smoothly by the exact deficit when the cursor is partially covered.
+     * - Caps at [occludedBottomPx] when the cursor is at the bottom row (flush above extra keys).
+     */
+    fun computeCursorAwareImePanPx(
+        cursorBottomPx: Int,
+        lineHeightPx: Int,
+        viewportHeightPx: Int,
+        occludedBottomPx: Int,
+        comfortMarginRows: Int = 2,
+    ): Int {
+        if (occludedBottomPx <= 0 || viewportHeightPx <= 0) return 0
+        val safeLineHeight = lineHeightPx.coerceAtLeast(16)
+        val marginPx = comfortMarginRows.coerceAtLeast(0) * safeLineHeight
+        val visibleHeightPx = (viewportHeightPx - occludedBottomPx).coerceAtLeast(0)
+        val neededPanPx = cursorBottomPx.coerceAtLeast(0) + marginPx - visibleHeightPx
+        return neededPanPx.coerceIn(0, occludedBottomPx)
+    }
 }

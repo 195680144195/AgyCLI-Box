@@ -2,6 +2,8 @@ package com.msls1441.agyclibox.engine
 
 import android.content.Context
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
+import com.msls1441.agyclibox.model.MountBinding
 import com.msls1441.agyclibox.model.ProxyConfig
 import java.io.File
 
@@ -36,6 +38,31 @@ object ProotCommandBuilder {
         "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     const val GUEST_BROWSER_SHIM = "/usr/local/bin/agycli-open-url"
 
+    fun buildCrossContainerSharedMount(
+        filesDir: File,
+        shareConfig: CrossContainerShareConfig,
+        ensureHostDir: Boolean = false,
+    ): MountBinding? {
+        if (!shareConfig.enabled) return null
+        val guest = shareConfig.guestPath.trim().ifEmpty { CrossContainerShareConfig.DEFAULT_GUEST_PATH }
+        if (!guest.startsWith("/") || guest == "/" || guest.split('/').any { it == ".." }) {
+            return null
+        }
+        val hostDir = ContainerPaths.sharedContainersDir(filesDir)
+        if (ensureHostDir) {
+            hostDir.mkdirs()
+        }
+        return MountBinding(
+            id = CrossContainerShareConfig.MOUNT_ID,
+            hostPath = hostDir.absolutePath,
+            guestPath = guest,
+            label = "多容器互通共享目录",
+            enabled = true,
+            readOnly = false,
+            isDefault = false,
+        )
+    }
+
     val FAKE_PROC_STAT_CONTENT: String = """
         cpu  1000 0 500 8500 0 0 0 0 0 0
         cpu0 500 0 250 4250 0 0 0 0 0 0
@@ -54,6 +81,7 @@ object ProotCommandBuilder {
         paths: ProotPathsConfig,
         proxyConfig: ProxyConfig = ProxyConfig(),
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): Map<String, String> {
         val env = LinkedHashMap<String, String>()
         env["PROOT_TMP_DIR"] = paths.tmpDirPath
@@ -102,6 +130,12 @@ object ProotCommandBuilder {
             }
         }
 
+        extraMounts.firstOrNull {
+            it.id == CrossContainerShareConfig.MOUNT_ID && it.enabled && it.guestPath.isNotBlank()
+        }?.let { shared ->
+            env["AGYCLI_SHARED_DIR"] = shared.guestPath.trim()
+        }
+
         env.putAll(container.envVars)
         env.putAll(extraEnv)
         return env
@@ -112,6 +146,7 @@ object ProotCommandBuilder {
         paths: ProotPathsConfig,
         guestCommand: List<String> = listOf("/bin/bash", "--login"),
         guestWorkingDir: String = "/root",
+        extraMounts: List<MountBinding> = emptyList(),
     ): List<String> {
         val args = mutableListOf(
             paths.prootBinaryPath,
@@ -150,7 +185,7 @@ object ProotCommandBuilder {
         }
 
         val seenGuestPaths = HashSet<String>()
-        for (mount in container.mounts) {
+        for (mount in container.mounts + extraMounts) {
             if (!mount.enabled) continue
             val host = mount.hostPath.trim()
             val guest = mount.guestPath.trim()
@@ -172,10 +207,11 @@ object ProotCommandBuilder {
         guestCommand: List<String> = listOf("/bin/bash", "--login"),
         guestWorkingDir: String = "/root",
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): ProotLaunchSpec {
         return ProotLaunchSpec(
-            command = buildCommand(container, paths, guestCommand, guestWorkingDir),
-            environment = buildEnvironment(container, paths, proxyConfig, extraEnv),
+            command = buildCommand(container, paths, guestCommand, guestWorkingDir, extraMounts),
+            environment = buildEnvironment(container, paths, proxyConfig, extraEnv, extraMounts),
             workingDirectory = guestWorkingDir,
         )
     }
@@ -187,6 +223,7 @@ object ProotCommandBuilder {
         scriptArgs: List<String> = emptyList(),
         proxyConfig: ProxyConfig = ProxyConfig(),
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): ProotLaunchSpec {
         val cmd = listOf("/bin/bash", scriptPathInGuest) + scriptArgs
         return buildShellLaunch(
@@ -196,6 +233,7 @@ object ProotCommandBuilder {
             guestCommand = cmd,
             guestWorkingDir = "/root",
             extraEnv = extraEnv,
+            extraMounts = extraMounts,
         )
     }
 
@@ -210,6 +248,7 @@ object ProotCommandBuilder {
         guestCommand: List<String> = listOf("/bin/bash", "--login"),
         guestWorkingDir: String = "/root",
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): ProotLaunchSpec {
         val paths = ProotBinaryResolver.preparePathsConfig(context, container)
         return buildShellLaunch(
@@ -219,6 +258,7 @@ object ProotCommandBuilder {
             guestCommand = guestCommand,
             guestWorkingDir = guestWorkingDir,
             extraEnv = extraEnv,
+            extraMounts = extraMounts,
         )
     }
 }

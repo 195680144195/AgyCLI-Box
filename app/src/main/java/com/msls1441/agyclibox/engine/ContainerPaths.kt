@@ -36,6 +36,18 @@ object ContainerPaths {
 
     fun downloadsDir(filesDir: File): File = File(filesDir, "downloads")
 
+    /**
+     * Persistent cross-container shared host directory living inside app-private filesDir
+     * (requires no external storage permission and survives deleting individual containers).
+     */
+    fun sharedContainersDir(filesDir: File): File = File(filesDir, "containers-shared")
+
+    fun guestAgyConfigDir(filesDir: File, containerId: String): File =
+        File(rootfsDir(filesDir, containerId), "root/.gemini/antigravity-cli")
+
+    fun guestAgySettingsFile(filesDir: File, containerId: String): File =
+        File(guestAgyConfigDir(filesDir, containerId), "settings.json")
+
     fun guestScriptsStagingDir(filesDir: File, containerId: String): File =
         File(rootfsDir(filesDir, containerId), "tmp/agycli-scripts")
 

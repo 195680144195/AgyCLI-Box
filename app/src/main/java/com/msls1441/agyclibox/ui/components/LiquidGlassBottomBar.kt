@@ -245,13 +245,13 @@ private fun FrostedFallbackGlassNavigationBar(
         visible = visible,
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
         exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(140)),
+        modifier = modifier,
     ) {
         Box(
             modifier = Modifier
                 .windowInsetsPadding(horizontalInsets)
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                 .padding(bottom = 14.dp)
-                .then(modifier)
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {

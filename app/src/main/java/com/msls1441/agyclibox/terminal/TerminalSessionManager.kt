@@ -11,7 +11,9 @@ import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.engine.ProotCommandBuilder
+import com.msls1441.agyclibox.model.AppSettings
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.TerminalAppearance
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
@@ -72,15 +74,29 @@ class TerminalSessionManager(
     private var attachedView: AgyTerminalView? = null
 
     private var lastObservedRepoContainerId: String? = null
+    private var latestCrossContainerShare = CrossContainerShareConfig()
+    private var latestAppSettings = AppSettings()
     private var urlScanJob: Job? = null
     private val autoStartedContainers = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightAutoStartContainers = ConcurrentHashMap.newKeySet<String>()
     private val userClosedOrStoppedContainers = ConcurrentHashMap.newKeySet<String>()
     private val recentAutoOpenedUrls = ConcurrentHashMap<String, Long>()
 
     init {
         scope.launch {
             settingsRepository.settings.collectLatest { settings ->
+                latestAppSettings = settings
                 _appearance.value = settings.terminalAppearance
+                if (settings.crossContainerShare != latestCrossContainerShare) {
+                    latestCrossContainerShare = settings.crossContainerShare
+                    val all = containerRepository.getContainersSnapshot()
+                    tabStore.syncAllContainersMetadata(all, latestCrossContainerShare)
+                }
+            }
+        }
+        scope.launch {
+            containerRepository.containers.collectLatest { allContainers ->
+                tabStore.syncAllContainersMetadata(allContainers, latestCrossContainerShare)
             }
         }
         scope.launch {
@@ -89,9 +105,9 @@ class TerminalSessionManager(
                     ContainerPaths.isRootfsPopulated(context.filesDir, active.id)
                 if (active?.id != lastObservedRepoContainerId) {
                     lastObservedRepoContainerId = active?.id
-                    tabStore.setActiveContainer(active, installed)
+                    tabStore.setActiveContainer(active, installed, latestCrossContainerShare)
                 } else if (active != null) {
-                    tabStore.updateContainerMetadata(active, installed)
+                    tabStore.updateContainerMetadata(active, installed, latestCrossContainerShare)
                 }
                 syncActiveSessionPointer()
             }
@@ -106,21 +122,35 @@ class TerminalSessionManager(
 
     fun shouldAutoStartContainer(containerId: String): Boolean {
         if (containerId in userClosedOrStoppedContainers) return false
+        if (containerId in inFlightAutoStartContainers) return false
         return autoStartedContainers.add(containerId)
     }
 
     fun isPendingAutoStart(containerId: String?): Boolean {
         if (containerId == null) return false
         val state = tabStore.state.value
-        return state.isContainerInstalled &&
-            state.tabsForContainer(containerId).isEmpty() &&
-            containerId !in userClosedOrStoppedContainers
+        if (!state.isContainerInstalled || state.tabsForContainer(containerId).isNotEmpty()) {
+            return false
+        }
+        if (containerId in userClosedOrStoppedContainers) return false
+        return containerId in inFlightAutoStartContainers || containerId !in autoStartedContainers
     }
 
     suspend fun ensureSessionForActiveContainer() {
         val active = containerRepository.getActiveContainerSnapshot()
             ?: containerRepository.ensureDefaultContainer()
-        ensureSessionForContainer(active.id, launchAgy = false)
+        inFlightAutoStartContainers.add(active.id)
+        try {
+            ensureSessionForContainer(active.id, launchAgy = false)
+        } finally {
+            inFlightAutoStartContainers.remove(active.id)
+            if (tabStore.state.value.tabsForContainer(active.id).isEmpty() &&
+                active.id !in userClosedOrStoppedContainers
+            ) {
+                // If auto-start was cancelled before creating a tab, allow retry next time Terminal opens.
+                autoStartedContainers.remove(active.id)
+            }
+        }
     }
 
     suspend fun ensureSessionForContainer(
@@ -132,15 +162,18 @@ class TerminalSessionManager(
             ?: containerRepository.ensureDefaultContainer()
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
         if (!installed) {
-            tabStore.setActiveContainer(container, isInstalled = false)
+            tabStore.setActiveContainer(container, isInstalled = false, crossContainerShare = latestCrossContainerShare)
             return
         }
+
+        val settingsSnapshot = settingsRepository.getSnapshot()
+        val agyCommand = resolveAgyLaunchCommand(container, settingsSnapshot)
 
         val existingForContainer = tabStore.state.value.tabsForContainer(container.id)
         if (existingForContainer.isEmpty()) {
             openNewTab(
                 containerOverride = container,
-                initialCommand = if (launchAgy) TerminalKeySequences.QUICK_AGY_COMMAND else null,
+                initialCommand = if (launchAgy) agyCommand else null,
             )
         } else {
             val targetId = tabStore.state.value.activeTabId
@@ -167,26 +200,43 @@ class TerminalSessionManager(
 
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
         if (!installed) {
-            tabStore.setActiveContainer(container, isInstalled = false)
+            tabStore.setActiveContainer(container, isInstalled = false, crossContainerShare = latestCrossContainerShare)
             tabStore.setStatusBanner("容器「${container.name}」尚未安装 rootfs，请先前往容器页完成初始化")
             return null
         }
 
-        val paths = containerManager.prepareContainerEnvironment(container)
         val settingsSnapshot = settingsRepository.getSnapshot()
+        latestAppSettings = settingsSnapshot
+        latestCrossContainerShare = settingsSnapshot.crossContainerShare
+
+        // Prepare baseline files & proxy off the main thread (never runBlocking on UI thread).
+        val paths = containerManager.prepareContainerEnvironmentSuspend(
+            container = container,
+            proxyConfig = settingsSnapshot.proxyConfig,
+        )
+        val extraMounts = withContext(Dispatchers.IO) {
+            listOfNotNull(
+                ProotCommandBuilder.buildCrossContainerSharedMount(
+                    filesDir = context.filesDir,
+                    shareConfig = settingsSnapshot.crossContainerShare,
+                    ensureHostDir = true,
+                ),
+            )
+        }
         val launchSpec = ProotCommandBuilder.buildShellLaunch(
             container = container,
             paths = paths,
             proxyConfig = settingsSnapshot.proxyConfig,
             guestCommand = listOf("/bin/bash", "--login"),
             guestWorkingDir = "/root",
+            extraMounts = extraMounts,
         )
 
         val effectiveInitialCommand = when {
             initialCommand != null -> initialCommand
             settingsSnapshot.autoLaunchAgyOnTerminalStart &&
                 ContainerPaths.isAgyInstalled(context.filesDir, container.id) ->
-                TerminalKeySequences.QUICK_AGY_COMMAND
+                resolveAgyLaunchCommand(container, settingsSnapshot)
             else -> null
         }
 
@@ -228,7 +278,10 @@ class TerminalSessionManager(
                 containerName = container.name,
                 title = "终端 $index",
                 isRunning = true,
-                mountsSignature = TerminalTabStateStore.computeConfigSignature(container),
+                mountsSignature = TerminalTabStateStore.computeConfigSignature(
+                    container = container,
+                    crossContainerShare = settingsSnapshot.crossContainerShare,
+                ),
                 createdAtEpochMs = System.currentTimeMillis(),
             ),
             select = true,
@@ -289,9 +342,25 @@ class TerminalSessionManager(
         }
     }
 
+    suspend fun restartAllRunningSessions() {
+        val activeContainerIds = tabStore.state.value.tabs.map { it.containerId }.distinct()
+        if (activeContainerIds.isEmpty()) return
+        val currentActiveContainerId = tabStore.state.value.activeContainerId
+        for (cid in activeContainerIds) {
+            restartContainerSessions(cid)
+        }
+        if (currentActiveContainerId != null) {
+            val targetTab = tabStore.state.value.tabsForContainer(currentActiveContainerId).lastOrNull()
+            if (targetTab != null) {
+                switchTab(targetTab.tabId)
+            }
+        }
+    }
+
     suspend fun restartActiveTab() {
         val currentTab = tabStore.state.value.activeTab
         val targetContainer = currentTab?.containerId?.let { containerRepository.getContainer(it) }
+            ?: tabStore.state.value.activeContainerId?.let { containerRepository.getContainer(it) }
             ?: containerRepository.getActiveContainerSnapshot()
         if (currentTab != null) {
             closeTab(currentTab.tabId)
@@ -302,15 +371,34 @@ class TerminalSessionManager(
     }
 
     fun launchAgyInActiveSession() {
-        val active = _activeSession.value
-        if (active != null && active.isRunning()) {
-            active.write(TerminalKeySequences.QUICK_AGY_COMMAND)
-            attachedView?.scrollToBottom()
-        } else {
-            scope.launch {
-                openNewTab(initialCommand = TerminalKeySequences.QUICK_AGY_COMMAND)
+        val activeId = tabStore.state.value.activeTabId
+        val managed = activeId?.let { sessions[it] }
+        val active = managed?.session ?: _activeSession.value
+        scope.launch {
+            val settingsSnapshot = settingsRepository.getSnapshot()
+            val containerId = managed?.containerId ?: tabStore.state.value.activeContainerId
+            val container = containerId?.let { containerRepository.getContainer(it) }
+            val agyCmd = resolveAgyLaunchCommand(container, settingsSnapshot)
+            if (active != null && active.isRunning()) {
+                if (active.pid > 0) {
+                    active.write(agyCmd)
+                    attachedView?.scrollToBottom()
+                } else if (managed != null) {
+                    managed.pendingCommand = agyCmd
+                }
+            } else {
+                openNewTab(initialCommand = agyCmd)
             }
         }
+    }
+
+    private fun resolveAgyLaunchCommand(
+        container: ContainerConfig?,
+        settings: AppSettings,
+    ): String {
+        val overrideArgs = container?.agyLaunchArgsOverride?.trim().orEmpty()
+        val effectiveArgs = overrideArgs.ifEmpty { settings.agyLaunchArgs }
+        return TerminalKeySequences.buildAgyLaunchCommand(effectiveArgs)
     }
 
     fun sendExtraKey(keyId: ExtraKeyId) {
@@ -325,12 +413,13 @@ class TerminalSessionManager(
                 syncModifiersToView()
                 return
             }
-            ExtraKeyId.SCROLL_LOCK -> {
-                toggleTouchScrollMode()
+            ExtraKeyId.SHIFT -> {
+                tabStore.toggleShift()
+                syncModifiersToView()
                 return
             }
-            ExtraKeyId.INPUT_MODE -> {
-                toggleInputMode()
+            ExtraKeyId.SCROLL_LOCK -> {
+                toggleTouchScrollMode()
                 return
             }
             ExtraKeyId.EXPAND -> {
@@ -338,12 +427,18 @@ class TerminalSessionManager(
                 return
             }
             ExtraKeyId.PGUP -> {
-                attachedView?.scrollByPages(-1)
-                return
+                val state = tabStore.state.value
+                if (!state.ctrlSticky && !state.altSticky && !state.shiftSticky) {
+                    attachedView?.scrollByPages(-1)
+                    return
+                }
             }
             ExtraKeyId.PGDN -> {
-                attachedView?.scrollByPages(1)
-                return
+                val state = tabStore.state.value
+                if (!state.ctrlSticky && !state.altSticky && !state.shiftSticky) {
+                    attachedView?.scrollByPages(1)
+                    return
+                }
             }
             ExtraKeyId.PASTE -> {
                 attachedView?.pasteFromClipboard()
@@ -365,14 +460,16 @@ class TerminalSessionManager(
             keyId = keyId,
             ctrlActive = state.ctrlSticky,
             altActive = state.altSticky,
+            shiftActive = state.shiftSticky,
         ) ?: return
 
         _activeSession.value?.let { session ->
             if (session.isRunning()) {
                 session.write(sequence)
+                attachedView?.scrollToBottom()
             }
         }
-        if (state.ctrlSticky || state.altSticky) {
+        if (state.ctrlSticky || state.altSticky || state.shiftSticky) {
             tabStore.consumeModifiers()
             syncModifiersToView()
         }
@@ -382,6 +479,7 @@ class TerminalSessionManager(
         val session = _activeSession.value ?: return
         if (!session.isRunning()) return
         session.write(text)
+        attachedView?.scrollToBottom()
     }
 
     fun consumeStickyModifiersFromView() {
@@ -391,11 +489,6 @@ class TerminalSessionManager(
     fun toggleTouchScrollMode() {
         val next = tabStore.toggleTouchScrollMode()
         attachedView?.touchScrollMode = next
-    }
-
-    fun toggleInputMode() {
-        val next = tabStore.toggleInputMode()
-        attachedView?.inputMode = next
     }
 
     fun toggleExtraKeysExpanded() {
@@ -552,7 +645,6 @@ class TerminalSessionManager(
                 view.attachSession(session)
             }
             view.touchScrollMode = tabStore.state.value.touchScrollMode
-            view.inputMode = tabStore.state.value.inputMode
             syncModifiersToView()
         }
     }
@@ -561,6 +653,7 @@ class TerminalSessionManager(
         val state = tabStore.state.value
         attachedView?.isCtrlActive = state.ctrlSticky
         attachedView?.isAltActive = state.altSticky
+        attachedView?.isShiftActive = state.shiftSticky
     }
 
     private suspend fun notifyContainerSessionCount(containerId: String) {
@@ -579,7 +672,7 @@ class TerminalSessionManager(
                     changedSession.write(pending)
                 }
                 if (changedSession === _activeSession.value) {
-                    attachedView?.terminalView?.onScreenUpdated()
+                    attachedView?.notifyScreenUpdated()
                     scheduleUrlScan()
                 }
             }

@@ -1,6 +1,7 @@
 package com.msls1441.agyclibox.engine
 
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.MountBinding
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +11,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 
 class ContainerFileManagerTest {
 
@@ -103,5 +106,58 @@ class ContainerFileManagerTest {
         val exported = ContainerFileManager.quickExportToSharedDir(filesDir, container, "/root/hello.txt").getOrThrow()
         assertEquals(File(sharedHostDir, "hello.txt").canonicalPath, exported.canonicalPath)
         assertEquals("hello container", exported.readText())
+    }
+
+    @Test
+    fun `listDirectory resolves chroot absolute symlinks and blocks chained symlink escape`() {
+        val rootfs = ContainerPaths.rootfsDir(filesDir, "c1")
+        val runDir = File(rootfs, "run").apply { mkdirs() }
+        File(runDir, "daemon.pid").writeText("42")
+        val varDir = File(rootfs, "var").apply { mkdirs() }
+        Files.createSymbolicLink(File(varDir, "run").toPath(), Paths.get("/run"))
+
+        // Chroot absolute symlink /var/run -> /run must show as directory
+        val varEntries = ContainerFileManager.listDirectory(filesDir, container, "/var").getOrThrow()
+        val runEntry = varEntries.single { it.name == "run" }
+        assertTrue(runEntry.isSymlink)
+        assertTrue(runEntry.isDirectory)
+
+        // 2-hop symlink escape must throw SecurityException
+        Files.createSymbolicLink(File(rootfs, "root/escape1").toPath(), Paths.get("../../../../etc"))
+        Files.createSymbolicLink(File(rootfs, "root/escape2").toPath(), Paths.get("escape1"))
+        var blocked = false
+        try {
+            ContainerFileManager.resolveGuestPathToHostFile(filesDir, container, "/root/escape2/passwd", followLeafSymlink = true)
+        } catch (_: SecurityException) {
+            blocked = true
+        }
+        assertTrue(blocked)
+    }
+
+    @Test
+    fun `cross-container shared extraMount is visible and browsable across containers`() {
+        val shareConfig = CrossContainerShareConfig(enabled = true, guestPath = "/root/containers-shared")
+        val sharedMount = ProotCommandBuilder.buildCrossContainerSharedMount(
+            filesDir = filesDir,
+            shareConfig = shareConfig,
+            ensureHostDir = true,
+        )!!
+        File(sharedMount.hostPath, "handoff.txt").writeText("shared between containers")
+
+        val entries = ContainerFileManager.listDirectory(
+            filesDir = filesDir,
+            container = container,
+            guestPath = "/root",
+            extraMounts = listOf(sharedMount),
+        ).getOrThrow()
+        assertTrue(entries.any { it.name == "containers-shared" && it.isMountPoint && it.isDirectory })
+
+        val content = ContainerFileManager.readTextPreview(
+            filesDir = filesDir,
+            container = container,
+            guestPath = "/root/containers-shared/handoff.txt",
+            extraMounts = listOf(sharedMount),
+        ).getOrThrow()
+        assertEquals("shared between containers", content)
     }
 }

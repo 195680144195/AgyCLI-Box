@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.msls1441.agyclibox.model.AppSettings
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.InstallProfile
 import com.msls1441.agyclibox.model.MirrorSource
 import com.msls1441.agyclibox.model.OfflinePackageSpec
@@ -76,12 +77,12 @@ class SettingsRepository(
     }
 
     suspend fun setKeepAlive(
-        enabled: Boolean,
+        enabled: Boolean? = null,
         wakeLock: Boolean? = null,
         wifiLock: Boolean? = null,
     ) = updateSettings { current ->
         current.copy(
-            keepAliveEnabled = enabled,
+            keepAliveEnabled = enabled ?: current.keepAliveEnabled,
             wakeLockEnabled = wakeLock ?: current.wakeLockEnabled,
             wifiLockEnabled = wifiLock ?: current.wifiLockEnabled,
         )
@@ -105,6 +106,15 @@ class SettingsRepository(
 
     suspend fun setAutoLaunchAgyOnTerminalStart(enabled: Boolean) = updateSettings {
         it.copy(autoLaunchAgyOnTerminalStart = enabled)
+    }
+
+    suspend fun setAgyLaunchArgs(rawArgs: String) = updateSettings {
+        it.copy(agyLaunchArgs = rawArgs.trim())
+    }
+
+    suspend fun setCrossContainerShare(config: CrossContainerShareConfig) = updateSettings {
+        val cleanedGuest = config.guestPath.trim().ifEmpty { CrossContainerShareConfig.DEFAULT_GUEST_PATH }
+        it.copy(crossContainerShare = config.copy(guestPath = cleanedGuest))
     }
 
     private fun decodeSettings(raw: String?): AppSettings {

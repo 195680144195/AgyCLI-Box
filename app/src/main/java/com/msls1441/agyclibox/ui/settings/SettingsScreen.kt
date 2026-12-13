@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.BuildConfig
+import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.MirrorSyncManager
@@ -63,6 +64,7 @@ import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.TerminalColorScheme
 import com.msls1441.agyclibox.model.ThemeMode
 import com.msls1441.agyclibox.service.ContainerKeepAliveService
+import com.msls1441.agyclibox.terminal.TerminalKeySequences
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
@@ -97,10 +99,12 @@ fun SettingsScreen(
     activeContainer: ContainerConfig?,
     statuses: Map<String, ContainerStatus>,
     settingsRepository: SettingsRepository,
+    containerRepository: ContainerRepository,
     containerManager: ContainerManager,
     mirrorSyncManager: MirrorSyncManager,
     bottomOverlayPadding: Dp,
     onOpenOnboarding: (startStep: Int) -> Unit,
+    onOpenAgySettingsEditor: (containerId: String?) -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -109,8 +113,11 @@ fun SettingsScreen(
 
     val installedContainers = remember(containers, statuses) {
         containers.filter { c ->
+            val st = statuses[c.id]?.state
             c.rootfsInstalled ||
-                (statuses[c.id]?.state != null && statuses[c.id]?.state != ContainerState.NOT_INSTALLED)
+                st == ContainerState.RUNNING ||
+                st == ContainerState.STOPPED ||
+                st == ContainerState.REPAIRING
         }
     }
 
@@ -131,6 +138,9 @@ fun SettingsScreen(
 
     // Proxy dialog
     var showProxyDialog by remember { mutableStateOf(false) }
+
+    // Custom agy launch args dialog
+    var showAgyLaunchArgsDialog by remember { mutableStateOf(false) }
 
     val offlinePackagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -255,6 +265,49 @@ fun SettingsScreen(
                 }
             }
 
+            // 1.5 Antigravity CLI (agy) Settings & Launch Args
+            item { SmallTitle(text = "Antigravity CLI (agy)") }
+            item {
+                val effectiveArgs = activeContainer?.agyLaunchArgsOverride
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: settings.agyLaunchArgs
+                val previewCmd = TerminalKeySequences.buildAgyLaunchCommand(effectiveArgs).trimEnd('\r')
+                val hasContainerOverride = !activeContainer?.agyLaunchArgsOverride.isNullOrBlank()
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SwitchPreference(
+                        checked = settings.autoLaunchAgyOnTerminalStart,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                settingsRepository.setAutoLaunchAgyOnTerminalStart(enabled)
+                            }
+                        },
+                        title = "打开终端自动启动 agy",
+                        summary = "新建终端会话且容器已安装 agy 时自动执行启动命令",
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "自定义 agy 启动参数",
+                        summary = buildString {
+                            append("当前命令：$previewCmd")
+                            if (hasContainerOverride) append("（当前容器已单独覆写）")
+                        },
+                        onClick = { showAgyLaunchArgsDialog = true },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "可视化配置编辑器 (settings.json)",
+                        summary = if (installedContainers.isEmpty()) {
+                            "暂无已安装容器，请先完成部署"
+                        } else {
+                            "图形化管理权限、模型、外观与 JSON 源码（${activeContainer?.name ?: installedContainers.first().name}）"
+                        },
+                        onClick = { onOpenAgySettingsEditor(activeContainer?.id) },
+                    )
+                }
+            }
+
             // 2. Mirror Source & Proxy
             item { SmallTitle(text = "镜像源与网络代理") }
             item {
@@ -349,18 +402,7 @@ fun SettingsScreen(
                         onCheckedChange = { enabled ->
                             scope.launch {
                                 settingsRepository.setKeepAlive(enabled = enabled)
-                                if (enabled) {
-                                    runCatching {
-                                        ContainerKeepAliveService.startOrUpdate(
-                                            context = context,
-                                            activeContainerName = activeContainer?.name ?: "Ubuntu 24.04",
-                                            activeContainers = 1,
-                                            activeSessions = 1,
-                                            wakeLock = settings.wakeLockEnabled,
-                                            wifiLock = settings.wifiLockEnabled,
-                                        )
-                                    }
-                                } else {
+                                if (!enabled) {
                                     runCatching {
                                         ContainerKeepAliveService.stop(context)
                                     }
@@ -375,20 +417,7 @@ fun SettingsScreen(
                         checked = settings.wakeLockEnabled,
                         onCheckedChange = { enabled ->
                             scope.launch {
-                                settingsRepository.setKeepAlive(
-                                    enabled = settings.keepAliveEnabled,
-                                    wakeLock = enabled,
-                                )
-                                if (settings.keepAliveEnabled) {
-                                    runCatching {
-                                        ContainerKeepAliveService.startOrUpdate(
-                                            context = context,
-                                            activeContainerName = activeContainer?.name ?: "Ubuntu 24.04",
-                                            wakeLock = enabled,
-                                            wifiLock = settings.wifiLockEnabled,
-                                        )
-                                    }
-                                }
+                                settingsRepository.setKeepAlive(wakeLock = enabled)
                             }
                         },
                         title = "CPU 唤醒锁 (WakeLock)",
@@ -399,20 +428,7 @@ fun SettingsScreen(
                         checked = settings.wifiLockEnabled,
                         onCheckedChange = { enabled ->
                             scope.launch {
-                                settingsRepository.setKeepAlive(
-                                    enabled = settings.keepAliveEnabled,
-                                    wifiLock = enabled,
-                                )
-                                if (settings.keepAliveEnabled) {
-                                    runCatching {
-                                        ContainerKeepAliveService.startOrUpdate(
-                                            context = context,
-                                            activeContainerName = activeContainer?.name ?: "Ubuntu 24.04",
-                                            wakeLock = settings.wakeLockEnabled,
-                                            wifiLock = enabled,
-                                        )
-                                    }
-                                }
+                                settingsRepository.setKeepAlive(wifiLock = enabled)
                             }
                         },
                         title = "Wi-Fi 高性能锁 (WifiLock)",
@@ -524,17 +540,6 @@ fun SettingsScreen(
                                 settingsRepository.setStartupTab(startupTabs[idx])
                             }
                         },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SwitchPreference(
-                        checked = settings.autoLaunchAgyOnTerminalStart,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                settingsRepository.setAutoLaunchAgyOnTerminalStart(enabled)
-                            }
-                        },
-                        title = "打开终端自动启动 agy",
-                        summary = "新建终端会话且容器已安装 agy 时自动执行 agy",
                     )
                 }
             }
@@ -1018,6 +1023,152 @@ fun SettingsScreen(
                         scope.launch {
                             settingsRepository.setProxyConfig(finalConfig)
                             containerManager.syncProxyToAllContainers(finalConfig)
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    // Custom agy Launch Args Dialog (Global + Optional Per-Container Override)
+    if (showAgyLaunchArgsDialog) {
+        val globalArgsState = rememberTextFieldState(settings.agyLaunchArgs)
+        val containerOverrideState = rememberTextFieldState(activeContainer?.agyLaunchArgsOverride.orEmpty())
+        val currentGlobal = globalArgsState.text.toString()
+        val currentOverride = containerOverrideState.text.toString()
+        val effectiveArgs = currentOverride.trim().ifEmpty { currentGlobal }
+        val previewCommand = TerminalKeySequences.buildAgyLaunchCommand(effectiveArgs).trimEnd('\r')
+        val hasUnsupportedSandboxFlag = effectiveArgs.contains("--mode=auto") ||
+            effectiveArgs.contains("--mode auto") ||
+            effectiveArgs.contains("--sandbox")
+
+        fun toggleFlagInGlobal(flag: String) {
+            val existing = globalArgsState.text.toString().trim()
+            val tokens = if (existing.isEmpty()) emptyList() else existing.split(Regex("\\s+"))
+            val updated = if (flag in tokens) {
+                tokens.filterNot { it == flag }.joinToString(" ")
+            } else {
+                (tokens + flag).joinToString(" ")
+            }
+            globalArgsState.edit { replace(0, length, updated) }
+        }
+
+        @OptIn(ExperimentalLayoutApi::class)
+        WindowDialog(
+            show = true,
+            title = "自定义 agy 启动参数",
+            summary = "自动启动终端或点击容器页「Agy」按钮时将附加这些 CLI 参数",
+            onDismissRequest = { showAgyLaunchArgsDialog = false },
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "常用参数（点击开关/追加到全局参数）",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val quickFlags = listOf(
+                        "--mode=accept-edits",
+                        "--mode=plan",
+                        "--dangerously-skip-permissions",
+                        "--continue",
+                        "--effort=high",
+                        "--effort=xhigh",
+                        "--remote-control",
+                    )
+                    val activeTokens = currentGlobal.trim().split(Regex("\\s+")).toSet()
+                    quickFlags.forEach { flag ->
+                        val active = flag in activeTokens
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.primary.copy(alpha = 0.13f),
+                                )
+                                .clickable { toggleFlagInGlobal(flag) }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = flag,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (active) Color.White else MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                TextField(
+                    state = globalArgsState,
+                    label = "全局默认启动参数（留空仅运行 agy）",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (activeContainer != null) {
+                    TextField(
+                        state = containerOverrideState,
+                        label = "仅「${activeContainer.name}」覆盖参数（留空继承全局）",
+                        useLabelAsPlaceholder = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MiuixTheme.colorScheme.surface)
+                        .padding(10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "最终启动命令预览",
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            text = previewCommand,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                if (hasUnsupportedSandboxFlag) {
+                    Text(
+                        text = "提示：Android PRoot 环境不支持内核 User Namespace，--mode=auto 或 --sandbox 会被 agy 忽略并回退到 default 模式。",
+                        fontSize = 11.sp,
+                        color = AgySemanticColors.warningColor(),
+                        lineHeight = 16.sp,
+                    )
+                }
+
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "保存",
+                    onNegative = { showAgyLaunchArgsDialog = false },
+                    onPositive = {
+                        val nextGlobal = globalArgsState.text.toString().trim()
+                        val nextOverride = containerOverrideState.text.toString().trim()
+                        val targetContainerId = activeContainer?.id
+                        showAgyLaunchArgsDialog = false
+                        scope.launch {
+                            settingsRepository.setAgyLaunchArgs(nextGlobal)
+                            if (targetContainerId != null) {
+                                containerRepository.updateAgyLaunchArgsOverride(targetContainerId, nextOverride)
+                            }
                         }
                     },
                 )

@@ -1,12 +1,15 @@
 package com.msls1441.agyclibox.engine
 
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.MountBinding
 import com.msls1441.agyclibox.model.ProxyConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class ProotCommandBuilderTest {
 
@@ -173,5 +176,31 @@ class ProotCommandBuilderTest {
             "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/",
             spec.environment["AGY_MIRROR_URL"],
         )
+    }
+
+    @Test
+    fun `buildShellLaunch injects cross-container shared mount and AGYCLI_SHARED_DIR env var`() {
+        val container = ContainerConfig(
+            id = "c1",
+            name = "Default",
+            mounts = listOf(MountBinding.defaultMount()),
+        )
+        val fakeFilesDir = File("/data/user/0/com.msls1441.agyclibox/files")
+        val sharedMount = ProotCommandBuilder.buildCrossContainerSharedMount(
+            filesDir = fakeFilesDir,
+            shareConfig = CrossContainerShareConfig(enabled = true),
+            ensureHostDir = false,
+        )
+        assertNotNull(sharedMount)
+
+        val spec = ProotCommandBuilder.buildShellLaunch(
+            container = container,
+            paths = samplePaths,
+            extraMounts = listOf(sharedMount!!),
+        )
+        assertTrue(
+            spec.command.contains("/data/user/0/com.msls1441.agyclibox/files/containers-shared:/root/containers-shared"),
+        )
+        assertEquals("/root/containers-shared", spec.environment["AGYCLI_SHARED_DIR"])
     }
 }

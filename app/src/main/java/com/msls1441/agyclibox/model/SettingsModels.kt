@@ -47,6 +47,21 @@ data class ProxyConfig(
     val noProxy: String = "localhost,127.0.0.1,::1",
 )
 
+/**
+ * Shared directory mounted across all containers so multiple isolated PRoot instances
+ * (and AI agents running inside them) can exchange files via a self-descriptive path.
+ */
+@Serializable
+data class CrossContainerShareConfig(
+    val enabled: Boolean = true,
+    val guestPath: String = DEFAULT_GUEST_PATH,
+) {
+    companion object {
+        const val MOUNT_ID = "cross-container-shared"
+        const val DEFAULT_GUEST_PATH = "/root/containers-shared"
+    }
+}
+
 @Serializable
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
@@ -66,4 +81,6 @@ data class AppSettings(
     val terminalAppearance: TerminalAppearance = TerminalAppearance(),
     val startupTab: StartupTab = StartupTab.TERMINAL,
     val autoLaunchAgyOnTerminalStart: Boolean = true,
+    val agyLaunchArgs: String = "",
+    val crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
 )

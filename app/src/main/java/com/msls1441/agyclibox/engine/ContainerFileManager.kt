@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /**
@@ -53,16 +54,23 @@ object ContainerFileManager {
         context: Context,
         container: ContainerConfig,
         guestPath: String,
-    ): File = resolveGuestPathToHostFile(context.filesDir, container, guestPath)
+        extraMounts: List<MountBinding> = emptyList(),
+    ): File = resolveGuestPathToHostFile(
+        filesDir = context.filesDir,
+        container = container,
+        guestPath = guestPath,
+        extraMounts = extraMounts,
+    )
 
     fun resolveGuestPathToHostFile(
         filesDir: File,
         container: ContainerConfig,
         guestPath: String,
         followLeafSymlink: Boolean = true,
+        extraMounts: List<MountBinding> = emptyList(),
     ): File {
         val normalizedGuest = normalizeGuestPath(guestPath)
-        val matchedMount = findLongestMatchingMount(container, normalizedGuest)
+        val matchedMount = findLongestMatchingMount(container, normalizedGuest, extraMounts)
         if (matchedMount != null) {
             val mountGuest = normalizeGuestPath(matchedMount.guestPath)
             val mountHostRoot = File(matchedMount.hostPath.trim())
@@ -71,7 +79,7 @@ object ContainerFileManager {
             } else {
                 normalizedGuest.removePrefix("$mountGuest/")
             }
-            return resolveSafelyUnderRoot(mountHostRoot, rel, followLeafSymlink = false)
+            return resolveSafelyUnderRoot(mountHostRoot, rel, followLeafSymlink = followLeafSymlink)
         }
 
         val rootfs = ContainerPaths.rootfsDir(filesDir, container.id)
@@ -83,37 +91,54 @@ object ContainerFileManager {
         context: Context,
         container: ContainerConfig,
         guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<List<ContainerFileEntry>> = withContext(Dispatchers.IO) {
-        listDirectory(context.filesDir, container, guestPath)
+        listDirectory(context.filesDir, container, guestPath, extraMounts)
     }
 
     fun listDirectory(
         filesDir: File,
         container: ContainerConfig,
         guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<List<ContainerFileEntry>> = runCatching {
         val normalizedDir = normalizeGuestPath(guestPath)
-        val hostDir = resolveGuestPathToHostFile(filesDir, container, normalizedDir, followLeafSymlink = true)
+        val hostDir = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalizedDir,
+            followLeafSymlink = true,
+            extraMounts = extraMounts,
+        )
         require(hostDir.exists() && hostDir.isDirectory) {
             "目录不存在或不可访问: $normalizedDir"
         }
 
-        val enabledMounts = enabledMountsMap(container)
+        val enabledMounts = enabledMountsMap(container, extraMounts)
         val entriesByName = LinkedHashMap<String, ContainerFileEntry>()
 
         val children = hostDir.listFiles() ?: emptyArray()
         for (child in children) {
             val childGuestPath = joinGuestPath(normalizedDir, child.name)
             val isMount = enabledMounts.containsKey(childGuestPath)
-            val effectiveFile = if (isMount) {
-                File(enabledMounts.getValue(childGuestPath).hostPath.trim())
-            } else {
-                child
+            val isSym = Files.isSymbolicLink(child.toPath())
+            val effectiveFile = when {
+                isMount -> File(enabledMounts.getValue(childGuestPath).hostPath.trim())
+                isSym -> runCatching {
+                    resolveGuestPathToHostFile(
+                        filesDir = filesDir,
+                        container = container,
+                        guestPath = childGuestPath,
+                        followLeafSymlink = true,
+                        extraMounts = extraMounts,
+                    )
+                }.getOrNull()
+                else -> child
             }
             entriesByName[child.name] = buildEntry(
                 name = child.name,
                 guestPath = childGuestPath,
-                file = if (effectiveFile.exists()) effectiveFile else child,
+                file = effectiveFile,
                 rawFileForSymlink = child,
                 isMountPoint = isMount,
             )
@@ -148,8 +173,9 @@ object ContainerFileManager {
         container: ContainerConfig,
         parentGuestPath: String,
         folderName: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
-        createDirectory(context.filesDir, container, parentGuestPath, folderName)
+        createDirectory(context.filesDir, container, parentGuestPath, folderName, extraMounts)
     }
 
     fun createDirectory(
@@ -157,11 +183,18 @@ object ContainerFileManager {
         container: ContainerConfig,
         parentGuestPath: String,
         folderName: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<ContainerFileEntry> = runCatching {
         val cleanName = validateEntryName(folderName)
         val targetGuest = joinGuestPath(normalizeGuestPath(parentGuestPath), cleanName)
-        val targetFile = resolveGuestPathToHostFile(filesDir, container, targetGuest, followLeafSymlink = false)
-        if (targetFile.exists()) {
+        val targetFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = targetGuest,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
+        if (targetFile.exists() || Files.isSymbolicLink(targetFile.toPath())) {
             throw IllegalStateException("目标已存在: $cleanName")
         }
         if (!targetFile.mkdirs()) {
@@ -172,7 +205,7 @@ object ContainerFileManager {
             guestPath = targetGuest,
             file = targetFile,
             rawFileForSymlink = targetFile,
-            isMountPoint = enabledMountsMap(container).containsKey(targetGuest),
+            isMountPoint = enabledMountsMap(container, extraMounts).containsKey(targetGuest),
         )
     }
 
@@ -180,31 +213,39 @@ object ContainerFileManager {
         context: Context,
         container: ContainerConfig,
         guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        deleteEntry(context.filesDir, container, guestPath)
+        deleteEntry(context.filesDir, container, guestPath, extraMounts)
     }
 
     fun deleteEntry(
         filesDir: File,
         container: ContainerConfig,
         guestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<Unit> = runCatching {
         val normalized = normalizeGuestPath(guestPath)
         if (normalized == "/") {
             throw SecurityException("禁止删除根目录 '/'")
         }
-        if (enabledMountsMap(container).containsKey(normalized)) {
+        if (enabledMountsMap(container, extraMounts).containsKey(normalized)) {
             throw SecurityException("禁止删除活动挂载点根目录: $normalized")
         }
-        val target = resolveGuestPathToHostFile(filesDir, container, normalized, followLeafSymlink = false)
+        val target = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
         val path = target.toPath()
         if (!target.exists() && !Files.isSymbolicLink(path)) {
             throw IllegalArgumentException("文件或目录不存在: $normalized")
         }
         val deleted = if (Files.isSymbolicLink(path)) {
             Files.deleteIfExists(path)
-        } else if (target.isDirectory) {
-            target.deleteRecursively()
+        } else if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            SafeFileWalker.deleteTreeSafely(target)
         } else {
             target.delete()
         }
@@ -218,8 +259,9 @@ object ContainerFileManager {
         container: ContainerConfig,
         guestPath: String,
         newName: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
-        renameEntry(context.filesDir, container, guestPath, newName)
+        renameEntry(context.filesDir, container, guestPath, newName, extraMounts)
     }
 
     fun renameEntry(
@@ -227,21 +269,34 @@ object ContainerFileManager {
         container: ContainerConfig,
         guestPath: String,
         newName: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<ContainerFileEntry> = runCatching {
         val normalized = normalizeGuestPath(guestPath)
         if (normalized == "/") {
             throw SecurityException("禁止重命名根目录 '/'")
         }
-        if (enabledMountsMap(container).containsKey(normalized)) {
+        if (enabledMountsMap(container, extraMounts).containsKey(normalized)) {
             throw SecurityException("禁止重命名活动挂载点根目录: $normalized")
         }
         val cleanName = validateEntryName(newName)
         val newGuest = joinGuestPath(parentGuestPath(normalized), cleanName)
-        if (enabledMountsMap(container).containsKey(newGuest)) {
+        if (enabledMountsMap(container, extraMounts).containsKey(newGuest)) {
             throw SecurityException("目标路径与活动挂载点冲突: $newGuest")
         }
-        val sourceFile = resolveGuestPathToHostFile(filesDir, container, normalized, followLeafSymlink = false)
-        val destFile = resolveGuestPathToHostFile(filesDir, container, newGuest, followLeafSymlink = false)
+        val sourceFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
+        val destFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = newGuest,
+            followLeafSymlink = false,
+            extraMounts = extraMounts,
+        )
         if (!sourceFile.exists() && !Files.isSymbolicLink(sourceFile.toPath())) {
             throw IllegalArgumentException("源文件不存在: $normalized")
         }
@@ -265,8 +320,9 @@ object ContainerFileManager {
         container: ContainerConfig,
         guestPath: String,
         maxBytes: Int = 256 * 1024,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<String> = withContext(Dispatchers.IO) {
-        readTextPreview(context.filesDir, container, guestPath, maxBytes)
+        readTextPreview(context.filesDir, container, guestPath, maxBytes, extraMounts)
     }
 
     fun readTextPreview(
@@ -274,9 +330,16 @@ object ContainerFileManager {
         container: ContainerConfig,
         guestPath: String,
         maxBytes: Int = 256 * 1024,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<String> = runCatching {
         val normalized = normalizeGuestPath(guestPath)
-        val file = resolveGuestPathToHostFile(filesDir, container, normalized, followLeafSymlink = true)
+        val file = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = true,
+            extraMounts = extraMounts,
+        )
         require(file.exists() && file.isFile) { "不是可读普通文件: $normalized" }
         val limit = maxBytes.coerceAtLeast(1024)
         val buffer = ByteArray(limit)
@@ -311,13 +374,25 @@ object ContainerFileManager {
         targetDirGuestPath: String,
         sourceUri: Uri,
         displayName: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<ContainerFileEntry> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanName = validateEntryName(displayName)
             val normalizedDir = normalizeGuestPath(targetDirGuestPath)
             val targetGuest = joinGuestPath(normalizedDir, cleanName)
-            val destFile = resolveGuestPathToHostFile(context.filesDir, container, targetGuest, followLeafSymlink = false)
+            val destFile = resolveGuestPathToHostFile(
+                filesDir = context.filesDir,
+                container = container,
+                guestPath = targetGuest,
+                followLeafSymlink = false,
+                extraMounts = extraMounts,
+            )
             destFile.parentFile?.mkdirs()
+            val destPath = destFile.toPath()
+            if (Files.isSymbolicLink(destPath)) {
+                // Never write through an existing symlink that could point outside the container/mount root.
+                Files.deleteIfExists(destPath)
+            }
 
             val input = context.contentResolver.openInputStream(sourceUri)
                 ?: throw IllegalStateException("无法读取所选文件: $sourceUri")
@@ -341,10 +416,17 @@ object ContainerFileManager {
         container: ContainerConfig,
         sourceGuestPath: String,
         destUri: Uri,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
             val normalized = normalizeGuestPath(sourceGuestPath)
-            val sourceFile = resolveGuestPathToHostFile(context.filesDir, container, normalized, followLeafSymlink = true)
+            val sourceFile = resolveGuestPathToHostFile(
+                filesDir = context.filesDir,
+                container = container,
+                guestPath = normalized,
+                followLeafSymlink = true,
+                extraMounts = extraMounts,
+            )
             require(sourceFile.exists() && sourceFile.isFile) { "只能导出普通文件: $normalized" }
 
             val output = context.contentResolver.openOutputStream(destUri)
@@ -363,21 +445,30 @@ object ContainerFileManager {
         context: Context,
         container: ContainerConfig,
         sourceGuestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<File> = withContext(Dispatchers.IO) {
-        quickExportToSharedDir(context.filesDir, container, sourceGuestPath)
+        quickExportToSharedDir(context.filesDir, container, sourceGuestPath, extraMounts)
     }
 
     fun quickExportToSharedDir(
         filesDir: File,
         container: ContainerConfig,
         sourceGuestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): Result<File> = runCatching {
         val normalized = normalizeGuestPath(sourceGuestPath)
-        val sourceFile = resolveGuestPathToHostFile(filesDir, container, normalized, followLeafSymlink = true)
+        val sourceFile = resolveGuestPathToHostFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = normalized,
+            followLeafSymlink = true,
+            extraMounts = extraMounts,
+        )
         require(sourceFile.exists() && sourceFile.isFile) { "只能导出普通文件: $normalized" }
 
         val targetMount = container.mounts.firstOrNull { it.enabled && it.isDefault && it.hostPath.isNotBlank() }
             ?: container.mounts.firstOrNull { it.enabled && it.hostPath.isNotBlank() }
+            ?: extraMounts.firstOrNull { it.enabled && it.hostPath.isNotBlank() }
             ?: throw IllegalStateException("未找到已启用的共享挂载目录")
 
         val sharedDir = File(targetMount.hostPath.trim()).apply { mkdirs() }
@@ -389,11 +480,21 @@ object ContainerFileManager {
         destFile
     }
 
-    private fun enabledMountsMap(container: ContainerConfig): Map<String, MountBinding> {
+    private fun enabledMountsMap(
+        container: ContainerConfig,
+        extraMounts: List<MountBinding> = emptyList(),
+    ): Map<String, MountBinding> {
         val map = LinkedHashMap<String, MountBinding>()
         for (m in container.mounts) {
             if (!m.enabled || m.hostPath.isBlank() || m.guestPath.isBlank()) continue
             map[normalizeGuestPath(m.guestPath)] = m
+        }
+        for (m in extraMounts) {
+            if (!m.enabled || m.hostPath.isBlank() || m.guestPath.isBlank()) continue
+            val key = normalizeGuestPath(m.guestPath)
+            if (!map.containsKey(key)) {
+                map[key] = m
+            }
         }
         return map
     }
@@ -401,16 +502,16 @@ object ContainerFileManager {
     private fun findLongestMatchingMount(
         container: ContainerConfig,
         normalizedGuestPath: String,
+        extraMounts: List<MountBinding> = emptyList(),
     ): MountBinding? {
-        return container.mounts
+        return enabledMountsMap(container, extraMounts)
+            .entries
             .asSequence()
-            .filter { it.enabled && it.hostPath.isNotBlank() && it.guestPath.isNotBlank() }
-            .map { it to normalizeGuestPath(it.guestPath) }
-            .filter { (_, mGuest) ->
+            .filter { (mGuest, _) ->
                 normalizedGuestPath == mGuest || normalizedGuestPath.startsWith("$mGuest/")
             }
-            .maxByOrNull { (_, mGuest) -> mGuest.length }
-            ?.first
+            .maxByOrNull { (mGuest, _) -> mGuest.length }
+            ?.value
     }
 
     private fun resolveSafelyUnderRoot(
@@ -421,31 +522,46 @@ object ContainerFileManager {
         val rootPath: Path = rootDir.toPath().toAbsolutePath().normalize()
         if (relativePath.isEmpty()) return rootPath.toFile()
 
-        val segments = relativePath.split('/').filter { it.isNotEmpty() && it != "." }
-        if (segments.any { it == ".." }) {
+        val initialSegments = relativePath.split('/').filter { it.isNotEmpty() && it != "." }
+        if (initialSegments.any { it == ".." }) {
             throw SecurityException("Path traversal '..' is not allowed: $relativePath")
         }
 
+        val pending = ArrayDeque<String>(initialSegments)
         var current = rootPath
-        for (i in segments.indices) {
-            val seg = segments[i]
-            val isLast = i == segments.lastIndex
+        var symlinkHops = 0
+        val maxSymlinkHops = 40
+
+        while (pending.isNotEmpty()) {
+            val seg = pending.removeFirst()
+            val isLast = pending.isEmpty()
+            if (seg == "..") {
+                val parent = current.parent
+                if (current == rootPath || parent == null || !parent.startsWith(rootPath)) {
+                    throw SecurityException("Symlink target escapes root: $relativePath")
+                }
+                current = parent
+                continue
+            }
+
             val next = current.resolve(seg).normalize()
             if (!next.startsWith(rootPath)) {
                 throw SecurityException("Resolved path escapes root: $relativePath")
             }
+
             if ((!isLast || followLeafSymlink) && Files.isSymbolicLink(next)) {
+                symlinkHops++
+                if (symlinkHops > maxSymlinkHops) {
+                    throw SecurityException("Cyclic symlink chain detected: $relativePath")
+                }
                 val linkTarget = Files.readSymbolicLink(next)
-                val resolved = if (linkTarget.isAbsolute) {
-                    val relLink = linkTarget.toString().trimStart('/')
-                    rootPath.resolve(relLink).normalize()
-                } else {
-                    next.parent.resolve(linkTarget).normalize()
+                val targetSegments = linkTarget.toString().split('/').filter { it.isNotEmpty() && it != "." }
+                if (linkTarget.isAbsolute) {
+                    current = rootPath
                 }
-                if (!resolved.startsWith(rootPath)) {
-                    throw SecurityException("Symlink target escapes root: $relativePath")
+                for (i in targetSegments.lastIndex downTo 0) {
+                    pending.addFirst(targetSegments[i])
                 }
-                current = resolved
             } else {
                 current = next
             }
@@ -456,15 +572,28 @@ object ContainerFileManager {
     private fun buildEntry(
         name: String,
         guestPath: String,
-        file: File,
+        file: File?,
         rawFileForSymlink: File,
         isMountPoint: Boolean,
     ): ContainerFileEntry {
         val rawPath = rawFileForSymlink.toPath()
         val isSym = Files.isSymbolicLink(rawPath)
         val symTarget = if (isSym) runCatching { Files.readSymbolicLink(rawPath).toString() }.getOrNull() else null
-        val isDir = if (isMountPoint) true else file.isDirectory
-        val size = if (isDir) 0L else file.length()
+        val targetPath = file?.toPath()
+        val isDir = when {
+            isMountPoint -> true
+            targetPath != null -> Files.isDirectory(targetPath, LinkOption.NOFOLLOW_LINKS)
+            else -> false
+        }
+        val size = when {
+            isDir -> 0L
+            targetPath != null && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS) -> file.length()
+            else -> 0L
+        }
+        val lastMod = when {
+            file != null && Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS) -> file.lastModified()
+            else -> 0L
+        }
         return ContainerFileEntry(
             name = name,
             guestPath = guestPath,
@@ -472,7 +601,7 @@ object ContainerFileManager {
             isSymlink = isSym,
             isMountPoint = isMountPoint,
             sizeBytes = size,
-            lastModifiedMs = file.lastModified(),
+            lastModifiedMs = lastMod,
             symlinkTarget = symTarget,
         )
     }

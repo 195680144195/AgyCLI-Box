@@ -24,13 +24,21 @@ class TerminalKeySequencesTest {
     }
 
     @Test
-    fun `modifier arrows and paging include xterm modifier parameters`() {
+    fun `modifier arrows, tab, and paging include xterm modifier parameters and Shift+Tab backtab`() {
+        assertEquals("\u001B[Z", TerminalKeySequences.resolveSequence(ExtraKeyId.TAB, shiftActive = true))
+        assertEquals("\u001B[1;2A", TerminalKeySequences.resolveSequence(ExtraKeyId.UP, shiftActive = true))
+        assertEquals("\u001B[1;2B", TerminalKeySequences.resolveSequence(ExtraKeyId.DOWN, shiftActive = true))
         assertEquals("\u001B[1;5A", TerminalKeySequences.resolveSequence(ExtraKeyId.UP, ctrlActive = true))
         assertEquals("\u001B[1;3D", TerminalKeySequences.resolveSequence(ExtraKeyId.LEFT, altActive = true))
         assertEquals(
             "\u001B[1;7C",
             TerminalKeySequences.resolveSequence(ExtraKeyId.RIGHT, ctrlActive = true, altActive = true),
         )
+        assertEquals(
+            "\u001B[1;8C",
+            TerminalKeySequences.resolveSequence(ExtraKeyId.RIGHT, ctrlActive = true, altActive = true, shiftActive = true),
+        )
+        assertEquals("\u001B[5;2~", TerminalKeySequences.resolveSequence(ExtraKeyId.PGUP, shiftActive = true))
         assertEquals("\u001B[5;5~", TerminalKeySequences.resolveSequence(ExtraKeyId.PGUP, ctrlActive = true))
         assertEquals("\u001B[6;3~", TerminalKeySequences.resolveSequence(ExtraKeyId.PGDN, altActive = true))
     }
@@ -39,11 +47,30 @@ class TerminalKeySequencesTest {
     fun `ui-only keys return null sequence`() {
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.CTRL))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.ALT))
+        assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.SHIFT))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.SCROLL_LOCK))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.URLS))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.PASTE))
-        assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.INPUT_MODE))
         assertNull(TerminalKeySequences.resolveSequence(ExtraKeyId.EXPAND))
+    }
+
+    @Test
+    fun `buildAgyLaunchCommand sanitizes custom flags and strips redundant agy prefix`() {
+        assertEquals("agy\r", TerminalKeySequences.buildAgyLaunchCommand(""))
+        assertEquals("agy\r", TerminalKeySequences.buildAgyLaunchCommand("   "))
+        assertEquals("agy\r", TerminalKeySequences.buildAgyLaunchCommand("agy"))
+        assertEquals(
+            "agy --mode=accept-edits --continue\r",
+            TerminalKeySequences.buildAgyLaunchCommand("--mode=accept-edits --continue"),
+        )
+        assertEquals(
+            "agy --continue\r",
+            TerminalKeySequences.buildAgyLaunchCommand("agy --continue"),
+        )
+        assertEquals(
+            "agy --effort=high --continue\r",
+            TerminalKeySequences.buildAgyLaunchCommand("--effort=high\n--continue\r"),
+        )
     }
 
     @Test
@@ -64,9 +91,12 @@ class TerminalKeySequencesTest {
         assertEquals(9, row1.size)
         assertEquals(9, row2.size)
         assertEquals(ExtraKeyId.UP, row1[4])
+        assertEquals(ExtraKeyId.ALT, row2[0])
+        assertEquals(ExtraKeyId.SHIFT, row2[1])
         assertEquals(ExtraKeyId.LEFT, row2[3])
         assertEquals(ExtraKeyId.DOWN, row2[4])
         assertEquals(ExtraKeyId.RIGHT, row2[5])
+        assertEquals(ExtraKeyId.SCROLL_LOCK, row2[7])
         assertEquals(ExtraKeyId.ENTER, row2[8])
         assertEquals(8, TerminalKeySequences.EXTRA_KEYS_EXPAND_ROW_1.size)
         assertEquals(8, TerminalKeySequences.EXTRA_KEYS_EXPAND_ROW_2.size)

@@ -46,6 +46,79 @@ object SafeFileWalker {
         }.getOrDefault(0L)
     }
 
+    /**
+     * Symlink-safe recursive deletion that NEVER follows symbolic links (preventing deletion of
+     * host targets or infinite loops on circular symlinks) and unlocks read-only directories
+     * (e.g. 0555 Go module caches) before unlinking children.
+     */
+    fun deleteTreeSafely(target: File, maxDepth: Int = 128): Boolean {
+        val rootPath = target.toPath()
+        if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) {
+            return true
+        }
+        if (Files.isSymbolicLink(rootPath) || !Files.isDirectory(rootPath, LinkOption.NOFOLLOW_LINKS)) {
+            return runCatching {
+                target.setWritable(true, false)
+                Files.deleteIfExists(rootPath)
+            }.getOrDefault(false)
+        }
+
+        var allDeleted = true
+        runCatching {
+            Files.walkFileTree(
+                rootPath,
+                emptySet(),
+                maxDepth,
+                object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        runCatching {
+                            val f = dir.toFile()
+                            f.setReadable(true, false)
+                            f.setWritable(true, false)
+                            f.setExecutable(true, false)
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        val deleted = runCatching {
+                            if (!attrs.isSymbolicLink) {
+                                file.toFile().setWritable(true, false)
+                            }
+                            Files.deleteIfExists(file)
+                        }.getOrDefault(false)
+                        if (!deleted && Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                            allDeleted = false
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                        val deleted = runCatching {
+                            dir.toFile().setWritable(true, false)
+                            Files.deleteIfExists(dir)
+                        }.getOrDefault(false)
+                        if (!deleted && Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+                            allDeleted = false
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(file: Path, exc: IOException?): FileVisitResult {
+                        val deleted = runCatching { Files.deleteIfExists(file) }.getOrDefault(false)
+                        if (!deleted && Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                            allDeleted = false
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+        }.onFailure {
+            allDeleted = false
+        }
+        return allDeleted && !Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)
+    }
+
     fun listRegularFilesNoFollow(rootDir: File, maxDepth: Int = 32): List<File> {
         if (!rootDir.exists()) return emptyList()
         return runCatching {

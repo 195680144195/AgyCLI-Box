@@ -162,6 +162,20 @@ class ContainerRepository(
         }
     }
 
+    suspend fun renameContainer(containerId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        mutateContainer(containerId) { c ->
+            c.copy(name = trimmed)
+        }
+    }
+
+    suspend fun updateAgyLaunchArgsOverride(containerId: String, rawArgs: String) {
+        mutateContainer(containerId) { c ->
+            c.copy(agyLaunchArgsOverride = rawArgs.trim())
+        }
+    }
+
     suspend fun addMount(containerId: String, mount: MountBinding) {
         val withId = if (mount.id.isBlank()) {
             mount.copy(id = "mnt-${UUID.randomUUID().toString().take(8)}")

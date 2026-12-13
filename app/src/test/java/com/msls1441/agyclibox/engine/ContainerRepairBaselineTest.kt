@@ -11,6 +11,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 
 class ContainerRepairBaselineTest {
 
@@ -123,5 +125,21 @@ class ContainerRepairBaselineTest {
         assertTrue(gids.contains(20234))
         assertTrue(gids.contains(50234))
         assertTrue(gids.contains(1077))
+    }
+
+    @Test
+    fun `ensureHostSideBaselineFiles replaces dangling resolv conf symlink cleanly`() {
+        val rootfs = tempFolder.newFolder("rootfs-dangling")
+        val etcDir = File(rootfs, "etc").apply { mkdirs() }
+        val resolv = File(etcDir, "resolv.conf")
+        Files.createSymbolicLink(resolv.toPath(), Paths.get("../run/systemd/resolve/stub-resolv.conf"))
+
+        ContainerRepairManager.ensureHostSideBaselineFiles(
+            rootfsDir = rootfs,
+            mirrorUrl = "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/",
+        )
+        assertTrue(resolv.exists())
+        assertTrue(!Files.isSymbolicLink(resolv.toPath()))
+        assertTrue(resolv.readText().startsWith("nameserver 8.8.8.8"))
     }
 }

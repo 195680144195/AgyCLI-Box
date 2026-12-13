@@ -44,6 +44,7 @@ data class ContainerConfig(
     val rootfsInstalled: Boolean = false,
     val agyInstalled: Boolean = false,
     val notes: String = "",
+    val agyLaunchArgsOverride: String = "",
 ) {
     fun effectiveAptMirrorUrl(): String = mirrorSource.resolveAptBaseUrl(customMirrorUrl)
 }

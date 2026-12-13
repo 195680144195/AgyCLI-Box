@@ -54,9 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.ContainerFileEntry
 import com.msls1441.agyclibox.engine.ContainerFileManager
+import com.msls1441.agyclibox.engine.ProotCommandBuilder
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
@@ -98,14 +100,29 @@ fun ContainerFileBrowserScreen(
     initialContainerId: String?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    initialPath: String = "/root",
+    crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val extraMounts = remember(crossContainerShare) {
+        listOfNotNull(
+            ProotCommandBuilder.buildCrossContainerSharedMount(
+                filesDir = context.filesDir,
+                shareConfig = crossContainerShare,
+                ensureHostDir = true,
+            ),
+        )
+    }
+
     val installedContainers = remember(containers, statuses) {
         containers.filter { c ->
             val st = statuses[c.id]?.state
-            c.rootfsInstalled || (st != null && st != ContainerState.NOT_INSTALLED)
+            c.rootfsInstalled ||
+                st == ContainerState.RUNNING ||
+                st == ContainerState.STOPPED ||
+                st == ContainerState.REPAIRING
         }
     }
 
@@ -120,10 +137,13 @@ fun ContainerFileBrowserScreen(
     val currentContainer = remember(selectedContainerId, containers, installedContainers) {
         installedContainers.firstOrNull { it.id == selectedContainerId }
             ?: installedContainers.firstOrNull()
+            ?: containers.firstOrNull { it.id == selectedContainerId }
             ?: containers.firstOrNull()
     }
 
-    var currentPath by rememberSaveable { mutableStateOf("/root") }
+    var currentPath by rememberSaveable(initialPath) {
+        mutableStateOf(initialPath.ifBlank { "/root" })
+    }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
@@ -146,7 +166,7 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    LaunchedEffect(currentContainer?.id, currentPath, refreshNonce) {
+    LaunchedEffect(currentContainer?.id, currentPath, refreshNonce, extraMounts) {
         val target = currentContainer
         if (target == null) {
             entries = emptyList()
@@ -155,7 +175,7 @@ fun ContainerFileBrowserScreen(
         }
         isLoading = true
         errorMessage = null
-        val res = ContainerFileManager.listDirectory(context, target, currentPath)
+        val res = ContainerFileManager.listDirectory(context, target, currentPath, extraMounts)
         res.onSuccess { list ->
             entries = list
         }.onFailure { err ->
@@ -170,6 +190,7 @@ fun ContainerFileBrowserScreen(
     ) { uris: List<Uri> ->
         val target = currentContainer ?: return@rememberLauncherForActivityResult
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val importDir = currentPath
         scope.launch {
             var successCount = 0
             var failMessage: String? = null
@@ -178,9 +199,10 @@ fun ContainerFileBrowserScreen(
                 val res = ContainerFileManager.importFromUri(
                     context = context,
                     container = target,
-                    targetDirGuestPath = currentPath,
+                    targetDirGuestPath = importDir,
                     sourceUri = uri,
                     displayName = name,
+                    extraMounts = extraMounts,
                 )
                 if (res.isSuccess) {
                     successCount++
@@ -190,7 +212,7 @@ fun ContainerFileBrowserScreen(
             }
             refreshNonce++
             val toastMsg = if (failMessage == null) {
-                "已导入 $successCount 个文件到 $currentPath"
+                "已导入 $successCount 个文件到 $importDir"
             } else {
                 "导入 $successCount 个成功；部分失败：$failMessage"
             }
@@ -211,6 +233,7 @@ fun ContainerFileBrowserScreen(
                 container = target,
                 sourceGuestPath = entry.guestPath,
                 destUri = destUri,
+                extraMounts = extraMounts,
             ).onSuccess { bytes ->
                 Toast.makeText(
                     context,
@@ -543,6 +566,7 @@ fun ContainerFileBrowserScreen(
                                     container = currentContainer,
                                     parentGuestPath = currentPath,
                                     folderName = name,
+                                    extraMounts = extraMounts,
                                 ).onSuccess {
                                     showCreateFolderDialog = false
                                     refreshNonce++
@@ -609,6 +633,7 @@ fun ContainerFileBrowserScreen(
                                             context = context,
                                             container = currentContainer,
                                             sourceGuestPath = entry.guestPath,
+                                            extraMounts = extraMounts,
                                         ).onSuccess { dest ->
                                             Toast.makeText(
                                                 context,
@@ -644,6 +669,7 @@ fun ContainerFileBrowserScreen(
                                             context = context,
                                             container = currentContainer,
                                             guestPath = entry.guestPath,
+                                            extraMounts = extraMounts,
                                         ).onSuccess { content ->
                                             previewTitle = entry.name
                                             previewText = content
@@ -748,6 +774,7 @@ fun ContainerFileBrowserScreen(
                                         container = currentContainer,
                                         guestPath = entry.guestPath,
                                         newName = nextName,
+                                        extraMounts = extraMounts,
                                     ).onSuccess {
                                         renameTarget = null
                                         refreshNonce++
@@ -796,6 +823,7 @@ fun ContainerFileBrowserScreen(
                                     context = context,
                                     container = currentContainer,
                                     guestPath = entry.guestPath,
+                                    extraMounts = extraMounts,
                                 ).onSuccess {
                                     deleteTarget = null
                                     refreshNonce++
