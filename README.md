@@ -1,60 +1,34 @@
 # AgyCLI Box
 
-> **Package:** `com.msls1441.agyclibox`  
-> **Version:** `1.0.14` (`versionCode = 15`)  
-> **Author:** `Gemini&msls1441`  
-> **License:** GNU General Public License v3.0 (`GPL-3.0`)  
-> **Target:** Android (`compileSdk = 37.2`, `minSdk = 26`, `targetSdk = 35`, `arm64-v8a`)
+AgyCLI Box 是一款运行在安卓手机上的免 Root Linux 容器与终端应用，专为在移动端顺畅运行 Antigravity CLI（`agy`）而打造，界面采用仿 HyperOS 视觉风格。
 
-AgyCLI Box is a HyperOS-styled (Miuix + Liquid Glass) Android PRoot Ubuntu 24.04 LTS (`arm64`) container runtime and interactive terminal built for running **Google Antigravity CLI (`agy`)** smoothly on Android devices without root.
+## 核心功能
 
-## Core Features
+### 多容器管理与环境配置
+- **多容器独立运行**：免 Root 运行独立的 Ubuntu 24.04（ARM64）PRoot 容器，支持创建多个隔离容器、随时切换主容器、自定义修改容器名称、完整克隆容器与安全删除。
+- **灵活安装与离线支持**：提供极简直装、精简安装、完整安装三种安装方案；支持清华、中科大、阿里云、华为云及自定义镜像源在线拉取，支持 APT 软件源双向同步，也支持导入本地离线压缩包完成部署。
+- **跨容器共享目录**：内置多容器共享路径（默认挂载到容器内 `/root/containers-shared`），可在不同容器之间直接共享文件与代码。
+- **一键修复环境**：自动检测并修复容器内的网络解析、权限配置、基础环境变量与 `agy` 运行依赖，不影响用户数据与挂载目录。
 
-- **Multi-Container PRoot Ubuntu 24.04 LTS (`arm64`) & Cloning**
-  - Isolated per-container rootfs under `filesDir/containers/<id>/rootfs` with full 16 KB ELF page-size alignment.
-  - Symlink-safe container cloning (**克隆容器**) and main container switching directly from **设置 → 容器管理**.
-  - Automatic PRoot compatibility baseline on container start/repair: injects `SHELL`, `LOGNAME`, `/dev/fd` + `/dev/shm` mounts, `/etc/group` Android GID mappings, and disables incompatible nested kernel namespaces (`enableTerminalSandbox: false`) in `/root/.gemini/antigravity-cli/settings.json` so `agy` executes shell tools reliably inside PRoot.
-- **Touchscreen-Friendly Interactive Terminal**
-  - Built on Termux `terminal-view` (`v0.118.0`) with bundled `DejaVuSansMono.ttf` typography, damped pixel-domain `OverScroller` touch drag/fling physics, 4000-line scrollback, pinch-to-zoom, and TUI/alternate-screen scrolling.
-  - Left slide-out terminal sidebar drawer (`终端工作台`), fullscreen toggle, expandable 2×9/2×8 extra-keys bar (`Enter` / `ESC` / `TAB` / `CTRL` / `ALT` / arrows / `PgUp` / `PgDn` / scroll lock / IME mode), Chinese IME input bar, and layout-phase IME upward panning without resizing the PTY.
-  - Seamless Google OAuth browser login via `/usr/local/bin/agycli-open-url` IPC bridge and detected URL picker.
-- **Multi-Shared-Directory Bind Mounts & Built-in File Browser**
-  - Default host-to-guest shared directory: `/storage/emulated/0/Download/agycli -> /root/agycli`.
-  - Add, edit, toggle, and remove custom directory bind mounts per container, plus a built-in container file browser for inspecting, importing, and exporting files.
-- **Flexible Package Profiles & GitHub Direct-Binary Install**
-  - **极简直装 (GitHub 二进制):** Installs only `ca-certificates` + `curl` and fetches the `agy_cli_linux_arm64.tar.gz` binary directly from `google-antigravity/antigravity-cli` GitHub Releases.
-  - **精简安装 (Minimal):** Core dependencies, Node.js, Python 3, and `agy`.
-  - **完整安装 (Full):** Minimal + developer toolchain (`git`, `openssh-client`, `vim`, `nano`, `python3`, `python3-pip`, `nodejs`, `npm`, `tmux`, `zsh`, `ripgrep`, `jq`, `htop`, `build-essential`).
-- **Chinese Mirrors, Network Proxy & Offline Fallback**
-  - Online Ubuntu 24.04 `arm64` rootfs download with TUNA, USTC, Aliyun, Huawei, Ubuntu Official, or Custom mirror, bidirectional APT mirror sync, Clash / HTTP / SOCKS5 proxy presets + connectivity tester, and offline `.tar.gz` / `.tar.xz` / `.zip` import.
-- **HyperOS Miuix UI & Background Keep-Alive**
-  - Miuix (`top.yukonga.miuix.kmp`) UI with Liquid Glass floating capsule bottom bar (`终端`, `容器`, `设置`).
-  - 5-step onboarding covering `MANAGE_EXTERNAL_STORAGE`, battery optimization & HyperOS AutoStart, and Android 12+ Phantom Process Killer (`关闭子进程限制`).
-  - `ContainerKeepAliveService` foreground service with optional WakeLock / WifiLock.
+### 触屏交互终端
+- **多标签与工作台抽屉**：支持同时开启多个容器的终端标签页并自由切换；左侧滑出「终端工作台」可集中管理会话、切换全屏、重启终端或快速跳转配置与文件管理。
+- **触屏体验与智能避让**：支持流畅的触摸滚动与惯性滑动、滚动锁定、双指缩放字号及多套配色主题；调出输入法时根据光标所在位置动态上移视野，避免遮挡输入且不反复缩放终端排版。
+- **快捷按键栏与全屏模式**：
+  - 普通模式提供 2 行快捷按键及可展开的常用符号区，包含 `CTRL`、`ALT`、`SHIFT` 粘滞修饰键、方向键、翻页、粘贴、滚动锁定与回车。
+  - 提供一键「文件」快捷按钮，可直接从手机选择图片或文件导入到容器的 `agycli` 目录，并将路径自动填入终端光标处。
+  - 全屏模式提供 3 行常用开发快捷键，并将隐藏按键与退出全屏集成在快捷栏中；隐藏后底部仅保留极简呼出条，点按或上滑即可恢复。
+- **登录跳转与返回保活**：`agy` 进行 Google 账号登录时自动拉起手机浏览器完成授权；在主界面按系统返回键退回桌面时自动保持终端与后台进程持续运行。
 
-## Build Requirements
+### Agy CLI 配置与启动管理
+- **可视化配置编辑器**：内置针对容器内 `settings.json` 的可视化编辑页与 JSON 源码编辑模式，可统一管理权限模式、工具权限、计划审核策略、默认模型、外观交互、状态栏用量指示器、黑白名单规则与受信任工作区，并提供一键权限预设；支持返回自动保存、手动保存及保存并重启终端。
+- **自定义启动参数**：支持配置全局默认或单个容器独立的 `agy` 启动参数，并支持开启打开终端时自动启动 `agy`。
 
-- **JDK:** 17
-- **Gradle:** 9.6.0 (via `./gradlew`)
-- **AGP / Kotlin:** AGP 9.4.0 / Kotlin 2.4.21
-- **Android SDK:** Compile SDK 37.2 (`targetSdk = 35`, `minSdk = 26`, `arm64-v8a`)
+### 目录挂载与容器文件浏览器
+- **自定义目录共享**：默认将手机 `Download/agycli` 挂载至容器 `/root/agycli`，支持按容器自由添加、编辑、启停和删除额外共享挂载目录。
+- **直接打开与内置编辑**：点击文本、脚本或配置文件可直接打开内置全屏文本编辑器查看并保存修改；点击图片、PDF、音视频等文件可直接调用系统应用打开。
+- **路径直填终端**：支持一键将当前目录路径、单个文件/文件夹路径或批量多选路径直接填入当前终端光标位置。
+- **完整文件管理**：支持跨容器切换浏览、新建文件与文件夹、手机文件导入与导出、当前目录实时搜索、排序、显示/隐藏点文件、跨目录及跨容器复制/剪切/粘贴、长按多选批量操作、复制路径以及查看文件属性详情。
 
-```bash
-./gradlew testDebugUnitTest assembleRelease
-```
-
-## License / 开源协议
-
-This personal project by **msls1441** is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).
-
-- Any redistribution or derivative work (including commercial distribution or SaaS/binary repackaging containing code from this repository) **must remain open-source under GPL-3.0** with complete corresponding source code and copyright notices intact.
-- **Open-Source Attributions:**
-  - [Termux `terminal-view`](https://github.com/termux/termux-app) — GPL-3.0
-  - [PRoot](https://proot-me.github.io/) — GPL-2.0-or-later
-  - [talloc](https://talloc.samba.org/) — LGPL-3.0-or-later
-  - [Miuix](https://github.com/compose-miuix/miuix) — Apache-2.0
-  - [DejaVu Sans Mono](https://dejavu-fonts.github.io/) — Bitstream Vera / Public Domain
-
-## Credits
-
-Designed and built by **Gemini&msls1441**.
+### 网络代理与后台保活
+- **代理与连通性测试**：支持 HTTP / SOCKS5 代理配置、常用本地代理预设、绕过列表与一键连通性检测，自动同步给容器内部与在线下载流程。
+- **后台防杀保活**：内置前台保活服务，可选开启唤醒锁与网络锁；提供权限与系统设置引导，协助完成存储授权、省电策略及安卓子进程限制配置，保障长时间任务稳定运行。
