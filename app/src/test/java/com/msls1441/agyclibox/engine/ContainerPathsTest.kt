@@ -1,5 +1,6 @@
 package com.msls1441.agyclibox.engine
 
+import com.msls1441.agyclibox.model.AgentRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -8,6 +9,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 
 class ContainerPathsTest {
 
@@ -79,5 +82,59 @@ class ContainerPathsTest {
         )
         assertEquals(File(ipcDir, "open_url.req").absolutePath, req.absolutePath)
         assertEquals(File(ipcDir, "urls.log").absolutePath, log.absolutePath)
+    }
+
+    @Test
+    fun `detectInstalledAgents finds regular binaries relative symlinks and chroot absolute symlinks`() {
+        val filesDir = tempFolder.newFolder("files-agents")
+        val id = "ubuntu-multi-agent"
+        val rootfs = ContainerPaths.rootfsDir(filesDir, id).apply { mkdirs() }
+
+        assertTrue(ContainerPaths.detectInstalledAgents(filesDir, id).isEmpty())
+
+        // 1. agy as regular binary in /root/.local/bin/agy
+        val agyBin = File(rootfs, "root/.local/bin/agy").apply {
+            parentFile!!.mkdirs()
+            writeText("#!/bin/sh\n")
+        }
+        assertTrue(agyBin.exists())
+
+        // 2. codex as relative symlink (mimicking npm global install)
+        val codexTarget = File(rootfs, "usr/local/lib/node_modules/@openai/codex/bin/codex").apply {
+            parentFile!!.mkdirs()
+            writeText("#!/usr/bin/env node\n")
+        }
+        assertTrue(codexTarget.exists())
+        val usrLocalBin = File(rootfs, "usr/local/bin").apply { mkdirs() }
+        Files.createSymbolicLink(
+            File(usrLocalBin, "codex").toPath(),
+            Paths.get("../lib/node_modules/@openai/codex/bin/codex"),
+        )
+
+        // 3. claude as chroot-absolute symlink (/usr/local/bin/claude -> /opt/claude/bin/claude)
+        val claudeReal = File(rootfs, "opt/claude/bin/claude").apply {
+            parentFile!!.mkdirs()
+            writeText("elf-binary")
+        }
+        assertTrue(claudeReal.exists())
+        Files.createSymbolicLink(
+            File(usrLocalBin, "claude").toPath(),
+            Paths.get("/opt/claude/bin/claude"),
+        )
+
+        val detected = ContainerPaths.detectInstalledAgents(filesDir, id)
+        assertEquals(
+            setOf(AgentRegistry.ID_AGY, AgentRegistry.ID_CODEX, AgentRegistry.ID_CLAUDE),
+            detected,
+        )
+    }
+
+    @Test
+    fun `rootfsCacheDir and rootfsCacheMetaFile resolve inside persistent rootfs-cache`() {
+        val filesDir = tempFolder.newFolder("files-cache")
+        val cacheDir = ContainerPaths.rootfsCacheDir(filesDir)
+        val metaFile = ContainerPaths.rootfsCacheMetaFile(filesDir)
+        assertEquals(File(filesDir, "rootfs-cache").absolutePath, cacheDir.absolutePath)
+        assertEquals(File(cacheDir, "cache-meta.json").absolutePath, metaFile.absolutePath)
     }
 }

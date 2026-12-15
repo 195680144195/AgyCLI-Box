@@ -152,13 +152,15 @@ class AgyTerminalView @JvmOverloads constructor(
         }
 
         override fun onSingleTapUp(e: MotionEvent) {
-            val emulator = terminalView.mEmulator ?: return
+            if (terminalView.mEmulator == null) return
 
             if (touchScrollMode == TouchScrollMode.WHEEL_LOCK) {
                 return
             }
 
-            if (!emulator.isMouseTrackingActive() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            // Always allow touchscreen taps to open the soft keyboard even when a TUI app
+            // (such as codex, claude, tmux, or vim) enables terminal mouse tracking.
+            if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) {
                 requestTerminalFocusAndKeyboard()
             }
         }

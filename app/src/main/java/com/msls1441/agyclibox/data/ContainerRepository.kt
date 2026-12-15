@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
@@ -83,6 +84,7 @@ class ContainerRepository(
     suspend fun createContainer(
         name: String,
         profile: InstallProfile = InstallProfile.MINIMAL,
+        selectedAgents: List<String> = AgentRegistry.defaultSelection(),
         mirrorSource: MirrorSource = MirrorSource.TUNA,
         customMirrorUrl: String = "",
         mounts: List<MountBinding> = listOf(MountBinding.defaultMount()),
@@ -95,6 +97,7 @@ class ContainerRepository(
             id = sanitizedId,
             name = name.trim().ifEmpty { "Ubuntu 24.04" },
             installProfile = profile,
+            selectedAgents = AgentRegistry.normalizeIds(selectedAgents),
             mirrorSource = mirrorSource,
             customMirrorUrl = customMirrorUrl.trim(),
             mounts = normalizedMounts,
@@ -167,6 +170,13 @@ class ContainerRepository(
         if (trimmed.isEmpty()) return
         mutateContainer(containerId) { c ->
             c.copy(name = trimmed)
+        }
+    }
+
+    suspend fun updateSelectedAgents(containerId: String, agents: Collection<String>) {
+        val normalized = AgentRegistry.normalizeIds(agents)
+        mutateContainer(containerId) { c ->
+            c.copy(selectedAgents = normalized)
         }
     }
 

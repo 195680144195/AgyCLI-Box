@@ -1,13 +1,16 @@
 package com.msls1441.agyclibox.engine
 
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.InstallProfile
 
 /**
- * Resolves provisioning and maintenance script assets + guest execution environment
- * for Minimal, Full, Repair, and MirrorSync workflows.
+ * Resolves provisioning, multi-agent installation, repair, and mirror sync script assets
+ * along with their guest execution environment variables.
  */
 object ProvisioningScriptSelector {
 
+    const val PROVISION_SCRIPT_ASSET = "scripts/provision_container.sh"
+    const val INSTALL_AGENTS_SCRIPT_ASSET = "scripts/install_agents.sh"
     const val REPAIR_SCRIPT_ASSET = "scripts/repair_container.sh"
     const val SYNC_MIRROR_SCRIPT_ASSET = "scripts/sync_mirror.sh"
     const val GUEST_SCRIPT_DIR = "/tmp/agycli-scripts"
@@ -20,31 +23,55 @@ object ProvisioningScriptSelector {
 
     fun selectProvisioningScript(
         profile: InstallProfile,
-        optionalPackages: List<String> = emptyList(),
+        selectedAgents: Collection<String> = emptyList(),
         offlineAgyGuestPath: String? = null,
     ): ScriptSelection {
-        val asset = profile.scriptAssetName
-        val fileName = asset.substringAfterLast('/')
         val env = LinkedHashMap<String, String>()
-        val cleanedExtras = optionalPackages.map { it.trim() }.filter { it.isNotEmpty() }
-        if (profile == InstallProfile.FULL && cleanedExtras.isNotEmpty()) {
-            env["AGY_EXTRA_PACKAGES"] = cleanedExtras.joinToString(" ")
+        env["AGYCLI_INSTALL_PROFILE"] = profile.profileKey
+        val normalizedAgents = AgentRegistry.normalizeIds(selectedAgents)
+        if (normalizedAgents.isNotEmpty()) {
+            env["AGYCLI_AGENTS"] = normalizedAgents.joinToString(",")
         }
         if (!offlineAgyGuestPath.isNullOrBlank()) {
             env["AGY_OFFLINE_BIN"] = offlineAgyGuestPath
         }
         return ScriptSelection(
-            assetPath = asset,
-            guestScriptPath = "$GUEST_SCRIPT_DIR/$fileName",
+            assetPath = PROVISION_SCRIPT_ASSET,
+            guestScriptPath = "$GUEST_SCRIPT_DIR/provision_container.sh",
             extraEnv = env,
         )
     }
 
-    fun selectRepairScript(offlineAgyGuestPath: String? = null): ScriptSelection {
-        val env = if (!offlineAgyGuestPath.isNullOrBlank()) {
-            mapOf("AGY_OFFLINE_BIN" to offlineAgyGuestPath)
-        } else {
-            emptyMap()
+    fun selectInstallAgentsScript(
+        agents: Collection<String>,
+        offlineAgyGuestPath: String? = null,
+    ): ScriptSelection {
+        val env = LinkedHashMap<String, String>()
+        val normalizedAgents = AgentRegistry.normalizeIds(agents)
+        env["AGYCLI_AGENTS"] = normalizedAgents.joinToString(",")
+        if (!offlineAgyGuestPath.isNullOrBlank()) {
+            env["AGY_OFFLINE_BIN"] = offlineAgyGuestPath
+        }
+        return ScriptSelection(
+            assetPath = INSTALL_AGENTS_SCRIPT_ASSET,
+            guestScriptPath = "$GUEST_SCRIPT_DIR/install_agents.sh",
+            extraEnv = env,
+        )
+    }
+
+    fun selectRepairScript(
+        profile: InstallProfile = InstallProfile.MINIMAL,
+        agents: Collection<String> = emptyList(),
+        offlineAgyGuestPath: String? = null,
+    ): ScriptSelection {
+        val env = LinkedHashMap<String, String>()
+        env["AGYCLI_INSTALL_PROFILE"] = profile.profileKey
+        val normalizedAgents = AgentRegistry.normalizeIds(agents)
+        if (normalizedAgents.isNotEmpty()) {
+            env["AGYCLI_AGENTS"] = normalizedAgents.joinToString(",")
+        }
+        if (!offlineAgyGuestPath.isNullOrBlank()) {
+            env["AGY_OFFLINE_BIN"] = offlineAgyGuestPath
         }
         return ScriptSelection(
             assetPath = REPAIR_SCRIPT_ASSET,

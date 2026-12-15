@@ -60,9 +60,11 @@ class ProotProcessRunner(private val context: Context) {
         onLog: ((String) -> Unit)? = null,
     ): ExecutionResult = withContext(Dispatchers.IO) {
         stageAssetScript(container.id, selection.assetPath)
-        // Always stage provision_minimal.sh alongside provision_full.sh because full invokes minimal.
-        if (selection.assetPath.endsWith("provision_full.sh")) {
-            runCatching { stageAssetScript(container.id, "scripts/provision_minimal.sh") }
+        // Always stage install_agents.sh alongside provision_container.sh and repair_container.sh.
+        if (selection.assetPath.endsWith("provision_container.sh") ||
+            selection.assetPath.endsWith("repair_container.sh")
+        ) {
+            runCatching { stageAssetScript(container.id, ProvisioningScriptSelector.INSTALL_AGENTS_SCRIPT_ASSET) }
         }
         val paths = ProotBinaryResolver.preparePathsConfig(context, container)
         val launch = ProotCommandBuilder.buildScriptLaunch(

@@ -1,6 +1,8 @@
 package com.msls1441.agyclibox.engine
 
+import com.msls1441.agyclibox.model.AgentRegistry
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Computes isolated filesystem paths for multi-container PRoot Ubuntu 24.04 instances.
@@ -35,6 +37,14 @@ object ContainerPaths {
     fun prootLibsDir(filesDir: File): File = File(filesDir, "proot-libs")
 
     fun downloadsDir(filesDir: File): File = File(filesDir, "downloads")
+
+    /**
+     * Persistent cache directory storing the downloaded Ubuntu 24.04 arm64 rootfs archive
+     * so creating additional containers reuses it immediately without re-downloading.
+     */
+    fun rootfsCacheDir(filesDir: File): File = File(filesDir, "rootfs-cache")
+
+    fun rootfsCacheMetaFile(filesDir: File): File = File(rootfsCacheDir(filesDir), "cache-meta.json")
 
     /**
      * Persistent cross-container shared host directory living inside app-private filesDir
@@ -77,10 +87,46 @@ object ContainerPaths {
         return hasShell && hasEtc
     }
 
-    fun isAgyInstalled(filesDir: File, containerId: String): Boolean {
-        val localBin = guestAgyLocalBin(filesDir, containerId)
-        val usrLocalBin = guestAgyUsrLocalBin(filesDir, containerId)
-        return (localBin.exists() && localBin.length() > 0L) ||
-            (usrLocalBin.exists() && usrLocalBin.length() > 0L)
+    fun isAgyInstalled(filesDir: File, containerId: String): Boolean =
+        AgentRegistry.ID_AGY in detectInstalledAgents(filesDir, containerId)
+
+    /**
+     * Scans container rootfs for all registered AI Agent binaries (handling both regular files,
+     * relative symlinks such as npm global bins, and chroot-absolute symlinks).
+     */
+    fun detectInstalledAgents(filesDir: File, containerId: String): Set<String> {
+        val rootfs = rootfsDir(filesDir, containerId)
+        if (!rootfs.isDirectory) return emptySet()
+        val found = LinkedHashSet<String>()
+        for (spec in AgentRegistry.ALL) {
+            if (spec.binarySearchPaths.any { rel -> isGuestBinaryPresent(rootfs, rel) }) {
+                found += spec.id
+            }
+        }
+        return found
+    }
+
+    private fun isGuestBinaryPresent(rootfs: File, relativePath: String): Boolean {
+        val candidate = File(rootfs, relativePath)
+        val path = candidate.toPath()
+        if (!Files.isSymbolicLink(path)) {
+            return candidate.exists() && candidate.isFile && candidate.length() > 0L
+        }
+        val rootPath = rootfs.toPath().toAbsolutePath().normalize()
+        var current = path
+        var hops = 0
+        while (Files.isSymbolicLink(current) && hops < 16) {
+            hops++
+            val target = runCatching { Files.readSymbolicLink(current) }.getOrNull() ?: return false
+            current = if (target.isAbsolute) {
+                rootPath.resolve(target.toString().trimStart('/')).normalize()
+            } else {
+                val parent = current.parent ?: rootPath
+                parent.resolve(target).normalize()
+            }
+            if (!current.startsWith(rootPath)) return false
+        }
+        val resolvedFile = current.toFile()
+        return resolvedFile.exists() && resolvedFile.isFile && resolvedFile.length() > 0L
     }
 }

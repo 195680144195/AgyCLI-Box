@@ -56,6 +56,7 @@ import com.msls1441.agyclibox.engine.MirrorSyncManager
 import com.msls1441.agyclibox.engine.ProotProcessRunner
 import com.msls1441.agyclibox.engine.UpdateCheckOutcome
 import com.msls1441.agyclibox.model.ContainerState
+import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.ThemeMode
 import com.msls1441.agyclibox.service.ContainerKeepAliveService
@@ -66,6 +67,7 @@ import com.msls1441.agyclibox.ui.components.LiquidGlassBottomBar
 import com.msls1441.agyclibox.ui.components.MainTab
 import com.msls1441.agyclibox.ui.components.UpdateAvailableDialog
 import com.msls1441.agyclibox.ui.container.ContainersScreen
+import com.msls1441.agyclibox.ui.container.CreateContainerScreen
 import com.msls1441.agyclibox.ui.files.ContainerFileBrowserScreen
 import com.msls1441.agyclibox.ui.onboarding.OnboardingScreen
 import com.msls1441.agyclibox.ui.settings.AgySettingsEditorScreen
@@ -173,6 +175,8 @@ private fun AgyCliBoxRoot(
     var fileBrowserInitialPath by rememberSaveable { mutableStateOf<String?>(null) }
     var isAgySettingsEditorOpen by rememberSaveable { mutableStateOf(false) }
     var agySettingsContainerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isCreateContainerOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingContainerSetup by remember { mutableStateOf<Pair<String, OfflinePackageSpec?>?>(null) }
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
 
     // Update check states (shared across startup auto-check, Settings, and About)
@@ -253,6 +257,7 @@ private fun AgyCliBoxRoot(
     val inFullscreen = isTerminalFullscreen &&
         !isFileBrowserOpen &&
         !isAgySettingsEditorOpen &&
+        !isCreateContainerOpen &&
         !showAboutScreen &&
         effectiveTab == MainTab.TERMINAL &&
         loadedSettings?.onboardingCompleted == true &&
@@ -353,6 +358,7 @@ private fun AgyCliBoxRoot(
         } else {
             val atTopLevelScreen = !showAboutScreen &&
                 !isAgySettingsEditorOpen &&
+                !isCreateContainerOpen &&
                 !isFileBrowserOpen &&
                 !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
             // Move task to background instead of finishing MainActivity so active PRoot terminals
@@ -364,7 +370,10 @@ private fun AgyCliBoxRoot(
             val density = LocalDensity.current
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-            val hasOverlayOpen = showAboutScreen || isAgySettingsEditorOpen || isFileBrowserOpen
+            val hasOverlayOpen = showAboutScreen ||
+                isAgySettingsEditorOpen ||
+                isCreateContainerOpen ||
+                isFileBrowserOpen
             // Keep bottom overlay padding stable even while subpage overlays slide over the main layer,
             // so underlying pages (Settings / Containers / Terminal) never jump or re-layout.
             val reserveBottomBarPadding = !isTerminalFullscreen
@@ -454,13 +463,16 @@ private fun AgyCliBoxRoot(
                                     repairManager = viewModel.repairManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
                                     listState = containersListState,
-                                    onOpenInTerminal = { containerId, launchAgy ->
+                                    pendingSetupRequest = pendingContainerSetup,
+                                    onConsumePendingSetup = { pendingContainerSetup = null },
+                                    onOpenCreateContainer = { isCreateContainerOpen = true },
+                                    onOpenInTerminal = { containerId, launchAgentId ->
                                         selectedTab = MainTab.TERMINAL
                                         scope.launch {
                                             viewModel.containerRepository.setActiveContainer(containerId)
                                             viewModel.terminalSessionManager.ensureSessionForContainer(
                                                 containerId = containerId,
-                                                launchAgy = launchAgy,
+                                                launchAgentId = launchAgentId,
                                             )
                                         }
                                     },
@@ -642,6 +654,47 @@ private fun AgyCliBoxRoot(
                         isCheckingUpdate = isCheckingUpdate,
                         onCheckUpdate = { triggerUpdateCheck(manual = true) },
                         onBack = { showAboutScreen = false },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Secondary Subpage Overlay 4: Create Container Full-Screen Page
+                AnimatedVisibility(
+                    visible = isCreateContainerOpen,
+                    enter = slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ) { it } + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    ) { it } + fadeOut(tween(160)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    val cacheSnapshot = remember(isCreateContainerOpen) {
+                        viewModel.containerManager.getCachedRootfsInfo()
+                    }
+                    CreateContainerScreen(
+                        defaultMirror = settings.defaultMirrorSource,
+                        defaultCustomMirrorUrl = settings.customMirrorUrl,
+                        defaultProfile = settings.defaultInstallProfile,
+                        cachedRootfs = cacheSnapshot,
+                        existingContainerCount = containers.size,
+                        onClose = { isCreateContainerOpen = false },
+                        onSubmit = { req ->
+                            isCreateContainerOpen = false
+                            scope.launch {
+                                val created = viewModel.containerManager.createContainer(
+                                    name = req.name,
+                                    profile = req.profile,
+                                    selectedAgents = req.selectedAgents,
+                                    mirrorSource = req.mirror,
+                                    customMirrorUrl = req.customMirrorUrl,
+                                    activate = true,
+                                )
+                                if (req.startSetupNow) {
+                                    pendingContainerSetup = created.id to req.offlineSpec
+                                }
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

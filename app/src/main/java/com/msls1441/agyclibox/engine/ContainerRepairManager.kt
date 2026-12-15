@@ -3,6 +3,7 @@ package com.msls1441.agyclibox.engine
 import android.content.Context
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.data.SettingsRepository
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ProxyConfig
 import com.msls1441.agyclibox.model.RepairResult
@@ -103,10 +104,16 @@ class ContainerRepairManager(
                 null
             }
 
-            val selection = ProvisioningScriptSelector.selectRepairScript(offlineGuestPath)
+            val existingAgents = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+            val repairAgents = AgentRegistry.normalizeIds(container.selectedAgents + existingAgents)
+            val selection = ProvisioningScriptSelector.selectRepairScript(
+                profile = container.installProfile,
+                agents = repairAgents,
+                offlineAgyGuestPath = offlineGuestPath,
+            )
             val settings = settingsRepository.getSnapshot()
             syncProxyProfile(rootfs, settings.proxyConfig)
-            emit("[PRoot] Running repair_container.sh...")
+            emit("[PRoot] Running repair_container.sh (profile=${container.installProfile.profileKey}, agents=${repairAgents.joinToString(",")})...")
 
             val execResult = processRunner.runScript(
                 container = container,
@@ -121,7 +128,8 @@ class ContainerRepairManager(
                 },
             )
 
-            val agyAvailable = ContainerPaths.isAgyInstalled(context.filesDir, containerId)
+            val detectedAfter = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+            val agyAvailable = AgentRegistry.ID_AGY in detectedAfter
             val success = execResult.exitCode == 0
             containerRepository.markInstalled(
                 containerId = containerId,
@@ -138,13 +146,18 @@ class ContainerRepairManager(
                 previousStatus.copy(
                     state = if (execResult.exitCode == 0 || execResult.exitCode == 2) finalState else ContainerState.ERROR,
                     agyInstalled = agyAvailable,
+                    installedAgents = detectedAfter,
                     lastError = if (execResult.exitCode == 0) null else "Repair exited with code ${execResult.exitCode}",
                 ),
             )
 
             val summary = when {
-                execResult.exitCode == 0 && agyAvailable -> "容器环境修复完成，agy CLI 可用"
-                execResult.exitCode == 2 -> "系统依赖与权限已修复，但 agy 尚未安装成功（请检查网络或代理）"
+                execResult.exitCode == 0 && detectedAfter.isNotEmpty() -> {
+                    val labels = detectedAfter.mapNotNull { AgentRegistry.findById(it)?.shortName }
+                    "容器环境修复完成，已就绪：${labels.joinToString(" / ")}"
+                }
+                execResult.exitCode == 0 -> "容器基础环境修复完成"
+                execResult.exitCode == 2 -> "系统依赖与权限已修复，但部分 Agent 尚未安装成功（请检查网络或代理）"
                 else -> "修复过程返回错误码 ${execResult.exitCode}"
             }
 

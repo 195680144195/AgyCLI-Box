@@ -3,9 +3,9 @@ package com.msls1441.agyclibox.ui.container
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,23 +58,28 @@ import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.engine.ContainerRepairManager
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
 import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.InstallProfile
-import com.msls1441.agyclibox.model.MirrorSource
 import com.msls1441.agyclibox.model.MountBinding
 import com.msls1441.agyclibox.model.OfflinePackageSourceType
 import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.RepairResult
 import com.msls1441.agyclibox.model.SetupPhase
 import com.msls1441.agyclibox.model.SetupProgress
+import com.msls1441.agyclibox.ui.components.AgentIconBadge
+import com.msls1441.agyclibox.ui.components.AgentStatusChip
 import com.msls1441.agyclibox.ui.components.ContainerStateBadge
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
+import com.msls1441.agyclibox.ui.components.GenericAgentIcon
 import com.msls1441.agyclibox.ui.components.HyperOsInlineAction
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.TerminalTabIcon
+import com.msls1441.agyclibox.ui.components.agentColorFor
+import com.msls1441.agyclibox.ui.components.agentIconFor
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
@@ -119,7 +124,8 @@ fun ContainersScreen(
     containerManager: ContainerManager,
     repairManager: ContainerRepairManager,
     bottomOverlayPadding: Dp,
-    onOpenInTerminal: (containerId: String, launchAgy: Boolean) -> Unit,
+    onOpenInTerminal: (containerId: String, launchAgentId: String?) -> Unit,
+    onOpenCreateContainer: () -> Unit,
     onRestartSessionsForContainer: (containerId: String) -> Unit,
     onRestartAllSessions: () -> Unit,
     onStartContainer: (containerId: String) -> Unit,
@@ -129,11 +135,13 @@ fun ContainersScreen(
     onOpenFileBrowser: (containerId: String?, initialPath: String?) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    pendingSetupRequest: Pair<String, OfflinePackageSpec?>? = null,
+    onConsumePendingSetup: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var agentManagerCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var renameCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var deleteCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var showMountEditorDialog by remember { mutableStateOf(false) }
@@ -142,22 +150,26 @@ fun ContainersScreen(
     var pendingMountRestartContainerId by remember { mutableStateOf<String?>(null) }
     var pendingSharedRestartBanner by remember { mutableStateOf(false) }
 
-    // Active setup/import job modal
+    // Persistent Ubuntu 24.04 rootfs local cache status
+    var cachedRootfs by remember { mutableStateOf(containerManager.getCachedRootfsInfo()) }
+
+    // Active setup / import / agent-install job modal
     var showSetupDialog by remember { mutableStateOf(false) }
+    var setupDialogTitle by remember { mutableStateOf("部署容器环境") }
     var activeSetupProgress by remember { mutableStateOf(SetupProgress()) }
     val setupLogs = remember { mutableStateListOf<String>() }
     var offlineTargetProfile by remember(activeContainer?.id, activeContainer?.installProfile) {
         mutableStateOf(activeContainer?.installProfile ?: InstallProfile.MINIMAL)
     }
 
-    // Active repair / agy install modal
+    // Active repair modal
     var showRepairDialog by remember { mutableStateOf(false) }
     var isRepairing by remember { mutableStateOf(false) }
     var repairTargetName by remember { mutableStateOf("") }
     var repairResult by remember { mutableStateOf<RepairResult?>(null) }
     val repairLogs = remember { mutableStateListOf<String>() }
 
-    fun launchRepairOrInstallAgy(target: ContainerConfig) {
+    fun launchRepairContainer(target: ContainerConfig) {
         repairTargetName = target.name
         repairLogs.clear()
         repairResult = null
@@ -176,8 +188,13 @@ fun ContainersScreen(
         }
     }
 
-    fun beginSetupDialog(containerId: String, isOffline: Boolean) {
+    fun beginSetupDialog(
+        containerId: String,
+        isOffline: Boolean,
+        title: String = if (isOffline) "导入离线组件包" else "部署容器环境",
+    ) {
         setupLogs.clear()
+        setupDialogTitle = title
         activeSetupProgress = SetupProgress(
             containerId = containerId,
             phase = SetupPhase.PREPARING,
@@ -185,6 +202,62 @@ fun ContainersScreen(
             isOfflineImport = isOffline,
         )
         showSetupDialog = true
+    }
+
+    fun startOnlineSetup(containerId: String, forceRedownload: Boolean = false) {
+        beginSetupDialog(containerId, isOffline = false, title = "部署容器环境")
+        scope.launch {
+            containerManager.setupContainerOnline(
+                containerId = containerId,
+                forceRedownloadRootfs = forceRedownload,
+            ).collect { progress ->
+                activeSetupProgress = progress
+                progress.logLine?.let { setupLogs += it }
+            }
+            cachedRootfs = containerManager.getCachedRootfsInfo()
+        }
+    }
+
+    fun startOfflineImport(
+        containerId: String,
+        spec: OfflinePackageSpec,
+        profileOverride: InstallProfile? = null,
+    ) {
+        beginSetupDialog(containerId, isOffline = true, title = "导入离线组件包")
+        scope.launch {
+            containerManager.importOfflinePackage(
+                containerId = containerId,
+                spec = spec,
+                profileOverride = profileOverride,
+            ).collect { progress ->
+                activeSetupProgress = progress
+                progress.logLine?.let { setupLogs += it }
+            }
+            cachedRootfs = containerManager.getCachedRootfsInfo()
+        }
+    }
+
+    fun startInstallAgents(container: ContainerConfig, agents: List<String>) {
+        if (agents.isEmpty()) return
+        val labels = agents.mapNotNull { AgentRegistry.findById(it)?.shortName }.joinToString(" / ")
+        beginSetupDialog(container.id, isOffline = false, title = "安装 AI Agent（$labels）")
+        scope.launch {
+            containerManager.installAgents(container.id, agents).collect { progress ->
+                activeSetupProgress = progress
+                progress.logLine?.let { setupLogs += it }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingSetupRequest) {
+        val req = pendingSetupRequest ?: return@LaunchedEffect
+        onConsumePendingSetup()
+        val (containerId, offlineSpec) = req
+        if (offlineSpec != null) {
+            startOfflineImport(containerId, offlineSpec)
+        } else {
+            startOnlineSetup(containerId)
+        }
     }
 
     val offlinePackagePicker = rememberLauncherForActivityResult(
@@ -214,21 +287,12 @@ fun ContainersScreen(
                 displayName = displayName,
                 sizeBytes = sizeBytes,
             )
-            beginSetupDialog(target.id, isOffline = true)
-            scope.launch {
-                containerManager.importOfflinePackage(
-                    containerId = target.id,
-                    spec = spec,
-                    profileOverride = offlineTargetProfile,
-                ).collect { progress ->
-                    activeSetupProgress = progress
-                    progress.logLine?.let { setupLogs += it }
-                }
-            }
+            startOfflineImport(target.id, spec, profileOverride = offlineTargetProfile)
         }
     }
 
-    LaunchedEffect(containers.size) {
+    LaunchedEffect(containers.size, activeContainer?.id) {
+        cachedRootfs = containerManager.getCachedRootfsInfo()
         containers.forEach { container ->
             containerManager.refreshContainerStatus(container.id)
         }
@@ -251,7 +315,7 @@ fun ContainersScreen(
                         )
                     }
                     IconButton(
-                        onClick = { showCreateDialog = true },
+                        onClick = onOpenCreateContainer,
                     ) {
                         Icon(
                             imageVector = MiuixIcons.Add,
@@ -298,20 +362,13 @@ fun ContainersScreen(
                     onStop = {
                         onStopContainer(container.id)
                     },
-                    onInstallOnline = {
-                        beginSetupDialog(container.id, isOffline = false)
-                        scope.launch {
-                            containerManager.setupContainerOnline(container.id).collect { progress ->
-                                activeSetupProgress = progress
-                                progress.logLine?.let { setupLogs += it }
-                            }
-                        }
-                    },
-                    onRepairOrInstallAgy = { launchRepairOrInstallAgy(container) },
+                    onInstallOnline = { startOnlineSetup(container.id) },
+                    onRepairContainer = { launchRepairContainer(container) },
+                    onManageAgents = { agentManagerCandidate = container },
                     onRename = { renameCandidate = container },
                     onOpenFiles = { onOpenFileBrowser(container.id, null) },
-                    onOpenTerminal = { launchAgy ->
-                        onOpenInTerminal(container.id, launchAgy)
+                    onOpenTerminal = { launchAgentId ->
+                        onOpenInTerminal(container.id, launchAgentId)
                     },
                     onDelete = { deleteCandidate = container },
                 )
@@ -555,22 +612,88 @@ fun ContainersScreen(
                     }
                 }
 
-                // Offline component package import & preinstalled profile management
+                // Persistent rootfs cache & offline component package management
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     SmallTitle(
-                        text = "离线组件包与预装配置",
+                        text = "本地本体缓存与离线包",
                         insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
 
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
+                        val cacheInfo = cachedRootfs
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "Ubuntu 24.04 本体缓存",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                    StatusPill(
+                                        text = if (cacheInfo != null) {
+                                            formatBytes(cacheInfo.sizeBytes)
+                                        } else {
+                                            "未缓存"
+                                        },
+                                        color = if (cacheInfo != null) {
+                                            AgySemanticColors.runningColor()
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = if (cacheInfo != null) {
+                                        "来源：${cacheInfo.sourceLabel} · 新建容器直接复用，无需重复下载"
+                                    } else {
+                                        "首次在线部署或导入离线包后自动保存至本地缓存目录"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    lineHeight = 15.sp,
+                                )
+                            }
+                            if (cacheInfo != null) {
+                                HyperOsInlineAction(
+                                    text = "清理缓存",
+                                    onClick = {
+                                        scope.launch {
+                                            containerManager.clearRootfsCache()
+                                            cachedRootfs = containerManager.getCachedRootfsInfo()
+                                            Toast.makeText(
+                                                context,
+                                                "已清理本地 Ubuntu 本体缓存",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         val profiles = InstallProfile.entries
                         WindowDropdownPreference(
                             items = profiles.map { it.displayName },
                             selectedIndex = profiles.indexOf(offlineTargetProfile).coerceAtLeast(0),
-                            title = "预装包配置方案",
+                            title = "基础环境方案",
                             summary = offlineTargetProfile.subtitle,
                             onSelectedIndexChange = { idx ->
                                 val chosen = profiles[idx]
@@ -644,28 +767,19 @@ fun ContainersScreen(
         }
     }
 
-    if (showCreateDialog) {
-        CreateContainerDialog(
-            show = true,
-            onDismiss = { showCreateDialog = false },
-            onCreate = { name, profile, mirror, customUrl, startSetupNow ->
-                showCreateDialog = false
-                scope.launch {
-                    val created = containerManager.createContainer(
-                        name = name,
-                        profile = profile,
-                        mirrorSource = mirror,
-                        customMirrorUrl = customUrl,
-                        activate = true,
-                    )
-                    if (startSetupNow) {
-                        beginSetupDialog(created.id, isOffline = false)
-                        containerManager.setupContainerOnline(created.id, profile).collect { progress ->
-                            activeSetupProgress = progress
-                            progress.logLine?.let { setupLogs += it }
-                        }
-                    }
-                }
+    agentManagerCandidate?.let { target ->
+        val latestStatus = statuses[target.id] ?: ContainerStatus(containerId = target.id)
+        AgentInstallDialog(
+            container = target,
+            installedAgentIds = latestStatus.effectiveInstalledAgents(),
+            onDismiss = { agentManagerCandidate = null },
+            onLaunchAgent = { agentId ->
+                agentManagerCandidate = null
+                onOpenInTerminal(target.id, agentId)
+            },
+            onInstallSelected = { chosenAgents ->
+                agentManagerCandidate = null
+                startInstallAgents(target, chosenAgents)
             },
         )
     }
@@ -795,7 +909,7 @@ fun ContainersScreen(
     if (showSetupDialog) {
         WindowDialog(
             show = true,
-            title = if (activeSetupProgress.isOfflineImport) "导入离线组件包" else "部署容器环境",
+            title = setupDialogTitle,
             summary = activeSetupProgress.message.ifBlank { "准备中..." },
             onDismissRequest = {
                 if (activeSetupProgress.phase == SetupPhase.COMPLETED || activeSetupProgress.phase == SetupPhase.FAILED) {
@@ -863,9 +977,9 @@ fun ContainersScreen(
     if (showRepairDialog) {
         WindowDialog(
             show = true,
-            title = "修复 / 安装 agy（$repairTargetName）",
+            title = "修复容器环境（$repairTargetName）",
             summary = if (isRepairing) {
-                "正在修复环境并检查安装 Google Antigravity CLI..."
+                "正在修复 PRoot 基础环境与已选 AI Agent..."
             } else {
                 repairResult?.summary ?: "操作完成"
             },
@@ -921,10 +1035,11 @@ private fun ContainerItemCard(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onInstallOnline: () -> Unit,
-    onRepairOrInstallAgy: () -> Unit,
+    onRepairContainer: () -> Unit,
+    onManageAgents: () -> Unit,
     onRename: () -> Unit,
     onOpenFiles: () -> Unit,
-    onOpenTerminal: (launchAgy: Boolean) -> Unit,
+    onOpenTerminal: (launchAgentId: String?) -> Unit,
     onDelete: () -> Unit,
 ) {
     val isInstalled = container.rootfsInstalled ||
@@ -932,7 +1047,9 @@ private fun ContainerItemCard(
         status.state == ContainerState.STOPPED ||
         status.state == ContainerState.REPAIRING
     val isRunning = status.state == ContainerState.RUNNING
-    val agyReady = status.agyInstalled || container.agyInstalled
+    val installedAgentIds = status.effectiveInstalledAgents()
+    val installedAgentSpecs = AgentRegistry.ALL.filter { it.id in installedAgentIds }
+    val plannedAgentSpecs = AgentRegistry.ALL.filter { it.id in container.selectedAgents }
 
     Card(
         modifier = Modifier
@@ -991,7 +1108,7 @@ private fun ContainerItemCard(
             ContainerStateBadge(state = status.state)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1008,10 +1125,90 @@ private fun ContainerItemCard(
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            StatusPill(
-                text = if (agyReady) "agy 就绪" else "agy 未安装",
-                color = if (agyReady) AgySemanticColors.runningColor() else AgySemanticColors.warningColor(),
-            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Auto-detected AI Agent chips (distinct brand icons & labels; clickable to launch or install)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!isInstalled) {
+                if (plannedAgentSpecs.isEmpty()) {
+                    StatusPill(
+                        text = "纯净容器（不预装 Agent）",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    plannedAgentSpecs.forEach { spec ->
+                        AgentStatusChip(spec = spec, suffix = "待安装")
+                    }
+                }
+            } else if (installedAgentSpecs.isEmpty()) {
+                val warnColor = AgySemanticColors.warningColor()
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(warnColor.copy(alpha = 0.14f))
+                        .border(0.75.dp, warnColor.copy(alpha = 0.35f), CircleShape)
+                        .clickable(onClick = onManageAgents)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Add,
+                        contentDescription = null,
+                        tint = warnColor,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "未安装 Agent · 点击选择安装",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = warnColor,
+                    )
+                }
+            } else {
+                installedAgentSpecs.forEach { spec ->
+                    AgentStatusChip(
+                        spec = spec,
+                        suffix = "就绪",
+                        onClick = { onOpenTerminal(spec.id) },
+                    )
+                }
+                if (installedAgentSpecs.size < AgentRegistry.ALL.size) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MiuixTheme.colorScheme.surface)
+                            .border(
+                                0.75.dp,
+                                MiuixTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                CircleShape,
+                            )
+                            .clickable(onClick = onManageAgents)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            imageVector = MiuixIcons.Add,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "安装 Agent",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -1036,14 +1233,34 @@ private fun ContainerItemCard(
                     icon = TerminalTabIcon,
                     label = "终端",
                     isPrimary = true,
-                    onClick = { onOpenTerminal(false) },
+                    onClick = { onOpenTerminal(null) },
                 )
-                if (agyReady) {
-                    ContainerDockAction(
-                        icon = MiuixIcons.Play,
-                        label = "Agy",
-                        onClick = { onOpenTerminal(true) },
-                    )
+                when {
+                    installedAgentSpecs.isEmpty() -> {
+                        ContainerDockAction(
+                            icon = MiuixIcons.Add,
+                            label = "装Agent",
+                            tintOverride = MiuixTheme.colorScheme.primary,
+                            onClick = onManageAgents,
+                        )
+                    }
+                    installedAgentSpecs.size == 1 -> {
+                        val only = installedAgentSpecs.first()
+                        ContainerDockAction(
+                            icon = agentIconFor(only.id),
+                            label = only.shortName,
+                            tintOverride = agentColorFor(only.id),
+                            onClick = { onOpenTerminal(only.id) },
+                        )
+                    }
+                    else -> {
+                        ContainerDockAction(
+                            icon = GenericAgentIcon,
+                            label = "Agent",
+                            tintOverride = MiuixTheme.colorScheme.primary,
+                            onClick = onManageAgents,
+                        )
+                    }
                 }
                 ContainerDockAction(
                     icon = MiuixIcons.Folder,
@@ -1052,8 +1269,8 @@ private fun ContainerItemCard(
                 )
                 ContainerDockAction(
                     icon = MiuixIcons.Tune,
-                    label = if (agyReady) "修复" else "装Agy",
-                    onClick = onRepairOrInstallAgy,
+                    label = "修复",
+                    onClick = onRepairContainer,
                 )
                 ContainerDockAction(
                     icon = if (isRunning) MiuixIcons.Pause else MiuixIcons.Play,
@@ -1197,80 +1414,148 @@ private fun MountBindingRow(
 }
 
 @Composable
-private fun CreateContainerDialog(
-    show: Boolean,
+private fun AgentInstallDialog(
+    container: ContainerConfig,
+    installedAgentIds: Set<String>,
     onDismiss: () -> Unit,
-    onCreate: (name: String, profile: InstallProfile, mirror: MirrorSource, customUrl: String, startSetupNow: Boolean) -> Unit,
+    onLaunchAgent: (agentId: String) -> Unit,
+    onInstallSelected: (List<String>) -> Unit,
 ) {
-    val nameState = rememberTextFieldState("Ubuntu Dev")
-    val customMirrorState = rememberTextFieldState("")
-    var profile by remember { mutableStateOf(InstallProfile.MINIMAL) }
-    var mirror by remember { mutableStateOf(MirrorSource.TUNA) }
-    var startSetupNow by remember { mutableStateOf(true) }
+    val missingSpecs = AgentRegistry.ALL.filter { it.id !in installedAgentIds }
+    var chosenToInstall by remember(container.id, installedAgentIds) {
+        mutableStateOf(
+            if (installedAgentIds.isEmpty()) {
+                listOf(AgentRegistry.ID_AGY)
+            } else {
+                emptyList()
+            },
+        )
+    }
 
     WindowDialog(
-        show = show,
-        title = "新建 PRoot 容器",
-        summary = "创建独立隔离的 Ubuntu 24.04 arm64 运行环境",
+        show = true,
+        title = if (installedAgentIds.isEmpty()) {
+            "安装 AI Agent（${container.name}）"
+        } else {
+            "管理 AI Agent（${container.name}）"
+        },
+        summary = if (installedAgentIds.isEmpty()) {
+            "当前容器尚未安装 AI Agent，勾选下方 CLI 工具即可一键自动安装"
+        } else {
+            "点击已安装的 Agent 可直接进入终端运行，也可勾选安装其他 CLI 工具"
+        },
         onDismissRequest = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextField(
-                state = nameState,
-                label = "容器名称",
-                useLabelAsPlaceholder = true,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Card(modifier = Modifier.fillMaxWidth()) {
-                val profiles = InstallProfile.entries
-                WindowDropdownPreference(
-                    items = profiles.map { it.displayName },
-                    selectedIndex = profiles.indexOf(profile).coerceAtLeast(0),
-                    title = "预装包方案",
-                    onSelectedIndexChange = { profile = profiles[it] },
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                val mirrors = MirrorSource.entries
-                WindowDropdownPreference(
-                    items = mirrors.map { it.displayName },
-                    selectedIndex = mirrors.indexOf(mirror).coerceAtLeast(0),
-                    title = "APT 镜像源",
-                    onSelectedIndexChange = { mirror = mirrors[it] },
-                )
-            }
-            if (mirror == MirrorSource.CUSTOM) {
-                TextField(
-                    state = customMirrorState,
-                    label = "自定义镜像源 URL",
-                    useLabelAsPlaceholder = true,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
             ) {
-                Text("创建后立即在线下载安装", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
-                Switch(checked = startSetupNow, onCheckedChange = { startSetupNow = it })
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    AgentRegistry.ALL.forEachIndexed { idx, spec ->
+                        val isInstalled = spec.id in installedAgentIds
+                        val isChecked = spec.id in chosenToInstall
+                        val brandColor = Color(spec.accentColorArgb)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isInstalled) {
+                                        onLaunchAgent(spec.id)
+                                    } else {
+                                        chosenToInstall = if (isChecked) {
+                                            chosenToInstall - spec.id
+                                        } else {
+                                            AgentRegistry.normalizeIds(chosenToInstall + spec.id)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AgentIconBadge(spec = spec, sizeDp = 34.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = spec.displayName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                    StatusPill(text = spec.command, color = brandColor)
+                                }
+                                Text(
+                                    text = spec.subtitle,
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    lineHeight = 14.sp,
+                                )
+                            }
+                            if (isInstalled) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(brandColor.copy(alpha = 0.16f))
+                                        .clickable { onLaunchAgent(spec.id) }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "启动",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = brandColor,
+                                    )
+                                }
+                            } else {
+                                Switch(
+                                    checked = isChecked,
+                                    onCheckedChange = { on ->
+                                        chosenToInstall = if (on) {
+                                            AgentRegistry.normalizeIds(chosenToInstall + spec.id)
+                                        } else {
+                                            chosenToInstall - spec.id
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        if (idx < AgentRegistry.ALL.lastIndex) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            DialogActionFooter(
-                negativeText = "取消",
-                positiveText = "创建",
-                onNegative = onDismiss,
-                onPositive = {
-                    onCreate(
-                        nameState.text.toString().trim().ifEmpty { "Ubuntu 24.04" },
-                        profile,
-                        mirror,
-                        customMirrorState.text.toString(),
-                        startSetupNow,
-                    )
-                },
-            )
+
+            if (missingSpecs.isEmpty()) {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("关闭", style = MiuixTheme.textStyles.button)
+                }
+            } else {
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = if (chosenToInstall.isEmpty()) {
+                        "请选择 Agent"
+                    } else {
+                        "安装所选 (${chosenToInstall.size})"
+                    },
+                    positiveEnabled = chosenToInstall.isNotEmpty(),
+                    onNegative = onDismiss,
+                    onPositive = { onInstallSelected(chosenToInstall) },
+                )
+            }
         }
     }
 }

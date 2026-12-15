@@ -11,6 +11,7 @@ import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.engine.ProotCommandBuilder
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.AppSettings
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.CrossContainerShareConfig
@@ -151,6 +152,7 @@ class TerminalSessionManager(
     suspend fun ensureSessionForContainer(
         containerId: String,
         launchAgy: Boolean = false,
+        launchAgentId: String? = null,
     ) {
         userClosedOrStoppedContainers.remove(containerId)
         val container = containerRepository.getContainer(containerId)
@@ -162,21 +164,22 @@ class TerminalSessionManager(
         }
 
         val settingsSnapshot = settingsRepository.getSnapshot()
-        val agyCommand = resolveAgyLaunchCommand(container, settingsSnapshot)
+        val effectiveAgentId = launchAgentId ?: if (launchAgy) AgentRegistry.ID_AGY else null
+        val launchCmd = effectiveAgentId?.let { resolveAgentLaunchCommand(it, container, settingsSnapshot) }
 
         val existingForContainer = tabStore.state.value.tabsForContainer(container.id)
         if (existingForContainer.isEmpty()) {
             openNewTab(
                 containerOverride = container,
-                initialCommand = if (launchAgy) agyCommand else null,
+                initialCommand = launchCmd,
             )
         } else {
             val targetId = tabStore.state.value.activeTabId
                 ?.takeIf { id -> existingForContainer.any { it.tabId == id } }
                 ?: existingForContainer.last().tabId
             switchTab(targetId)
-            if (launchAgy) {
-                launchAgyInActiveSession()
+            if (effectiveAgentId != null) {
+                launchAgentInActiveSession(effectiveAgentId)
             }
         }
     }
@@ -364,7 +367,9 @@ class TerminalSessionManager(
         }
     }
 
-    fun launchAgyInActiveSession() {
+    fun launchAgyInActiveSession() = launchAgentInActiveSession(AgentRegistry.ID_AGY)
+
+    fun launchAgentInActiveSession(agentId: String) {
         val activeId = tabStore.state.value.activeTabId
         val managed = activeId?.let { sessions[it] }
         val active = managed?.session ?: _activeSession.value
@@ -372,18 +377,30 @@ class TerminalSessionManager(
             val settingsSnapshot = settingsRepository.getSnapshot()
             val containerId = managed?.containerId ?: tabStore.state.value.activeContainerId
             val container = containerId?.let { containerRepository.getContainer(it) }
-            val agyCmd = resolveAgyLaunchCommand(container, settingsSnapshot)
+            val cmd = resolveAgentLaunchCommand(agentId, container, settingsSnapshot)
             if (active != null && active.isRunning()) {
                 if (active.pid > 0) {
-                    active.write(agyCmd)
+                    active.write(cmd)
                     attachedView?.scrollToBottom()
                 } else if (managed != null) {
-                    managed.pendingCommand = agyCmd
+                    managed.pendingCommand = cmd
                 }
             } else {
-                openNewTab(initialCommand = agyCmd)
+                openNewTab(initialCommand = cmd)
             }
         }
+    }
+
+    private fun resolveAgentLaunchCommand(
+        agentId: String,
+        container: ContainerConfig?,
+        settings: AppSettings,
+    ): String {
+        if (agentId == AgentRegistry.ID_AGY) {
+            return resolveAgyLaunchCommand(container, settings)
+        }
+        val cmd = AgentRegistry.findById(agentId)?.command ?: agentId
+        return "$cmd\r"
     }
 
     private fun resolveAgyLaunchCommand(

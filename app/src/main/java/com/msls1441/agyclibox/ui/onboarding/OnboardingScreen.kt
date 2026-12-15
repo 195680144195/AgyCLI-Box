@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.AppSettings
 import com.msls1441.agyclibox.model.InstallProfile
 import com.msls1441.agyclibox.model.MirrorSource
@@ -69,6 +70,7 @@ import com.msls1441.agyclibox.model.OfflinePackageSourceType
 import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.SetupPhase
 import com.msls1441.agyclibox.model.SetupProgress
+import com.msls1441.agyclibox.ui.components.ContainerSetupForm
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.TerminalTabIcon
 import com.msls1441.agyclibox.ui.components.formatBytes
@@ -718,8 +720,10 @@ private fun InitialContainerSetupStep(
     val customUrlState = rememberTextFieldState(settings.customMirrorUrl)
     var selectedMirror by remember { mutableStateOf(settings.defaultMirrorSource) }
     var selectedProfile by remember { mutableStateOf(settings.defaultInstallProfile) }
+    var selectedAgents by remember { mutableStateOf(AgentRegistry.defaultSelection()) }
     var useOfflinePackage by remember { mutableStateOf(false) }
     var selectedOfflineSpec by remember { mutableStateOf(settings.lastOfflinePackage) }
+    val cachedRootfs = remember { containerManager.getCachedRootfsInfo() }
 
     var isRunning by remember { mutableStateOf(false) }
     var progressState by remember { mutableStateOf(SetupProgress()) }
@@ -769,166 +773,35 @@ private fun InitialContainerSetupStep(
             color = MiuixTheme.colorScheme.onSurface,
         )
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            insideMargin = PaddingValues(16.dp),
-        ) {
-            Text(
-                text = "容器名称",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            TextField(
-                state = nameState,
-                label = "例如：Ubuntu 24.04 (默认)",
-                useLabelAsPlaceholder = true,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                enabled = !isRunning,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            val mirrors = MirrorSource.entries
-            WindowDropdownPreference(
-                items = mirrors.map { it.displayName },
-                selectedIndex = mirrors.indexOf(selectedMirror).coerceAtLeast(0),
-                title = "APT 与 Rootfs 镜像源",
-                summary = selectedMirror.resolveAptBaseUrl(customUrlState.text.toString()),
-                enabled = !isRunning,
-                onSelectedIndexChange = { idx ->
-                    selectedMirror = mirrors[idx]
-                },
-            )
-            if (selectedMirror == MirrorSource.CUSTOM) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    TextField(
-                        state = customUrlState,
-                        label = "输入自定义 Ubuntu Ports 镜像 URL",
-                        useLabelAsPlaceholder = true,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        enabled = !isRunning,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-
-        SmallTitle(text = "预装环境包方案", insideMargin = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            InstallProfile.entries.forEach { profile ->
-                val isSelected = selectedProfile == profile
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            width = if (isSelected) 1.5.dp else 0.dp,
-                            color = if (isSelected) MiuixTheme.colorScheme.primary else Color.Transparent,
-                            shape = RoundedCornerShape(16.dp),
-                        ),
-                    insideMargin = PaddingValues(14.dp),
-                    onClick = if (!isRunning) {
-                        { selectedProfile = profile }
-                    } else {
-                        null
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = profile.displayName,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                        )
-                        StatusPill(
-                            text = if (isSelected) "已选择" else "点击选择",
-                            color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = profile.subtitle,
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        profile.defaultPackages.take(8).forEach { pkg ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MiuixTheme.colorScheme.surface)
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = pkg,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                            }
-                        }
-                        if (profile.defaultPackages.size > 8) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = "+${profile.defaultPackages.size - 8} 项",
-                                    fontSize = 11.sp,
-                                    color = MiuixTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            SwitchPreference(
-                checked = useOfflinePackage,
-                onCheckedChange = { useOfflinePackage = it },
-                title = "使用离线组件包安装",
-                summary = "默认使用在线高速下载；若当前无网络或镜像受限可导入本地 .tar.gz / .tar.xz / .zip 组件包",
-                enabled = !isRunning,
-            )
-            if (useOfflinePackage) {
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                ArrowPreference(
-                    title = "选择离线组件包 (SAF)",
-                    summary = selectedOfflineSpec?.let {
-                        "${it.displayName} (${formatBytes(it.sizeBytes)})"
-                    } ?: "点击选择 Ubuntu arm64 rootfs 或完整离线包",
-                    enabled = !isRunning,
-                    onClick = {
-                        offlineFilePicker.launch(
-                            arrayOf(
-                                "application/gzip",
-                                "application/x-gzip",
-                                "application/x-xz",
-                                "application/x-tar",
-                                "application/zip",
-                                "application/octet-stream",
-                                "*/*",
-                            ),
-                        )
-                    },
+        ContainerSetupForm(
+            nameState = nameState,
+            customMirrorState = customUrlState,
+            selectedProfile = selectedProfile,
+            onSelectProfile = { selectedProfile = it },
+            selectedAgents = selectedAgents,
+            onSelectedAgentsChange = { selectedAgents = it },
+            selectedMirror = selectedMirror,
+            onSelectMirror = { selectedMirror = it },
+            cachedRootfs = cachedRootfs,
+            enabled = !isRunning,
+            showOfflineOption = true,
+            useOfflinePackage = useOfflinePackage,
+            onUseOfflineChange = { useOfflinePackage = it },
+            selectedOfflineSpec = selectedOfflineSpec,
+            onPickOfflinePackage = {
+                offlineFilePicker.launch(
+                    arrayOf(
+                        "application/gzip",
+                        "application/x-gzip",
+                        "application/x-xz",
+                        "application/x-tar",
+                        "application/zip",
+                        "application/octet-stream",
+                        "*/*",
+                    ),
                 )
-            }
-        }
+            },
+        )
 
         // Progress & expandable log output
         if (progressState.phase != SetupPhase.IDLE || setupLogs.isNotEmpty()) {
@@ -1021,6 +894,7 @@ private fun InitialContainerSetupStep(
                         val updated = existing.copy(
                             name = nameState.text.toString().trim().ifEmpty { existing.name },
                             installProfile = selectedProfile,
+                            selectedAgents = AgentRegistry.normalizeIds(selectedAgents),
                             mirrorSource = selectedMirror,
                             customMirrorUrl = customUrlState.text.toString().trim(),
                         )
@@ -1030,11 +904,13 @@ private fun InitialContainerSetupStep(
                                 containerId = updated.id,
                                 spec = offlineSpec,
                                 profileOverride = selectedProfile,
+                                selectedAgentsOverride = selectedAgents,
                             )
                         } else {
                             containerManager.setupContainerOnline(
                                 containerId = updated.id,
                                 profileOverride = selectedProfile,
+                                selectedAgentsOverride = selectedAgents,
                             )
                         }
                         flow.collect { progress ->
@@ -1058,6 +934,7 @@ private fun InitialContainerSetupStep(
                     readyToFinish -> "部署完成，进入 AgyCLI Box"
                     isRunning -> "正在部署 Ubuntu 容器..."
                     useOfflinePackage -> "开始导入离线包并部署"
+                    cachedRootfs != null -> "复用本地缓存快速部署容器"
                     else -> "开始在线下载并安装容器"
                 },
                 style = MiuixTheme.textStyles.button,
