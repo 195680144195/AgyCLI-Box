@@ -243,6 +243,20 @@ install_agent_codex() {
     fi
 
     if command -v codex >/dev/null 2>&1 && is_codex_package_complete; then
+        # Configure PRoot-compatible defaults (disable background daemon socket whose host path
+        # exceeds Linux 108-byte UNIX_PATH_MAX under Android PRoot, and avoid bwrap sandbox).
+        mkdir -p /root/.codex
+        rm -f /root/.codex/app-server-control/app-server-control.sock 2>/dev/null || true
+        if [ ! -s /root/.codex/config.toml ]; then
+            cat > /root/.codex/config.toml <<'EOF'
+sandbox_mode = "danger-full-access"
+
+[features]
+daemon_auto_start = false
+EOF
+        else
+            codex features disable daemon_auto_start >/dev/null 2>&1 || true
+        fi
         log "[codex] Ready (complete package): $(command -v codex) ($(codex --version 2>&1 | head -n1 || echo ok))"
         return 0
     fi

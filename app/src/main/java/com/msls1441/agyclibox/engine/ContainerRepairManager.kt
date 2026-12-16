@@ -266,6 +266,7 @@ class ContainerRepairManager(
             installUrlBrowserShims(rootfsDir)
             ensureMissingGroupEntries(File(etcDir, "group"), collectHostGroupIds())
             ensureAgyProotSettings(rootfsDir)
+            ensureCodexProotSettings(rootfsDir)
 
             MirrorSyncManager.writeAptSourcesFiles(rootfsDir, mirrorUrl)
         }
@@ -330,6 +331,41 @@ class ContainerRepairManager(
                     agySettingsJson.encodeToString(JsonObject.serializer(), JsonObject(updated)) + "\n",
                 )
             }
+        }
+
+        /**
+         * Ensures OpenAI Codex CLI works reliably inside Android PRoot whenever Codex is present:
+         * 1. Disables `features.daemon_auto_start` because PRoot translates
+         *    `/root/.codex/app-server-control/app-server-control.sock` to a >108-byte host path
+         *    exceeding Linux UNIX_PATH_MAX, causing the background app-server socket bind to fail.
+         * 2. Defaults `sandbox_mode` to `"danger-full-access"` only when unset (bwrap user-ns
+         *    sandboxing is unavailable under Android PRoot).
+         * Preserves all user comments, models, providers, profiles, and MCP server sections.
+         */
+        fun ensureCodexProotSettings(rootfsDir: File) {
+            val codexDir = File(rootfsDir, "root/.codex")
+            val codexPresent = codexDir.isDirectory ||
+                ContainerPaths.resolveGuestPath(rootfsDir, "root/.local/bin/codex")?.let { it.exists() && it.isFile } == true ||
+                ContainerPaths.resolveGuestPath(rootfsDir, "usr/local/bin/codex")?.let { it.exists() && it.isFile } == true
+            if (!codexPresent) return
+
+            // Remove stale Unix control socket if left over from an earlier failed daemon attempt
+            val staleSock = File(codexDir, "app-server-control/app-server-control.sock")
+            if (staleSock.exists()) {
+                runCatching { staleSock.delete() }
+            }
+
+            val configFile = File(codexDir, "config.toml")
+            val loaded = CodexConfigManager.load(configFile)
+            val needDisableDaemon = !loaded.draft.disableDaemonAutoStart
+            val needDefaultSandbox = loaded.draft.sandboxMode.isBlank()
+            if (!needDisableDaemon && !needDefaultSandbox) return
+
+            val updatedDraft = loaded.draft.copy(
+                disableDaemonAutoStart = true,
+                sandboxMode = loaded.draft.sandboxMode.ifBlank { "danger-full-access" },
+            )
+            CodexConfigManager.saveDraft(configFile, loaded.rawText, updatedDraft)
         }
 
         fun writeTextAtomic(targetFile: File, content: String) {

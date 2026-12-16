@@ -129,4 +129,36 @@ class AgentConfigManagersTest {
         assertEquals("--mode=plan", container.effectiveLaunchArgsFor(AgentRegistry.ID_AGY, "--mode=accept-edits"))
         assertEquals(setOf(AgentRegistry.ID_CODEX), container.effectiveCachedAgents())
     }
+
+    @Test
+    fun `ensureCodexProotSettings disables daemon auto start and preserves user config`() {
+        val rootfs = tempFolder.newFolder("rootfs-codex-proot")
+        val codexDir = File(rootfs, "root/.codex").apply { mkdirs() }
+        val configFile = File(codexDir, "config.toml")
+
+        // 1. Fresh Codex container without config.toml
+        ContainerRepairManager.ensureCodexProotSettings(rootfs)
+        val freshLoaded = CodexConfigManager.load(configFile)
+        assertTrue(freshLoaded.draft.disableDaemonAutoStart)
+        assertEquals("danger-full-access", freshLoaded.draft.sandboxMode)
+
+        // 2. Existing user config with custom model, read-only sandbox & MCP table
+        configFile.writeText(
+            """
+            # Keep me
+            model = "gpt-5.3-codex"
+            sandbox_mode = "read-only"
+
+            [mcp_servers.docs]
+            command = "npx"
+            """.trimIndent() + "\n",
+        )
+        ContainerRepairManager.ensureCodexProotSettings(rootfs)
+        val mergedLoaded = CodexConfigManager.load(configFile)
+        assertTrue(mergedLoaded.draft.disableDaemonAutoStart)
+        assertEquals("read-only", mergedLoaded.draft.sandboxMode)
+        assertEquals("gpt-5.3-codex", mergedLoaded.draft.model)
+        assertTrue(mergedLoaded.rawText.contains("# Keep me"))
+        assertTrue(mergedLoaded.rawText.contains("[mcp_servers.docs]"))
+    }
 }
