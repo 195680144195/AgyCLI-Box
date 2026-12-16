@@ -894,7 +894,7 @@ private fun TerminalSidebarDrawer(
                         item {
                             DrawerActionRow(
                                 title = "当前容器设置",
-                                subtitle = "启动参数、自动启动 Agent、镜像源与挂载",
+                                subtitle = "启动参数、自动启动 Agent 与多 Agent 配置",
                                 enabled = uiState.activeContainerId != null,
                                 onClick = onOpenContainerSettings,
                             )

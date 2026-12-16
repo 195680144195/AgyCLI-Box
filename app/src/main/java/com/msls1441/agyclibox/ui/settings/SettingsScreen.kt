@@ -1,5 +1,10 @@
 package com.msls1441.agyclibox.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,8 +14,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +30,9 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,20 +49,33 @@ import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.BuildConfig
 import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
+import com.msls1441.agyclibox.engine.MirrorSyncManager
 import com.msls1441.agyclibox.model.AppSettings
+import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.ContainerState
+import com.msls1441.agyclibox.model.ContainerStatus
+import com.msls1441.agyclibox.model.MirrorSource
+import com.msls1441.agyclibox.model.OfflinePackageSourceType
+import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.ProxyConfig
+import com.msls1441.agyclibox.model.SetupPhase
+import com.msls1441.agyclibox.model.SetupProgress
 import com.msls1441.agyclibox.model.StartupTab
 import com.msls1441.agyclibox.model.TerminalColorScheme
 import com.msls1441.agyclibox.model.ThemeMode
 import com.msls1441.agyclibox.model.UpdateChannel
 import com.msls1441.agyclibox.service.ContainerKeepAliveService
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
+import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
@@ -69,16 +92,15 @@ import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
-/**
- * Global application settings screen.
- * Per-container settings (auto-launch Agent, custom launch args, multi-Agent config files,
- * APT mirror sync, mounts, clone) now live directly inside each container's own settings page.
- */
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    containers: List<ContainerConfig>,
+    activeContainer: ContainerConfig?,
+    statuses: Map<String, ContainerStatus>,
     settingsRepository: SettingsRepository,
     containerManager: ContainerManager,
+    mirrorSyncManager: MirrorSyncManager,
     bottomOverlayPadding: Dp,
     onOpenOnboarding: (startStep: Int) -> Unit,
     onOpenAbout: () -> Unit,
@@ -90,14 +112,102 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val installedContainers = remember(containers, statuses) {
+        containers.filter { c ->
+            val st = statuses[c.id]?.state
+            c.rootfsInstalled ||
+                st == ContainerState.RUNNING ||
+                st == ContainerState.STOPPED ||
+                st == ContainerState.REPAIRING
+        }
+    }
+
+    // Clone container dialog state
+    var showCloneDialog by remember { mutableStateOf(false) }
+    var showCloneProgressDialog by remember { mutableStateOf(false) }
+    var cloneProgress by remember { mutableStateOf(SetupProgress()) }
+    val cloneLogs = remember { mutableStateListOf<String>() }
+
+    // Mirror sync log dialog state
+    var showMirrorSyncDialog by remember { mutableStateOf(false) }
+    var isSyncingMirror by remember { mutableStateOf(false) }
+    var mirrorSyncFailed by remember { mutableStateOf(false) }
+    var mirrorSyncTitle by remember { mutableStateOf("同步 APT 镜像源") }
+    val mirrorSyncLogs = remember { mutableStateListOf<String>() }
+
+    // Custom mirror URL dialog
+    var showCustomMirrorDialog by remember { mutableStateOf(false) }
+
+    // Proxy dialog
     var showProxyDialog by remember { mutableStateOf(false) }
+
+    val offlinePackagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            var displayName = "offline-package.tar.gz"
+            var sizeBytes = 0L
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: displayName
+                    if (sizeIdx >= 0) sizeBytes = c.getLong(sizeIdx)
+                }
+            }
+            val spec = OfflinePackageSpec(
+                sourceUriOrPath = uri.toString(),
+                sourceType = OfflinePackageSourceType.SAF_URI,
+                displayName = displayName,
+                sizeBytes = sizeBytes,
+            )
+            scope.launch {
+                settingsRepository.setOfflineFallback(
+                    preferOffline = settings.preferOfflineFallback,
+                    spec = spec,
+                )
+            }
+        }
+    }
+
+    fun triggerMirrorSync(mirror: MirrorSource, customUrl: String) {
+        scope.launch {
+            settingsRepository.setDefaultMirrorSource(mirror, customUrl)
+            val target = activeContainer
+            if (target != null) {
+                mirrorSyncLogs.clear()
+                mirrorSyncTitle = "同步镜像源：${mirror.displayName}"
+                isSyncingMirror = true
+                mirrorSyncFailed = false
+                showMirrorSyncDialog = true
+                val res = mirrorSyncManager.updateAndSyncMirror(
+                    containerId = target.id,
+                    mirrorSource = mirror,
+                    customMirrorUrl = customUrl,
+                    runAptUpdate = true,
+                    onLog = { line -> scope.launch { mirrorSyncLogs += line } },
+                )
+                isSyncingMirror = false
+                if (res.isFailure) {
+                    mirrorSyncFailed = true
+                    mirrorSyncLogs += "[Error] ${res.exceptionOrNull()?.message ?: "Sync failed"}"
+                }
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
             SmallTopAppBar(
                 title = "设置",
-                subtitle = "应用全局配置（容器独立配置请前往容器卡片「设置」）",
+                subtitle = activeContainer?.let { "当前容器：${it.name}" } ?: "全局配置",
             )
         },
         containerColor = MiuixTheme.colorScheme.surface,
@@ -115,19 +225,88 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 1. Global Network Proxy
-            item { SmallTitle(text = "网络代理") }
+            // 1. Container Management (Main Container & Clone)
+            item { SmallTitle(text = "容器管理") }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    if (containers.isEmpty()) {
+                        WindowDropdownPreference(
+                            items = listOf("暂无容器"),
+                            selectedIndex = 0,
+                            title = "当前主容器",
+                            summary = "暂无可用容器，请先在「容器」页面创建",
+                            enabled = false,
+                            onSelectedIndexChange = {},
+                        )
+                    } else {
+                        val activeIdx = containers.indexOfFirst { it.id == activeContainer?.id }.coerceAtLeast(0)
+                        val resolvedActive = activeContainer ?: containers[activeIdx]
+                        WindowDropdownPreference(
+                            items = containers.map { it.name },
+                            selectedIndex = activeIdx,
+                            title = "当前主容器",
+                            summary = "${resolvedActive.name} · ${resolvedActive.installProfile.displayName}",
+                            onSelectedIndexChange = { idx ->
+                                val chosen = containers.getOrNull(idx) ?: return@WindowDropdownPreference
+                                if (chosen.id != activeContainer?.id) {
+                                    scope.launch { containerManager.switchContainer(chosen.id) }
+                                }
+                            },
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
-                        title = "全局网络代理 (Clash / HTTP / SOCKS5)",
+                        title = "克隆容器",
+                        summary = if (installedContainers.isEmpty()) {
+                            "暂无已安装容器，请先在「容器」页面完成部署"
+                        } else {
+                            "完整复制已安装容器的系统环境与配置（可克隆 ${installedContainers.size} 个）"
+                        },
+                        onClick = { showCloneDialog = true },
+                    )
+                }
+            }
+
+            // 2. Mirror Source & Proxy
+            item { SmallTitle(text = "镜像源与网络代理") }
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    val mirrors = MirrorSource.entries
+                    val currentMirror = activeContainer?.mirrorSource ?: settings.defaultMirrorSource
+                    val currentCustomUrl = activeContainer?.customMirrorUrl?.ifBlank { settings.customMirrorUrl }
+                        ?: settings.customMirrorUrl
+                    WindowDropdownPreference(
+                        items = mirrors.map { it.displayName },
+                        selectedIndex = mirrors.indexOf(currentMirror).coerceAtLeast(0),
+                        title = "Ubuntu APT 镜像源（双向同步）",
+                        summary = currentMirror.resolveAptBaseUrl(currentCustomUrl),
+                        onSelectedIndexChange = { idx ->
+                            val chosen = mirrors[idx]
+                            if (chosen == MirrorSource.CUSTOM) {
+                                showCustomMirrorDialog = true
+                            } else {
+                                triggerMirrorSync(chosen, currentCustomUrl)
+                            }
+                        },
+                    )
+                    if (currentMirror == MirrorSource.CUSTOM) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "自定义镜像源地址",
+                            summary = currentCustomUrl.ifBlank { "点击配置 Ubuntu Ports URL" },
+                            onClick = { showCustomMirrorDialog = true },
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "网络代理 (Clash / HTTP / SOCKS5)",
                         summary = if (settings.proxyConfig.enabled) {
                             val active = listOf(
                                 settings.proxyConfig.httpProxy,
                                 settings.proxyConfig.httpsProxy,
                                 settings.proxyConfig.socksProxy,
                             ).firstOrNull { it.isNotBlank() } ?: "已启用"
-                            "已启用：$active（同步至全部容器与下载）"
+                            "已启用：$active"
                         } else {
                             "未启用（直连 / 系统 VPN）"
                         },
@@ -136,7 +315,44 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Keep-Alive & System Permissions
+            // 3. Offline Fallback
+            item { SmallTitle(text = "离线组件包兜底") }
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SwitchPreference(
+                        checked = settings.preferOfflineFallback,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                settingsRepository.setOfflineFallback(enabled)
+                            }
+                        },
+                        title = "优先使用离线组件包兜底",
+                        summary = "在线镜像不可达时提示并优先选用本地缓存离线包",
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "默认离线组件包文件",
+                        summary = settings.lastOfflinePackage?.let {
+                            "${it.displayName} (${formatBytes(it.sizeBytes)})"
+                        } ?: "未配置（点击通过系统文件选择器选择）",
+                        onClick = {
+                            offlinePackagePicker.launch(
+                                arrayOf(
+                                    "application/gzip",
+                                    "application/x-gzip",
+                                    "application/x-xz",
+                                    "application/x-tar",
+                                    "application/zip",
+                                    "application/octet-stream",
+                                    "*/*",
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+
+            // 4. Keep-Alive & System Permissions
             item { SmallTitle(text = "后台保活与系统权限") }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -175,7 +391,7 @@ fun SettingsScreen(
                             }
                         },
                         title = "Wi-Fi 高性能锁 (WifiLock)",
-                        summary = "保持 SSH 与 AI 模型请求网络不断连",
+                        summary = "保持 SSH 与 agy 模型请求网络不断连",
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
@@ -198,7 +414,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Terminal & Appearance
+            // 5. Terminal & Appearance
             item { SmallTitle(text = "终端与外观") }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -287,7 +503,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Update & About Entry
+            // 6. Update & About Entry
             item { SmallTitle(text = "更新与关于") }
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -351,6 +567,282 @@ fun SettingsScreen(
                         onClick = onOpenAbout,
                     )
                 }
+            }
+        }
+    }
+
+    // Clone Container Configuration Dialog
+    if (showCloneDialog) {
+        if (installedContainers.isEmpty()) {
+            WindowDialog(
+                show = true,
+                title = "克隆容器",
+                summary = "复制选定容器的 rootfs、软件配置与挂载目录生成新容器",
+                onDismissRequest = { showCloneDialog = false },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "暂无已安装的容器可克隆，请先在「容器」页面完成至少一个容器的部署。",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    DialogActionFooter(
+                        negativeText = "取消",
+                        positiveText = "开始克隆",
+                        positiveEnabled = false,
+                        onNegative = { showCloneDialog = false },
+                        onPositive = {},
+                    )
+                }
+            }
+        } else {
+            var sourceIdx by remember(installedContainers) {
+                mutableStateOf(
+                    installedContainers.indexOfFirst { it.id == activeContainer?.id }.coerceAtLeast(0),
+                )
+            }
+            val safeSourceIdx = sourceIdx.coerceIn(0, installedContainers.lastIndex)
+            val sourceContainer = installedContainers[safeSourceIdx]
+            val newNameState = rememberTextFieldState("${sourceContainer.name} 副本")
+            var activateAfterClone by remember { mutableStateOf(true) }
+
+            WindowDialog(
+                show = true,
+                title = "克隆容器",
+                summary = "复制选定容器的 rootfs、软件配置与挂载目录生成新容器",
+                onDismissRequest = { showCloneDialog = false },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        WindowDropdownPreference(
+                            items = installedContainers.map { it.name },
+                            selectedIndex = safeSourceIdx,
+                            title = "源容器",
+                            summary = "${sourceContainer.name} · ${sourceContainer.installProfile.displayName}",
+                            onSelectedIndexChange = { nextIdx ->
+                                val prevDefault = "${sourceContainer.name} 副本"
+                                sourceIdx = nextIdx
+                                val nextSource = installedContainers[nextIdx]
+                                val currentText = newNameState.text.toString()
+                                if (currentText.isBlank() || currentText == prevDefault) {
+                                    newNameState.edit {
+                                        replace(0, length, "${nextSource.name} 副本")
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    TextField(
+                        state = newNameState,
+                        label = "新容器名称",
+                        useLabelAsPlaceholder = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "克隆完成后设为当前主容器",
+                            fontSize = 14.sp,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Switch(
+                            checked = activateAfterClone,
+                            onCheckedChange = { activateAfterClone = it },
+                        )
+                    }
+                    val trimmedName = newNameState.text.toString().trim()
+                    DialogActionFooter(
+                        negativeText = "取消",
+                        positiveText = "开始克隆",
+                        positiveEnabled = trimmedName.isNotEmpty(),
+                        onNegative = { showCloneDialog = false },
+                        onPositive = {
+                            val targetSourceId = sourceContainer.id
+                            val targetNewName = trimmedName
+                            val targetActivate = activateAfterClone
+                            showCloneDialog = false
+                            cloneLogs.clear()
+                            cloneProgress = SetupProgress(
+                                phase = SetupPhase.PREPARING,
+                                progressFraction = 0.02f,
+                                message = "正在准备克隆「${sourceContainer.name}」...",
+                            )
+                            showCloneProgressDialog = true
+                            scope.launch {
+                                containerManager.cloneContainer(
+                                    sourceContainerId = targetSourceId,
+                                    newName = targetNewName,
+                                    activate = targetActivate,
+                                ).collect { progress ->
+                                    cloneProgress = progress
+                                    progress.logLine?.let { cloneLogs += it }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    // Clone Container Live Progress Dialog
+    if (showCloneProgressDialog) {
+        val cloneFinished = cloneProgress.phase == SetupPhase.COMPLETED ||
+            cloneProgress.phase == SetupPhase.FAILED
+        WindowDialog(
+            show = true,
+            title = when (cloneProgress.phase) {
+                SetupPhase.COMPLETED -> "容器克隆完成"
+                SetupPhase.FAILED -> "容器克隆失败"
+                else -> "正在克隆容器"
+            },
+            summary = cloneProgress.message.ifBlank { "准备克隆容器..." },
+            onDismissRequest = { if (cloneFinished) showCloneProgressDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LinearProgressIndicator(
+                    progress = { cloneProgress.progressFraction.coerceIn(0f, 1f) },
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = cloneProgress.phase.name,
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Text(
+                        text = "${(cloneProgress.progressFraction.coerceIn(0f, 1f) * 100).toInt()}%",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+                val cloneScrollState = rememberScrollState()
+                LaunchedEffect(cloneLogs.size) {
+                    if (cloneLogs.isNotEmpty()) {
+                        cloneScrollState.animateScrollTo(cloneScrollState.maxValue)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MiuixTheme.colorScheme.surface)
+                        .verticalScroll(cloneScrollState)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = cloneLogs.joinToString("\n").ifBlank { "正在初始化克隆任务..." },
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        lineHeight = 15.sp,
+                    )
+                }
+                cloneProgress.errorMessage?.let { errMsg ->
+                    Text(
+                        text = errMsg,
+                        fontSize = 12.sp,
+                        color = AgySemanticColors.errorColor(),
+                    )
+                }
+                Button(
+                    onClick = { showCloneProgressDialog = false },
+                    enabled = cloneFinished,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (cloneFinished) "完成" else "克隆中...",
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
+            }
+        }
+    }
+
+    // Mirror Sync Log Dialog
+    if (showMirrorSyncDialog) {
+        WindowDialog(
+            show = true,
+            title = mirrorSyncTitle,
+            summary = when {
+                isSyncingMirror -> "正在同步 /etc/apt/sources.list.d/ubuntu.sources 并执行 apt-get update..."
+                mirrorSyncFailed -> "镜像同步失败，请查看下方日志"
+                else -> "镜像同步已完成"
+            },
+            onDismissRequest = { if (!isSyncingMirror) showMirrorSyncDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isSyncingMirror) {
+                    LinearProgressIndicator()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .background(
+                            color = MiuixTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = mirrorSyncLogs.joinToString("\n").ifBlank { "正在写入 APT 配置文件..." },
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        lineHeight = 15.sp,
+                    )
+                }
+                Button(
+                    onClick = { showMirrorSyncDialog = false },
+                    enabled = !isSyncingMirror,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (isSyncingMirror) "同步中..." else "完成", style = MiuixTheme.textStyles.button)
+                }
+            }
+        }
+    }
+
+    // Custom Mirror URL Dialog
+    if (showCustomMirrorDialog) {
+        val urlState = rememberTextFieldState(
+            activeContainer?.customMirrorUrl?.ifBlank { settings.customMirrorUrl } ?: settings.customMirrorUrl,
+        )
+        WindowDialog(
+            show = true,
+            title = "自定义 Ubuntu Ports 镜像源",
+            summary = "输入如 https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/",
+            onDismissRequest = { showCustomMirrorDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    state = urlState,
+                    label = "APT 镜像 URL",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "保存并同步",
+                    onNegative = { showCustomMirrorDialog = false },
+                    onPositive = {
+                        showCustomMirrorDialog = false
+                        triggerMirrorSync(MirrorSource.CUSTOM, urlState.text.toString())
+                    },
+                )
             }
         }
     }
@@ -469,6 +961,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                // Sleek full-width tonal connectivity test row above the 2-button footer
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

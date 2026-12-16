@@ -183,7 +183,6 @@ private fun AgyCliBoxRoot(
     var isCreateContainerOpen by rememberSaveable { mutableStateOf(false) }
     var pendingContainerSetup by remember { mutableStateOf<Pair<String, OfflinePackageSpec?>?>(null) }
     var pendingAgentManagerContainerId by remember { mutableStateOf<String?>(null) }
-    var pendingRepairContainerId by remember { mutableStateOf<String?>(null) }
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
 
     // Update check states (shared across startup auto-check, Settings, and About)
@@ -482,8 +481,6 @@ private fun AgyCliBoxRoot(
                                     onConsumePendingSetup = { pendingContainerSetup = null },
                                     pendingAgentManagerContainerId = pendingAgentManagerContainerId,
                                     onConsumePendingAgentManager = { pendingAgentManagerContainerId = null },
-                                    pendingRepairContainerId = pendingRepairContainerId,
-                                    onConsumePendingRepair = { pendingRepairContainerId = null },
                                     onOpenCreateContainer = { isCreateContainerOpen = true },
                                     onOpenContainerSettings = { containerId ->
                                         containerSettingsId = containerId
@@ -507,6 +504,12 @@ private fun AgyCliBoxRoot(
                                                 containerId = containerId,
                                                 launchAgy = false,
                                             )
+                                        }
+                                    },
+                                    onRestartSessionsForContainer = { containerId ->
+                                        selectedTab = MainTab.TERMINAL
+                                        scope.launch {
+                                            viewModel.terminalSessionManager.restartContainerSessions(containerId)
                                         }
                                     },
                                     onRestartAllSessions = {
@@ -541,8 +544,12 @@ private fun AgyCliBoxRoot(
                             MainTab.SETTINGS -> {
                                 SettingsScreen(
                                     settings = settings,
+                                    containers = containers,
+                                    activeContainer = activeContainer,
+                                    statuses = statuses,
                                     settingsRepository = viewModel.settingsRepository,
                                     containerManager = viewModel.containerManager,
+                                    mirrorSyncManager = viewModel.mirrorSyncManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
                                     listState = settingsListState,
                                     isCheckingUpdate = isCheckingUpdate,
@@ -646,12 +653,9 @@ private fun AgyCliBoxRoot(
                     ContainerSettingsScreen(
                         container = targetContainer,
                         status = targetStatus,
-                        isActiveContainer = targetContainer != null && targetContainer.id == activeContainer?.id,
-                        canDelete = containers.size > 1,
                         legacyGlobalAgyArgs = settings.agyLaunchArgs,
                         containerRepository = viewModel.containerRepository,
                         containerManager = viewModel.containerManager,
-                        mirrorSyncManager = viewModel.mirrorSyncManager,
                         onOpenAgentConfigEditor = { cid, agentId ->
                             agentConfigContainerId = cid
                             agentConfigAgentId = agentId
@@ -671,20 +675,6 @@ private fun AgyCliBoxRoot(
                                     launchAgentId = agentId,
                                 )
                             }
-                        },
-                        onRestartContainerSessions = { cid ->
-                            selectedTab = MainTab.TERMINAL
-                            scope.launch {
-                                viewModel.terminalSessionManager.restartContainerSessions(cid)
-                            }
-                        },
-                        onRepairContainer = { c ->
-                            isContainerSettingsOpen = false
-                            selectedTab = MainTab.CONTAINERS
-                            pendingRepairContainerId = c.id
-                        },
-                        onDeleteContainer = { cid ->
-                            viewModel.deleteContainerSafely(cid)
                         },
                         onClose = { isContainerSettingsOpen = false },
                         modifier = Modifier.fillMaxSize(),
