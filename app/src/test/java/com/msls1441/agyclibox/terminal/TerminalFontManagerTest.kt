@@ -1,5 +1,6 @@
 package com.msls1441.agyclibox.terminal
 
+import com.termux.view.TerminalRenderer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -144,5 +145,48 @@ class TerminalFontManagerTest {
         assertFalse(req2.exists())
         assertFalse(legacyReq.exists())
         assertTrue("In-flight .tmp file must not be deleted", inFlightTmp.exists())
+    }
+
+    @Test
+    fun `TerminalRenderer computeHorizontalFit centers narrow CJK and proportional glyphs at 1 to 1 instead of stretching`() {
+        // CJK glyph (1.00em) inside 2-column JetBrains Mono cell (2 * 0.60em = 1.20em -> measured = 1.667 cols)
+        val cjkFit = TerminalRenderer.computeHorizontalFit(2, 1.0f / 0.6f, false)
+        assertEquals(1.0f, cjkFit[0], 0.0001f)
+        assertEquals((2.0f - (1.0f / 0.6f)) * 0.5f, cjkFit[1], 0.001f)
+
+        // Narrow proportional letter 'i' (0.25em) inside 1-column MiSans/OPPO cell (0.60em -> measured = 0.417 cols)
+        val narrowLatinFit = TerminalRenderer.computeHorizontalFit(1, 0.25f / 0.60f, false)
+        assertEquals(1.0f, narrowLatinFit[0], 0.0001f)
+        assertTrue("Narrow letter must be centered cleanly", narrowLatinFit[1] > 0.25f)
+
+        // Overflowing wide glyph (e.g. 'W' at 0.85em inside 0.60em cell -> measured = 1.417 cols) shrinks to fit
+        val wideFit = TerminalRenderer.computeHorizontalFit(1, 0.85f / 0.60f, false)
+        assertEquals(0.60f / 0.85f, wideFit[0], 0.001f)
+        assertEquals(0.0f, wideFit[1], 0.0001f)
+
+        // Box-drawing / block-element glyphs scale to exact cell width so TUI frames connect seamlessly
+        assertTrue(TerminalRenderer.isBoxOrBlockGlyph('─'.code))
+        assertTrue(TerminalRenderer.isBoxOrBlockGlyph('█'.code))
+        assertFalse(TerminalRenderer.isBoxOrBlockGlyph('中'.code))
+        assertFalse(TerminalRenderer.isBoxOrBlockGlyph('i'.code))
+        val boxFit = TerminalRenderer.computeHorizontalFit(1, 0.8f, true)
+        assertEquals(1.25f, boxFit[0], 0.001f)
+        assertEquals(0.0f, boxFit[1], 0.0001f)
+    }
+
+    @Test
+    fun `TerminalRenderer computeVerticalMetrics enforces comfortable row spacing floor for tight fonts`() {
+        // Tight Ubuntu Mono at 36px: natural fontSpacing = 36px (1.00em), ascent = -30px
+        val tight = TerminalRenderer.computeVerticalMetrics(36, 36.0f, -30.0f)
+        val expectedMin = kotlin.math.ceil(36 * 1.28f).toInt()
+        assertEquals(expectedMin, tight[0])
+        assertTrue("Top padding must shift ascent upward", tight[1] < -30)
+        assertEquals(tight[0] + tight[1], tight[2])
+
+        // Spacious JetBrains Mono at 36px: natural fontSpacing = 47.52px (1.32em) > 1.28em floor
+        val spacious = TerminalRenderer.computeVerticalMetrics(36, 47.52f, -36.72f)
+        assertEquals(48, spacious[0])
+        assertEquals(-36, spacious[1])
+        assertEquals(12, spacious[2])
     }
 }

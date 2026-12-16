@@ -34,8 +34,8 @@ import kotlin.math.roundToInt
  * 2. Intercepts single-finger vertical drag & pixel-domain [OverScroller] fling in BOTH
  *    [TouchScrollMode.AUTO] and [TouchScrollMode.WHEEL_LOCK] for crisp, jitter-free scrolling
  *    across both normal scrollback and TUI/alternate screens (`agy`, `less`, `tmux`, `vim`).
- * 3. Uses Scheme-B [TerminalFontManager] (`UbuntuMono-Regular.ttf` 1:2 + explicit AOSP CJK fallback,
- *    or user-downloaded/imported fonts) to prevent OEM system theme fonts from squishing terminal text.
+ * 3. Uses [TerminalFontManager] (`JetBrainsMono-Regular.ttf` + explicit AOSP CJK fallback,
+ *    or user-downloaded/imported fonts) paired with 1:1 non-stretching [com.termux.view.TerminalRenderer].
  * 4. Supports pinch-to-zoom font size adjustment and sticky extra-key modifiers.
  */
 /**

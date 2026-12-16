@@ -23,7 +23,7 @@ import java.net.URL
 import java.util.zip.ZipInputStream
 
 enum class TerminalFontCategory(val title: String) {
-    BUILTIN("默认内置（方案 B）"),
+    BUILTIN("默认内置"),
     OPEN_SOURCE("开源编程 / 终端字体（在线下载）"),
     VENDOR("手机厂商字体（在线下载）"),
 }
@@ -51,11 +51,11 @@ data class FontDownloadProgress(
 }
 
 /**
- * Manages Scheme-B terminal typography:
- * - Ships ONLY one lightweight 0.50em (strict 1:2) base asset (`fonts/UbuntuMono-Regular.ttf`, ~200 KB)
+ * Manages terminal typography paired with the enhanced [com.termux.view.TerminalRenderer]:
+ * - Ships ONLY one lightweight base asset (`fonts/JetBrainsMono-Regular.ttf`, ~267 KB, 1.32em line height)
  * - Uses Android 10+ [Typeface.CustomFallbackBuilder] to bind read-only `/system/fonts/NotoSansCJK-Regular.ttc`
  *   (`ttcIndex = 2`, Simplified Chinese) and system symbol fonts so third-party HyperOS/MIUI system theme fonts
- *   cannot hijack or horizontally squish terminal glyphs.
+ *   cannot hijack terminal glyph rendering.
  * - Downloads open-source & phone-vendor fonts on demand into `filesDir/terminal-fonts/` (never bundled in APK).
  * - Supports importing any local `.ttf` / `.otf` / `.ttc` font file via Android SAF.
  */
@@ -63,26 +63,15 @@ object TerminalFontManager {
 
     const val ID_BUILTIN_DEFAULT = "builtin_default"
     const val ID_CUSTOM_LOCAL = "custom_local"
-    const val BUILTIN_FONT_ASSET = "fonts/UbuntuMono-Regular.ttf"
+    const val BUILTIN_FONT_ASSET = "fonts/JetBrainsMono-Regular.ttf"
 
     val PRESETS: List<TerminalFontSpec> = listOf(
         TerminalFontSpec(
             id = ID_BUILTIN_DEFAULT,
-            displayName = "默认终端字体 (Ubuntu Mono 1:2)",
-            subtitle = "0.50em 严格 1:2 比例 + 显式绑定原版 NotoSansCJK，免疫系统主题字体压扁",
+            displayName = "默认终端字体 (JetBrains Mono)",
+            subtitle = "1.32em 舒适行高 + 1:1 居中防拉扁渲染 + 显式绑定原版 NotoSansCJK",
             category = TerminalFontCategory.BUILTIN,
             approximateSizeLabel = "已内置",
-        ),
-        TerminalFontSpec(
-            id = "jetbrains_mono",
-            displayName = "JetBrains Mono",
-            subtitle = "高字高清晰编程等宽字体（自动搭配原版 NotoSansCJK 回退）",
-            category = TerminalFontCategory.OPEN_SOURCE,
-            downloadUrls = listOf(
-                "https://cdn.jsdelivr.net/gh/JetBrains/JetBrainsMono@v2.304/fonts/ttf/JetBrainsMono-Regular.ttf",
-                "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/master/fonts/ttf/JetBrainsMono-Regular.ttf",
-            ),
-            approximateSizeLabel = "270 KB",
         ),
         TerminalFontSpec(
             id = "fira_code",
@@ -119,17 +108,6 @@ object TerminalFontManager {
             approximateSizeLabel = "1.8 MB",
         ),
         TerminalFontSpec(
-            id = "inconsolata",
-            displayName = "Inconsolata (1:2 紧凑)",
-            subtitle = "0.50em 纤细紧凑 1:2 终端字体，单屏显示列数更多",
-            category = TerminalFontCategory.OPEN_SOURCE,
-            downloadUrls = listOf(
-                "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/inconsolata/Inconsolata%5Bwdth%2Cwght%5D.ttf",
-                "https://raw.githubusercontent.com/google/fonts/main/ofl/inconsolata/Inconsolata%5Bwdth%2Cwght%5D.ttf",
-            ),
-            approximateSizeLabel = "340 KB",
-        ),
-        TerminalFontSpec(
             id = "source_code_pro",
             displayName = "Source Code Pro",
             subtitle = "Adobe 开源经典编程等宽字体",
@@ -139,6 +117,28 @@ object TerminalFontManager {
                 "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcecodepro/SourceCodePro%5Bwght%5D.ttf",
             ),
             approximateSizeLabel = "210 KB",
+        ),
+        TerminalFontSpec(
+            id = "ubuntu_mono",
+            displayName = "Ubuntu Mono (紧凑窄宽)",
+            subtitle = "0.50em 窄列宽等宽字体，单行可容纳更多列（已自动补足舒适行高）",
+            category = TerminalFontCategory.OPEN_SOURCE,
+            downloadUrls = listOf(
+                "https://cdn.jsdelivr.net/gh/google/fonts@main/ufl/ubuntumono/UbuntuMono-Regular.ttf",
+                "https://raw.githubusercontent.com/google/fonts/main/ufl/ubuntumono/UbuntuMono-Regular.ttf",
+            ),
+            approximateSizeLabel = "200 KB",
+        ),
+        TerminalFontSpec(
+            id = "inconsolata",
+            displayName = "Inconsolata (紧凑)",
+            subtitle = "0.50em 纤细紧凑终端字体，单屏显示列数更多",
+            category = TerminalFontCategory.OPEN_SOURCE,
+            downloadUrls = listOf(
+                "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/inconsolata/Inconsolata%5Bwdth%2Cwght%5D.ttf",
+                "https://raw.githubusercontent.com/google/fonts/main/ofl/inconsolata/Inconsolata%5Bwdth%2Cwght%5D.ttf",
+            ),
+            approximateSizeLabel = "340 KB",
         ),
         TerminalFontSpec(
             id = "iosevka_term_nf",
