@@ -16,6 +16,12 @@ enum class StartupTab(val displayName: String) {
 }
 
 @Serializable
+enum class UpdateChannel(val displayName: String) {
+    STABLE("正式版"),
+    BETA("测试版"),
+}
+
+@Serializable
 enum class TerminalColorScheme(val displayName: String) {
     HYPEROS_DARK("HyperOS Dark"),
     HYPEROS_LIGHT("HyperOS Light"),
@@ -36,6 +42,8 @@ data class TerminalAppearance(
     val touchScrollSpeed: Float = 1.0f,
     val showExtraKeys: Boolean = true,
     val vibrateOnKey: Boolean = false,
+    val fontId: String = "builtin_default",
+    val customFontName: String = "",
 )
 
 @Serializable
@@ -46,6 +54,21 @@ data class ProxyConfig(
     val socksProxy: String = "",
     val noProxy: String = "localhost,127.0.0.1,::1",
 )
+
+/**
+ * Shared directory mounted across all containers so multiple isolated PRoot instances
+ * (and AI agents running inside them) can exchange files via a self-descriptive path.
+ */
+@Serializable
+data class CrossContainerShareConfig(
+    val enabled: Boolean = true,
+    val guestPath: String = DEFAULT_GUEST_PATH,
+) {
+    companion object {
+        const val MOUNT_ID = "cross-container-shared"
+        const val DEFAULT_GUEST_PATH = "/root/containers-shared"
+    }
+}
 
 @Serializable
 data class AppSettings(
@@ -66,4 +89,16 @@ data class AppSettings(
     val terminalAppearance: TerminalAppearance = TerminalAppearance(),
     val startupTab: StartupTab = StartupTab.TERMINAL,
     val autoLaunchAgyOnTerminalStart: Boolean = true,
-)
+    val agyLaunchArgs: String = "",
+    val crossContainerShare: CrossContainerShareConfig = CrossContainerShareConfig(),
+    val updateChannel: UpdateChannel? = null,
+    val autoCheckUpdateOnStart: Boolean = true,
+    val ignoredUpdateTag: String = "",
+) {
+    fun effectiveUpdateChannel(currentVersionName: String): UpdateChannel =
+        updateChannel ?: if (currentVersionName.contains('-')) {
+            UpdateChannel.BETA
+        } else {
+            UpdateChannel.STABLE
+        }
+}

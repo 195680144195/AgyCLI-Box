@@ -2,8 +2,13 @@ package com.msls1441.agyclibox.engine
 
 import android.content.Context
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
+import com.msls1441.agyclibox.model.MountBinding
 import com.msls1441.agyclibox.model.ProxyConfig
 import java.io.File
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
 
 /**
  * Pure paths configuration required by [ProotCommandBuilder] to assemble a PRoot invocation.
@@ -33,8 +38,76 @@ data class ProotLaunchSpec(
 object ProotCommandBuilder {
 
     const val DEFAULT_PATH =
-        "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        "/root/.local/bin:/root/.claude/local:/root/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     const val GUEST_BROWSER_SHIM = "/usr/local/bin/agycli-open-url"
+
+    /**
+     * Formats a JVM [TimeZone] into a POSIX `TZ` specification (with inverted sign relative to
+     * ISO-8601 UTC offsets, e.g. UTC+8 -> `UTC-8`, UTC-5 -> `UTC+5`, UTC+5:30 -> `UTC-5:30`)
+     * so containers without `/usr/share/zoneinfo` still display the phone's local time accurately.
+     */
+    fun formatPosixTimezone(
+        timeZone: TimeZone,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val offsetMs = timeZone.getOffset(nowMs)
+        if (offsetMs == 0) return "UTC0"
+        val totalMinutes = offsetMs / 60_000
+        val sign = if (totalMinutes > 0) "-" else "+"
+        val absMinutes = abs(totalMinutes)
+        val hours = absMinutes / 60
+        val mins = absMinutes % 60
+        return if (mins == 0) {
+            "UTC$sign$hours"
+        } else {
+            String.format(Locale.US, "UTC%s%d:%02d", sign, hours, mins)
+        }
+    }
+
+    /**
+     * Resolves the guest `TZ` environment value from the Android device's active timezone:
+     * prefers the IANA zone ID when `rootfs/usr/share/zoneinfo/<id>` exists, falling back to
+     * a POSIX `TZ` string otherwise.
+     */
+    fun resolveGuestTimezoneEnv(
+        rootfsDir: File?,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val tzId = timeZone.id?.trim().orEmpty()
+        if (tzId.isNotEmpty() && !tzId.contains("..") && rootfsDir != null) {
+            val zoneFile = File(rootfsDir, "usr/share/zoneinfo/$tzId")
+            if (zoneFile.exists() && zoneFile.isFile) {
+                return tzId
+            }
+        }
+        return formatPosixTimezone(timeZone, nowMs)
+    }
+
+    fun buildCrossContainerSharedMount(
+        filesDir: File,
+        shareConfig: CrossContainerShareConfig,
+        ensureHostDir: Boolean = false,
+    ): MountBinding? {
+        if (!shareConfig.enabled) return null
+        val guest = shareConfig.guestPath.trim().ifEmpty { CrossContainerShareConfig.DEFAULT_GUEST_PATH }
+        if (!guest.startsWith("/") || guest == "/" || guest.split('/').any { it == ".." }) {
+            return null
+        }
+        val hostDir = ContainerPaths.sharedContainersDir(filesDir)
+        if (ensureHostDir) {
+            hostDir.mkdirs()
+        }
+        return MountBinding(
+            id = CrossContainerShareConfig.MOUNT_ID,
+            hostPath = hostDir.absolutePath,
+            guestPath = guest,
+            label = "多容器互通共享目录",
+            enabled = true,
+            readOnly = false,
+            isDefault = false,
+        )
+    }
 
     val FAKE_PROC_STAT_CONTENT: String = """
         cpu  1000 0 500 8500 0 0 0 0 0 0
@@ -54,6 +127,7 @@ object ProotCommandBuilder {
         paths: ProotPathsConfig,
         proxyConfig: ProxyConfig = ProxyConfig(),
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): Map<String, String> {
         val env = LinkedHashMap<String, String>()
         env["PROOT_TMP_DIR"] = paths.tmpDirPath
@@ -73,6 +147,8 @@ object ProotCommandBuilder {
         env["TERM"] = "xterm-256color"
         env["PATH"] = DEFAULT_PATH
         env["BROWSER"] = GUEST_BROWSER_SHIM
+        val rootfsFile = paths.rootfsPath.trim().takeIf { it.isNotEmpty() }?.let(::File)
+        env["TZ"] = resolveGuestTimezoneEnv(rootfsFile)
 
         val nonBlankLibs = paths.ldLibraryPaths.filter { it.isNotBlank() }
         if (nonBlankLibs.isNotEmpty()) {
@@ -102,6 +178,12 @@ object ProotCommandBuilder {
             }
         }
 
+        extraMounts.firstOrNull {
+            it.id == CrossContainerShareConfig.MOUNT_ID && it.enabled && it.guestPath.isNotBlank()
+        }?.let { shared ->
+            env["AGYCLI_SHARED_DIR"] = shared.guestPath.trim()
+        }
+
         env.putAll(container.envVars)
         env.putAll(extraEnv)
         return env
@@ -112,6 +194,7 @@ object ProotCommandBuilder {
         paths: ProotPathsConfig,
         guestCommand: List<String> = listOf("/bin/bash", "--login"),
         guestWorkingDir: String = "/root",
+        extraMounts: List<MountBinding> = emptyList(),
     ): List<String> {
         val args = mutableListOf(
             paths.prootBinaryPath,
@@ -150,7 +233,7 @@ object ProotCommandBuilder {
         }
 
         val seenGuestPaths = HashSet<String>()
-        for (mount in container.mounts) {
+        for (mount in container.mounts + extraMounts) {
             if (!mount.enabled) continue
             val host = mount.hostPath.trim()
             val guest = mount.guestPath.trim()
@@ -172,10 +255,11 @@ object ProotCommandBuilder {
         guestCommand: List<String> = listOf("/bin/bash", "--login"),
         guestWorkingDir: String = "/root",
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): ProotLaunchSpec {
         return ProotLaunchSpec(
-            command = buildCommand(container, paths, guestCommand, guestWorkingDir),
-            environment = buildEnvironment(container, paths, proxyConfig, extraEnv),
+            command = buildCommand(container, paths, guestCommand, guestWorkingDir, extraMounts),
+            environment = buildEnvironment(container, paths, proxyConfig, extraEnv, extraMounts),
             workingDirectory = guestWorkingDir,
         )
     }
@@ -187,6 +271,7 @@ object ProotCommandBuilder {
         scriptArgs: List<String> = emptyList(),
         proxyConfig: ProxyConfig = ProxyConfig(),
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): ProotLaunchSpec {
         val cmd = listOf("/bin/bash", scriptPathInGuest) + scriptArgs
         return buildShellLaunch(
@@ -196,6 +281,7 @@ object ProotCommandBuilder {
             guestCommand = cmd,
             guestWorkingDir = "/root",
             extraEnv = extraEnv,
+            extraMounts = extraMounts,
         )
     }
 
@@ -210,6 +296,7 @@ object ProotCommandBuilder {
         guestCommand: List<String> = listOf("/bin/bash", "--login"),
         guestWorkingDir: String = "/root",
         extraEnv: Map<String, String> = emptyMap(),
+        extraMounts: List<MountBinding> = emptyList(),
     ): ProotLaunchSpec {
         val paths = ProotBinaryResolver.preparePathsConfig(context, container)
         return buildShellLaunch(
@@ -219,6 +306,7 @@ object ProotCommandBuilder {
             guestCommand = guestCommand,
             guestWorkingDir = guestWorkingDir,
             extraEnv = extraEnv,
+            extraMounts = extraMounts,
         )
     }
 }

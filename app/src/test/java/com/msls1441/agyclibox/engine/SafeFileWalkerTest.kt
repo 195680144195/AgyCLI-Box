@@ -1,6 +1,7 @@
 package com.msls1441.agyclibox.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -72,5 +73,27 @@ class SafeFileWalkerTest {
         assertTrue(Files.isSymbolicLink(File(dst, "usr/bin/loop").toPath()))
         assertEquals(Paths.get("."), Files.readSymbolicLink(File(dst, "usr/bin/loop").toPath()))
         assertTrue(Files.isSymbolicLink(File(dst, "broken").toPath()))
+    }
+
+    @Test
+    fun `deleteTreeSafely removes circular symlinks and read-only dirs without touching external symlink targets`() {
+        val externalDir = tempFolder.newFolder("external-host-data")
+        val externalFile = File(externalDir, "important.txt").apply { writeText("do not delete") }
+
+        val target = tempFolder.newFolder("container-to-delete")
+        val roDir = File(target, "go/pkg/mod").apply { mkdirs() }
+        File(roDir, "mod.txt").writeText("readonly")
+        // Circular symlink + symlink pointing outside into externalDir
+        Files.createSymbolicLink(File(target, "loop").toPath(), Paths.get("."))
+        Files.createSymbolicLink(File(target, "host-link").toPath(), externalDir.toPath())
+        roDir.setWritable(false, false)
+
+        val deleted = SafeFileWalker.deleteTreeSafely(target)
+        assertTrue(deleted)
+        assertFalse(target.exists())
+        // External host directory and file must remain completely untouched
+        assertTrue(externalDir.exists())
+        assertTrue(externalFile.exists())
+        assertEquals("do not delete", externalFile.readText())
     }
 }

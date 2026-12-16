@@ -3,11 +3,19 @@ package com.msls1441.agyclibox.engine
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.MirrorSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class MirrorConfigGeneratorTest {
+
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
 
     @Test
     fun `generateDeb822UbuntuSources formats noble suites and mirror uri`() {
@@ -113,5 +121,58 @@ class MirrorConfigGeneratorTest {
                 html = html,
             ),
         )
+    }
+
+    @Test
+    fun `stripDuplicateUbuntuSourcesFromLegacyList removes ubuntu noble duplicates and keeps third-party repos`() {
+        val legacyWithOnlyUbuntu = """
+            deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ noble main restricted universe multiverse
+            deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ noble-updates main restricted universe multiverse
+            deb http://ports.ubuntu.com/ubuntu-ports/ noble-security main restricted universe multiverse
+        """.trimIndent()
+
+        val cleanedEmpty = MirrorConfigGenerator.stripDuplicateUbuntuSourcesFromLegacyList(
+            existingContent = legacyWithOnlyUbuntu,
+            mirrorUrl = MirrorSource.TUNA.aptBaseUrl,
+        )
+        assertEquals(MirrorConfigGenerator.LEGACY_SOURCES_PLACEHOLDER, cleanedEmpty)
+        assertFalse(cleanedEmpty.contains("deb "))
+
+        val mixedWithThirdParty = """
+            deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ noble main restricted universe multiverse
+            deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable
+            deb https://deb.nodesource.com/node_22.x nodistro main
+        """.trimIndent()
+
+        val cleanedMixed = MirrorConfigGenerator.stripDuplicateUbuntuSourcesFromLegacyList(
+            existingContent = mixedWithThirdParty,
+            mirrorUrl = MirrorSource.TUNA.aptBaseUrl,
+        )
+        assertFalse(cleanedMixed.contains("mirrors.tuna.tsinghua.edu.cn"))
+        assertTrue(cleanedMixed.contains("https://download.docker.com/linux/ubuntu noble stable"))
+        assertTrue(cleanedMixed.contains("https://deb.nodesource.com/node_22.x nodistro main"))
+    }
+
+    @Test
+    fun `MirrorSyncManager writeAptSourcesFiles writes deb822 only and deduplicates sources list`() {
+        val rootfs = tempFolder.newFolder("rootfs-apt")
+        val legacy = File(rootfs, "etc/apt/sources.list").apply {
+            parentFile!!.mkdirs()
+            writeText(
+                MirrorConfigGenerator.generateLegacySourcesList(MirrorSource.TUNA.aptBaseUrl) +
+                    "\ndeb [signed-by=/etc/apt/keyrings/custom.gpg] https://pkg.example.com/apt noble main\n",
+            )
+        }
+
+        MirrorSyncManager.writeAptSourcesFiles(rootfs, MirrorSource.USTC.aptBaseUrl)
+
+        val deb822 = File(rootfs, "etc/apt/sources.list.d/ubuntu.sources").readText()
+        assertTrue(deb822.contains("URIs: https://mirrors.ustc.edu.cn/ubuntu-ports/"))
+        assertTrue(deb822.contains("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"))
+
+        val updatedLegacy = legacy.readText()
+        assertFalse(updatedLegacy.contains("mirrors.tuna.tsinghua.edu.cn"))
+        assertFalse(updatedLegacy.contains("mirrors.ustc.edu.cn"))
+        assertTrue(updatedLegacy.contains("https://pkg.example.com/apt noble main"))
     }
 }

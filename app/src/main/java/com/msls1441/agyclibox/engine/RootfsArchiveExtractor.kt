@@ -96,6 +96,10 @@ object RootfsArchiveExtractor {
                     val outFile = resolveSafeTarget(targetDir, canonicalRoot, relPath)
                     when {
                         entry.isDirectory -> {
+                            val outPath = outFile.toPath()
+                            if (Files.isSymbolicLink(outPath)) {
+                                Files.deleteIfExists(outPath)
+                            }
                             outFile.mkdirs()
                             deferredDirModes += outFile to entry.mode
                             entries++
@@ -144,11 +148,15 @@ object RootfsArchiveExtractor {
         }
 
         for ((linkFile, targetFile) in deferredHardLinks) {
-            if (!targetFile.exists()) continue
+            val targetPath = targetFile.toPath().toAbsolutePath().normalize()
+            if (!targetPath.startsWith(canonicalRoot)) {
+                throw SecurityException("Blocked hardlink escape target: $targetPath")
+            }
+            if (Files.isSymbolicLink(targetPath) || !Files.isRegularFile(targetPath)) continue
             linkFile.parentFile?.mkdirs()
             Files.deleteIfExists(linkFile.toPath())
             runCatching {
-                Files.createLink(linkFile.toPath(), targetFile.toPath())
+                Files.createLink(linkFile.toPath(), targetPath)
             }.onFailure {
                 targetFile.copyTo(linkFile, overwrite = true)
             }
@@ -156,7 +164,10 @@ object RootfsArchiveExtractor {
 
         // Apply directory permissions deepest-first so read-only dirs don't block child creation.
         for ((dir, mode) in deferredDirModes.asReversed()) {
-            applyMode(dir, mode)
+            val dirPath = dir.toPath()
+            if (!Files.isSymbolicLink(dirPath) && dir.isDirectory) {
+                applyMode(dir, mode)
+            }
         }
 
         onProgress?.invoke(entries, totalBytes)
@@ -179,9 +190,17 @@ object RootfsArchiveExtractor {
                 if (relPath != null) {
                     val outFile = resolveSafeTarget(targetDir, canonicalRoot, relPath)
                     if (entry.isDirectory) {
+                        val outPath = outFile.toPath()
+                        if (Files.isSymbolicLink(outPath)) {
+                            Files.deleteIfExists(outPath)
+                        }
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
+                        val outPath = outFile.toPath()
+                        if (Files.isSymbolicLink(outPath) || outFile.exists()) {
+                            Files.deleteIfExists(outPath)
+                        }
                         FileOutputStream(outFile).use { fos ->
                             while (true) {
                                 val read = zip.read(buffer)
@@ -220,34 +239,60 @@ object RootfsArchiveExtractor {
     }
 
     private fun resolveSafeTarget(targetDir: File, canonicalRoot: Path, relPath: String): File {
-        val segments = relPath.split('/').filter { it.isNotEmpty() }
+        val pending = ArrayDeque<String>()
+        relPath.split('/').filter { it.isNotEmpty() && it != "." }.forEach { pending.addLast(it) }
+        if (pending.isEmpty()) {
+            throw SecurityException("Blocked empty archive path: $relPath")
+        }
+
         var current = canonicalRoot
-        for (i in 0 until segments.size - 1) {
-            val seg = segments[i]
+        var symlinkHops = 0
+        val maxSymlinkHops = 40
+
+        while (pending.size > 1) {
+            val seg = pending.removeFirst()
+            if (seg == "..") {
+                val parent = current.parent
+                if (current == canonicalRoot || parent == null || !parent.startsWith(canonicalRoot)) {
+                    throw SecurityException("Blocked path traversal entry: $relPath")
+                }
+                current = parent
+                continue
+            }
             val next = current.resolve(seg).normalize()
             if (!next.startsWith(canonicalRoot)) {
                 throw SecurityException("Blocked path traversal entry: $relPath")
             }
             if (Files.isSymbolicLink(next)) {
+                symlinkHops++
+                if (symlinkHops > maxSymlinkHops) {
+                    throw SecurityException("Blocked cyclic symlink chain for: $relPath")
+                }
                 val linkTarget = Files.readSymbolicLink(next)
-                val resolved = if (linkTarget.isAbsolute) {
+                val targetStr = linkTarget.toString()
+                val targetSegments = targetStr.split('/').filter { it.isNotEmpty() && it != "." }
+                if (linkTarget.isAbsolute) {
                     // Chroot-style resolution: treat absolute symlinks (e.g. /var/run -> /run)
-                    // as relative to targetDir rather than the Android host filesystem.
-                    val relLink = linkTarget.toString().trimStart('/')
-                    canonicalRoot.resolve(relLink).normalize()
-                } else {
-                    next.parent.resolve(linkTarget).normalize()
+                    // as relative to canonicalRoot rather than the Android host filesystem.
+                    current = canonicalRoot
                 }
-                if (!resolved.startsWith(canonicalRoot)) {
-                    throw SecurityException("Blocked symlink escape for: $relPath")
+                // Prepend target segments in reverse order so every hop & intermediate symlink is validated.
+                for (i in targetSegments.lastIndex downTo 0) {
+                    pending.addFirst(targetSegments[i])
                 }
-                Files.createDirectories(resolved)
-                current = resolved
             } else {
+                if (!Files.exists(next)) {
+                    Files.createDirectories(next)
+                }
                 current = next
             }
         }
-        val finalTarget = current.resolve(segments.last()).normalize()
+
+        val lastSeg = pending.removeFirst()
+        if (lastSeg == "..") {
+            throw SecurityException("Blocked path traversal entry: $relPath")
+        }
+        val finalTarget = current.resolve(lastSeg).normalize()
         if (!finalTarget.startsWith(canonicalRoot)) {
             throw SecurityException("Blocked path traversal entry: $relPath")
         }

@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /**
@@ -51,9 +52,10 @@ object PermissionHelpers {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED &&
+                NotificationManagerCompat.from(context).areNotificationsEnabled()
         } else {
-            true
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
         }
     }
 
@@ -165,6 +167,10 @@ object PermissionHelpers {
      */
     fun resolveTreeUriToHostPath(uri: Uri): String? {
         return runCatching {
+            val authority = uri.authority
+            if (!authority.equals("com.android.externalstorage.documents", ignoreCase = true)) {
+                return@runCatching null
+            }
             val docId = DocumentsContract.getTreeDocumentId(uri)
             val parts = docId.split(":", limit = 2)
             if (parts.size == 2) {
@@ -173,6 +179,9 @@ object PermissionHelpers {
                 when {
                     volume.equals("primary", ignoreCase = true) -> {
                         if (relative.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$relative"
+                    }
+                    volume.equals("home", ignoreCase = true) -> {
+                        if (relative.isEmpty()) "/storage/emulated/0/Documents" else "/storage/emulated/0/Documents/$relative"
                     }
                     volume.isNotEmpty() -> {
                         if (relative.isEmpty()) "/storage/$volume" else "/storage/$volume/$relative"

@@ -19,8 +19,8 @@ android {
         applicationId = "com.msls1441.agyclibox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0.14"
+        versionCode = 25
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -106,7 +106,7 @@ dependencies {
     implementation(libs.miuix.squircle)
     implementation(libs.miuix.glass)
 
-    implementation(libs.termux.terminal.view)
+    implementation(libs.termux.terminal.emulator)
 
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)

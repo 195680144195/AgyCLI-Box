@@ -8,16 +8,6 @@ enum class TouchScrollMode {
     WHEEL_LOCK,
 }
 
-/**
- * Keyboard input mode for the terminal screen:
- * - [DIRECT]: Direct key/char forwarding into PTY (ideal for English CLI, TUI shortcuts, Ctrl/Alt).
- * - [IME]: Enables the HyperOS 1-line IME text composer bar for full Chinese / multi-word IME input.
- */
-enum class TerminalInputMode(val label: String) {
-    DIRECT("直输"),
-    IME("输入法"),
-}
-
 enum class ExtraKeyId(
     val label: String,
     val contentDescription: String,
@@ -27,6 +17,7 @@ enum class ExtraKeyId(
     TAB("TAB", "Tab"),
     CTRL("CTRL", "Control", isStickyModifier = true),
     ALT("ALT", "Alt", isStickyModifier = true),
+    SHIFT("SHIFT", "Shift", isStickyModifier = true),
     LEFT("←", "Left Arrow"),
     DOWN("↓", "Down Arrow"),
     UP("↑", "Up Arrow"),
@@ -35,13 +26,16 @@ enum class ExtraKeyId(
     MINUS("-", "Minus"),
     PGUP("PgUp", "Page Up"),
     PGDN("PgDn", "Page Down"),
+    HOME("HOME", "Home"),
+    END("END", "End"),
     SCROLL_LOCK("滚动", "Touch Scroll Lock"),
     AGY_QUICK("agy", "Launch Antigravity CLI"),
-    URLS("URL", "Open Detected URLs"),
+    ATTACH_FILE("文件", "Attach File or Image"),
     PASTE("粘贴", "Paste Clipboard"),
     ENTER("回车", "Enter"),
-    INPUT_MODE("直输", "Toggle Direct / IME Input"),
     EXPAND("展开", "Expand Extra Keys"),
+    HIDE_KEYS("隐藏", "Hide Extra Keys"),
+    EXIT_FULLSCREEN("退出", "Exit Fullscreen"),
 
     // Expanded common programming / shell symbols & shortcuts (16 keys)
     TILDE("~", "Tilde"),
@@ -70,6 +64,33 @@ object TerminalKeySequences {
     const val QUICK_AGY_COMMAND = "agy\r"
 
     /**
+     * Builds the PTY command sent to bash when launching any CLI agent, normalizing custom flags:
+     * strips newlines/CR (preventing accidental multi-command injection) and strips a redundant
+     * leading command token if the user typed the full command (e.g. `codex --no-daemon`).
+     */
+    fun buildAgentLaunchCommand(command: String, rawArgs: String?): String {
+        val bin = command.trim().ifEmpty { "agy" }
+        val singleLine = rawArgs
+            .orEmpty()
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .trim()
+        val stripped = when {
+            singleLine.equals(bin, ignoreCase = true) -> ""
+            singleLine.startsWith("$bin ", ignoreCase = true) ||
+                singleLine.startsWith("$bin\t", ignoreCase = true) -> singleLine.substring(bin.length).trim()
+            else -> singleLine
+        }
+        return if (stripped.isEmpty()) "$bin\r" else "$bin $stripped\r"
+    }
+
+    /**
+     * Builds the PTY command sent to bash when launching `agy`.
+     */
+    fun buildAgyLaunchCommand(rawArgs: String?): String =
+        buildAgentLaunchCommand("agy", rawArgs)
+
+    /**
      * Primary 2x9 HyperOS extra-keys layout with inverted-T arrows (`UP` at index 4 directly above `DOWN`).
      */
     val EXTRA_KEYS_ROW_1 = listOf(
@@ -80,19 +101,60 @@ object TerminalKeySequences {
         ExtraKeyId.UP,
         ExtraKeyId.MINUS,
         ExtraKeyId.PASTE,
-        ExtraKeyId.URLS,
+        ExtraKeyId.SCROLL_LOCK,
         ExtraKeyId.EXPAND,
     )
 
     val EXTRA_KEYS_ROW_2 = listOf(
         ExtraKeyId.ALT,
-        ExtraKeyId.SCROLL_LOCK,
+        ExtraKeyId.SHIFT,
         ExtraKeyId.PGUP,
         ExtraKeyId.LEFT,
         ExtraKeyId.DOWN,
         ExtraKeyId.RIGHT,
         ExtraKeyId.PGDN,
-        ExtraKeyId.INPUT_MODE,
+        ExtraKeyId.ATTACH_FILE,
+        ExtraKeyId.ENTER,
+    )
+
+    /**
+     * Fullscreen 3x9 layout embedding Hide/Exit controls directly inside the extra-keys bar
+     * (no floating corner pill) plus extra high-frequency developer keys (`HOME`, `END`, `^C`, `^D`,
+     * `~`, `|`, `_`) while preserving inverted-T arrows (`UP` at index 4 above `DOWN`).
+     */
+    val EXTRA_KEYS_FULLSCREEN_ROW_1 = listOf(
+        ExtraKeyId.ESC,
+        ExtraKeyId.TAB,
+        ExtraKeyId.CTRL,
+        ExtraKeyId.HOME,
+        ExtraKeyId.END,
+        ExtraKeyId.CTRL_C,
+        ExtraKeyId.CTRL_D,
+        ExtraKeyId.HIDE_KEYS,
+        ExtraKeyId.EXIT_FULLSCREEN,
+    )
+
+    val EXTRA_KEYS_FULLSCREEN_ROW_2 = listOf(
+        ExtraKeyId.ALT,
+        ExtraKeyId.TILDE,
+        ExtraKeyId.PIPE,
+        ExtraKeyId.SLASH,
+        ExtraKeyId.UP,
+        ExtraKeyId.MINUS,
+        ExtraKeyId.PASTE,
+        ExtraKeyId.SCROLL_LOCK,
+        ExtraKeyId.EXPAND,
+    )
+
+    val EXTRA_KEYS_FULLSCREEN_ROW_3 = listOf(
+        ExtraKeyId.SHIFT,
+        ExtraKeyId.UNDERSCORE,
+        ExtraKeyId.PGUP,
+        ExtraKeyId.LEFT,
+        ExtraKeyId.DOWN,
+        ExtraKeyId.RIGHT,
+        ExtraKeyId.PGDN,
+        ExtraKeyId.ATTACH_FILE,
         ExtraKeyId.ENTER,
     )
 
@@ -122,50 +184,57 @@ object TerminalKeySequences {
     )
 
     /**
-     * Resolves the byte/UTF-8 sequence for a non-modifier extra key, taking [ctrlActive] and
-     * [altActive] into account. Returns null for UI-only keys.
+     * Resolves the byte/UTF-8 sequence for a non-modifier extra key, taking [ctrlActive],
+     * [altActive], [shiftActive], and terminal DECCKM [applicationCursorKeys] mode into account.
+     * Returns null for UI-only keys.
      */
     fun resolveSequence(
         keyId: ExtraKeyId,
         ctrlActive: Boolean = false,
         altActive: Boolean = false,
+        shiftActive: Boolean = false,
+        applicationCursorKeys: Boolean = false,
     ): String? {
         val base = when (keyId) {
             ExtraKeyId.ESC -> "\u001B"
-            ExtraKeyId.TAB -> "\t"
+            ExtraKeyId.TAB -> if (shiftActive && !ctrlActive) "\u001B[Z" else "\t"
             ExtraKeyId.ENTER -> "\r"
-            ExtraKeyId.LEFT -> modifierArrow('D', ctrlActive, altActive)
-            ExtraKeyId.DOWN -> modifierArrow('B', ctrlActive, altActive)
-            ExtraKeyId.UP -> modifierArrow('A', ctrlActive, altActive)
-            ExtraKeyId.RIGHT -> modifierArrow('C', ctrlActive, altActive)
-            ExtraKeyId.SLASH -> return applyModifiersToChar('/', ctrlActive, altActive)
-            ExtraKeyId.MINUS -> return applyModifiersToChar('-', ctrlActive, altActive)
-            ExtraKeyId.PGUP -> modifierTilde(5, ctrlActive, altActive)
-            ExtraKeyId.PGDN -> modifierTilde(6, ctrlActive, altActive)
+            ExtraKeyId.LEFT -> modifierArrow('D', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.DOWN -> modifierArrow('B', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.UP -> modifierArrow('A', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.RIGHT -> modifierArrow('C', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.HOME -> modifierArrow('H', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.END -> modifierArrow('F', ctrlActive, altActive, shiftActive, applicationCursorKeys)
+            ExtraKeyId.SLASH -> return applyModifiersToChar('/', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.MINUS -> return applyModifiersToChar('-', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.PGUP -> modifierTilde(5, ctrlActive, altActive, shiftActive)
+            ExtraKeyId.PGDN -> modifierTilde(6, ctrlActive, altActive, shiftActive)
             ExtraKeyId.AGY_QUICK -> QUICK_AGY_COMMAND
-            ExtraKeyId.TILDE -> return applyModifiersToChar('~', ctrlActive, altActive)
-            ExtraKeyId.PIPE -> return applyModifiersToChar('|', ctrlActive, altActive)
-            ExtraKeyId.BACKSLASH -> return applyModifiersToChar('\\', ctrlActive, altActive)
-            ExtraKeyId.UNDERSCORE -> return applyModifiersToChar('_', ctrlActive, altActive)
-            ExtraKeyId.COLON -> return applyModifiersToChar(':', ctrlActive, altActive)
-            ExtraKeyId.DQUOTE -> return applyModifiersToChar('"', ctrlActive, altActive)
-            ExtraKeyId.SQUOTE -> return applyModifiersToChar('\'', ctrlActive, altActive)
-            ExtraKeyId.EQUALS -> return applyModifiersToChar('=', ctrlActive, altActive)
-            ExtraKeyId.LPAREN -> return applyModifiersToChar('(', ctrlActive, altActive)
-            ExtraKeyId.RPAREN -> return applyModifiersToChar(')', ctrlActive, altActive)
-            ExtraKeyId.LBRACKET -> return applyModifiersToChar('[', ctrlActive, altActive)
-            ExtraKeyId.RBRACKET -> return applyModifiersToChar(']', ctrlActive, altActive)
-            ExtraKeyId.LBRACE -> return applyModifiersToChar('{', ctrlActive, altActive)
-            ExtraKeyId.RBRACE -> return applyModifiersToChar('}', ctrlActive, altActive)
+            ExtraKeyId.TILDE -> return applyModifiersToChar('~', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.PIPE -> return applyModifiersToChar('|', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.BACKSLASH -> return applyModifiersToChar('\\', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.UNDERSCORE -> return applyModifiersToChar('_', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.COLON -> return applyModifiersToChar(':', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.DQUOTE -> return applyModifiersToChar('"', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.SQUOTE -> return applyModifiersToChar('\'', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.EQUALS -> return applyModifiersToChar('=', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.LPAREN -> return applyModifiersToChar('(', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.RPAREN -> return applyModifiersToChar(')', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.LBRACKET -> return applyModifiersToChar('[', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.RBRACKET -> return applyModifiersToChar(']', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.LBRACE -> return applyModifiersToChar('{', ctrlActive, altActive, shiftActive)
+            ExtraKeyId.RBRACE -> return applyModifiersToChar('}', ctrlActive, altActive, shiftActive)
             ExtraKeyId.CTRL_C -> "\u0003"
             ExtraKeyId.CTRL_D -> "\u0004"
             ExtraKeyId.CTRL,
             ExtraKeyId.ALT,
+            ExtraKeyId.SHIFT,
             ExtraKeyId.SCROLL_LOCK,
-            ExtraKeyId.URLS,
+            ExtraKeyId.ATTACH_FILE,
             ExtraKeyId.PASTE,
-            ExtraKeyId.INPUT_MODE,
             ExtraKeyId.EXPAND,
+            ExtraKeyId.HIDE_KEYS,
+            ExtraKeyId.EXIT_FULLSCREEN,
             -> return null
         }
         return if (altActive && (keyId == ExtraKeyId.TAB || keyId == ExtraKeyId.ENTER)) {
@@ -176,17 +245,61 @@ object TerminalKeySequences {
     }
 
     /**
-     * Encodes a printable character or ASCII symbol with optional Ctrl / Alt modifiers.
+     * Quotes a POSIX path safely for shell/CLI cursor insertion: simple ASCII paths without spaces
+     * or shell metacharacters are emitted verbatim, while anything else is single-quoted.
+     */
+    fun quoteShellPath(path: String): String {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return ""
+        val isSafeUnquoted = trimmed.all { ch ->
+            ch in 'A'..'Z' ||
+                ch in 'a'..'z' ||
+                ch in '0'..'9' ||
+                ch == '.' || ch == '_' || ch == '/' || ch == '@' || ch == ':' || ch == '+' || ch == '-'
+        }
+        return if (isSafeUnquoted) {
+            trimmed
+        } else {
+            "'${trimmed.replace("'", "'\\''")}'"
+        }
+    }
+
+    /**
+     * Formats one or more container paths for direct insertion at the active terminal cursor.
+     */
+    fun formatPathsForTerminal(paths: List<String>): String =
+        paths.mapNotNull { raw ->
+            quoteShellPath(raw).takeIf { it.isNotEmpty() }
+        }.joinToString(" ")
+
+    /**
+     * Encodes a printable character or ASCII symbol with optional Ctrl / Alt / Shift modifiers.
      */
     fun applyModifiersToChar(
         ch: Char,
         ctrlActive: Boolean,
         altActive: Boolean,
+        shiftActive: Boolean = false,
     ): String {
-        val encodedChar: Char = if (ctrlActive) {
+        val shiftedChar = if (shiftActive && !ctrlActive) {
             when (ch) {
-                in 'a'..'z' -> (ch.code - 'a'.code + 1).toChar()
-                in 'A'..'Z' -> (ch.code - 'A'.code + 1).toChar()
+                in 'a'..'z' -> ch.uppercaseChar()
+                '/' -> '?'
+                '-' -> '_'
+                '=' -> '+'
+                '[' -> '{'
+                ']' -> '}'
+                '\\' -> '|'
+                '\'' -> '"'
+                else -> ch
+            }
+        } else {
+            ch
+        }
+        val encodedChar: Char = if (ctrlActive) {
+            when (shiftedChar) {
+                in 'a'..'z' -> (shiftedChar.code - 'a'.code + 1).toChar()
+                in 'A'..'Z' -> (shiftedChar.code - 'A'.code + 1).toChar()
                 '[' -> '\u001B'
                 '\\' -> '\u001C'
                 ']' -> '\u001D'
@@ -194,28 +307,48 @@ object TerminalKeySequences {
                 '/', '_' -> '\u001F'
                 ' ' -> '\u0000'
                 '?' -> '\u007F'
-                else -> ch
+                else -> shiftedChar
             }
         } else {
-            ch
+            shiftedChar
         }
         return if (altActive) "\u001B$encodedChar" else encodedChar.toString()
     }
 
-    private fun modifierParam(ctrlActive: Boolean, altActive: Boolean): Int {
+    private fun modifierParam(
+        ctrlActive: Boolean,
+        altActive: Boolean,
+        shiftActive: Boolean = false,
+    ): Int {
         var mod = 1
+        if (shiftActive) mod += 1
         if (altActive) mod += 2
         if (ctrlActive) mod += 4
         return mod
     }
 
-    private fun modifierArrow(direction: Char, ctrlActive: Boolean, altActive: Boolean): String {
-        val mod = modifierParam(ctrlActive, altActive)
-        return if (mod == 1) "\u001B[$direction" else "\u001B[1;$mod$direction"
+    private fun modifierArrow(
+        direction: Char,
+        ctrlActive: Boolean,
+        altActive: Boolean,
+        shiftActive: Boolean = false,
+        applicationCursorKeys: Boolean = false,
+    ): String {
+        val mod = modifierParam(ctrlActive, altActive, shiftActive)
+        return when {
+            mod != 1 -> "\u001B[1;$mod$direction"
+            applicationCursorKeys -> "\u001BO$direction"
+            else -> "\u001B[$direction"
+        }
     }
 
-    private fun modifierTilde(code: Int, ctrlActive: Boolean, altActive: Boolean): String {
-        val mod = modifierParam(ctrlActive, altActive)
+    private fun modifierTilde(
+        code: Int,
+        ctrlActive: Boolean,
+        altActive: Boolean,
+        shiftActive: Boolean = false,
+    ): String {
+        val mod = modifierParam(ctrlActive, altActive, shiftActive)
         return if (mod == 1) "\u001B[$code~" else "\u001B[$code;$mod~"
     }
 }

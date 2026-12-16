@@ -1,42 +1,52 @@
 package com.msls1441.agyclibox.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
- * Container preinstalled package profile.
+ * Container base environment installation profile (2 streamlined tiers: Minimal & Standard).
+ * Legacy values (`ULTRA_MINIMAL`, `FULL`) are transparently migrated on deserialization.
  */
-@Serializable
+@Serializable(with = InstallProfileSerializer::class)
 enum class InstallProfile(
     val displayName: String,
+    val shortLabel: String,
     val subtitle: String,
-    val scriptAssetName: String,
+    val profileKey: String,
     val defaultPackages: List<String>,
 ) {
-    ULTRA_MINIMAL(
-        displayName = "极简直装 (GitHub 二进制)",
-        subtitle = "仅安装 ca-certificates 与 curl，直接从 GitHub 仓库下载 agy arm64 二进制，体积最小、速度最快",
-        scriptAssetName = "scripts/provision_ultra_minimal.sh",
+    MINIMAL(
+        displayName = "极简安装",
+        shortLabel = "极简",
+        subtitle = "仅安装基础网络、解压与时区组件 (ca-certificates / curl / tar / gzip / tzdata)，体积最小、速度最快",
+        profileKey = "minimal",
         defaultPackages = listOf(
             "ca-certificates",
             "curl",
+            "tar",
+            "gzip",
+            "tzdata",
         ),
     ),
-    MINIMAL(
-        displayName = "精简安装 (Minimal)",
-        subtitle = "包含 Agy CLI 运行依赖、Node.js、Python 3 与 Google Antigravity CLI",
-        scriptAssetName = "scripts/provision_minimal.sh",
+    STANDARD(
+        displayName = "普通安装",
+        shortLabel = "普通",
+        subtitle = "预装 Node.js、npm、Python 3、Git、时区等常用开发与运行依赖，适合完整开发与各类 CLI",
+        profileKey = "standard",
         defaultPackages = listOf(
             "ca-certificates",
             "curl",
             "bash",
-            "coreutils",
-            "grep",
-            "sed",
+            "git",
             "tar",
             "gzip",
             "xz-utils",
-            "libc-bin",
-            "libstdc++6",
+            "tzdata",
             "locales",
             "python3",
             "python3-pip",
@@ -44,28 +54,21 @@ enum class InstallProfile(
             "npm",
         ),
     ),
-    FULL(
-        displayName = "完整安装 (Full)",
-        subtitle = "包含 Agy CLI 及常用开发工具链 (Git/Python/Node/SSH/编译工具)",
-        scriptAssetName = "scripts/provision_full.sh",
-        defaultPackages = listOf(
-            "ca-certificates",
-            "curl",
-            "bash",
-            "git",
-            "openssh-client",
-            "vim",
-            "nano",
-            "python3",
-            "python3-pip",
-            "nodejs",
-            "npm",
-            "tmux",
-            "zsh",
-            "ripgrep",
-            "jq",
-            "htop",
-            "build-essential",
-        ),
-    ),
+}
+
+object InstallProfileSerializer : KSerializer<InstallProfile> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("InstallProfile", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: InstallProfile) {
+        encoder.encodeString(value.name)
+    }
+
+    override fun deserialize(decoder: Decoder): InstallProfile {
+        return when (decoder.decodeString().trim().uppercase()) {
+            "MINIMAL", "ULTRA_MINIMAL" -> InstallProfile.MINIMAL
+            "STANDARD", "FULL" -> InstallProfile.STANDARD
+            else -> InstallProfile.MINIMAL
+        }
+    }
 }

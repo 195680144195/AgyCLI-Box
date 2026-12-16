@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
@@ -83,6 +84,7 @@ class ContainerRepository(
     suspend fun createContainer(
         name: String,
         profile: InstallProfile = InstallProfile.MINIMAL,
+        selectedAgents: List<String> = AgentRegistry.defaultSelection(),
         mirrorSource: MirrorSource = MirrorSource.TUNA,
         customMirrorUrl: String = "",
         mounts: List<MountBinding> = listOf(MountBinding.defaultMount()),
@@ -95,6 +97,7 @@ class ContainerRepository(
             id = sanitizedId,
             name = name.trim().ifEmpty { "Ubuntu 24.04" },
             installProfile = profile,
+            selectedAgents = AgentRegistry.normalizeIds(selectedAgents),
             mirrorSource = mirrorSource,
             customMirrorUrl = customMirrorUrl.trim(),
             mounts = normalizedMounts,
@@ -159,6 +162,83 @@ class ContainerRepository(
     ) {
         mutateContainer(containerId) { c ->
             c.copy(mirrorSource = mirrorSource, customMirrorUrl = customMirrorUrl.trim())
+        }
+    }
+
+    suspend fun renameContainer(containerId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        mutateContainer(containerId) { c ->
+            c.copy(name = trimmed)
+        }
+    }
+
+    suspend fun updateSelectedAgents(containerId: String, agents: Collection<String>) {
+        val normalized = AgentRegistry.normalizeIds(agents)
+        mutateContainer(containerId) { c ->
+            c.copy(selectedAgents = normalized)
+        }
+    }
+
+    suspend fun updateAgyLaunchArgsOverride(containerId: String, rawArgs: String) {
+        val trimmed = rawArgs.trim()
+        mutateContainer(containerId) { c ->
+            val nextArgs = c.agentLaunchArgs.toMutableMap()
+            if (trimmed.isEmpty()) {
+                nextArgs.remove(AgentRegistry.ID_AGY)
+            } else {
+                nextArgs[AgentRegistry.ID_AGY] = trimmed
+            }
+            c.copy(
+                agyLaunchArgsOverride = trimmed,
+                agentLaunchArgs = nextArgs,
+            )
+        }
+    }
+
+    suspend fun updateAgentLaunchConfig(
+        containerId: String,
+        autoLaunchAgentId: String,
+        agentLaunchArgs: Map<String, String>,
+    ) {
+        val cleanedAuto = autoLaunchAgentId.trim().lowercase().takeIf {
+            it.isNotEmpty() && AgentRegistry.findById(it) != null
+        }.orEmpty()
+        val cleanedArgs = LinkedHashMap<String, String>()
+        for ((k, v) in agentLaunchArgs) {
+            val key = k.trim().lowercase()
+            val value = v.trim()
+            if (key.isNotEmpty() && value.isNotEmpty()) {
+                cleanedArgs[key] = value
+            }
+        }
+        val agyArgs = cleanedArgs[AgentRegistry.ID_AGY].orEmpty()
+        mutateContainer(containerId) { c ->
+            c.copy(
+                autoLaunchAgentId = cleanedAuto,
+                agentLaunchArgs = cleanedArgs,
+                agyLaunchArgsOverride = agyArgs,
+            )
+        }
+    }
+
+    suspend fun updateCachedDetection(
+        containerId: String,
+        installedAgents: Collection<String>,
+        agentsScanned: Boolean = true,
+        diskUsageBytes: Long? = null,
+        rootfsInstalled: Boolean? = null,
+    ) {
+        val normalized = AgentRegistry.normalizeIds(installedAgents)
+        val agyReady = AgentRegistry.ID_AGY in normalized
+        mutateContainer(containerId) { c ->
+            c.copy(
+                rootfsInstalled = rootfsInstalled ?: c.rootfsInstalled,
+                agyInstalled = agyReady,
+                agentsScanned = agentsScanned,
+                cachedInstalledAgents = normalized,
+                cachedDiskUsageBytes = diskUsageBytes ?: c.cachedDiskUsageBytes,
+            )
         }
     }
 

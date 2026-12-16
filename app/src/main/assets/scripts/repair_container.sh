@@ -1,8 +1,7 @@
 #!/bin/bash
-# AgyCLI Box - One-Click Repair Script (Strict 2-Phase Init-Before-Agy)
-# Author: Gemini&msls1441
-# Phase 1: Repair DNS, hosts, permissions, APT sandbox/CA certs, Minimal runtime deps, PATH & proxy profile.
-# Phase 2: Pre-flight check, then verify/re-link or install Google Antigravity CLI (agy).
+# AgyCLI Box - One-Click Repair Script (Profile- & Agent-Aware)
+# Phase 1: Repair DNS, hosts, permissions, APT sandbox/CA certs, profile deps, PATH & proxy profile.
+# Phase 2: Verify or install ONLY the agents configured in AGYCLI_AGENTS (never forces agy on pure containers).
 # Never deletes user data or shared mounts.
 
 set -uo pipefail
@@ -13,169 +12,172 @@ export TMP=/tmp
 export DEBIAN_FRONTEND=noninteractive
 export LANG=C.UTF-8
 export BROWSER=/usr/local/bin/agycli-open-url
-export PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+export PATH="/root/.local/bin:/root/.claude/local:/root/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+PROFILE="${AGYCLI_INSTALL_PROFILE:-minimal}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 log() {
     echo "[AgyCLI-Repair] $*"
 }
 
 # ==============================================================================
-# Phase 1: Repair & Initialize Container Environment FIRST
+# Phase 1: Repair Container Environment
 # ==============================================================================
-log "=== Phase 1: Repairing Container Environment ==="
+log "=== Phase 1: Repairing Container Environment ($PROFILE) ==="
 
-log "Step 1/6: Checking /tmp, /etc/resolv.conf, and APT sandbox config..."
-mkdir -p /tmp /tmp/.agycli /var/tmp /etc /etc/apt/apt.conf.d /etc/profile.d /var/cache/apt/archives/partial /var/lib/apt/lists/partial /root/.local/bin
-chmod 1777 /tmp /tmp/.agycli /var/tmp 2>/dev/null || true
+log "Step 1/5: Checking /tmp, /etc/resolv.conf, and APT sandbox config..."
+mkdir -p /tmp /tmp/.agycli /tmp/.agycli/req /var/tmp /etc /etc/apt/apt.conf.d /etc/profile.d /var/cache/apt/archives/partial /var/lib/apt/lists/partial /root/.local/bin /usr/local/bin
+chmod 1777 /tmp /tmp/.agycli /tmp/.agycli/req /var/tmp 2>/dev/null || true
 chmod 755 /root /root/.local /root/.local/bin 2>/dev/null || true
 printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99agyclibox-proot
 
 if [ -L /etc/resolv.conf ] && [ ! -e /etc/resolv.conf ]; then
     rm -f /etc/resolv.conf
 fi
-if [ ! -s /etc/resolv.conf ] || ! grep -q '^nameserver' /etc/resolv.conf 2>/dev/null || grep -q '^nameserver 223\.5\.5\.5' /etc/resolv.conf 2>/dev/null; then
+FIRST_NS="$(grep -m1 '^[[:space:]]*nameserver[[:space:]]' /etc/resolv.conf 2>/dev/null || true)"
+if [ ! -s /etc/resolv.conf ] || [ -z "$FIRST_NS" ] || echo "$FIRST_NS" | grep -q '223\.5\.5\.5'; then
     printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 223.5.5.5\n" > /etc/resolv.conf
     log "Configured /etc/resolv.conf with 8.8.8.8 / 1.1.1.1 primary DNS."
 else
     log "/etc/resolv.conf OK."
 fi
 
-log "Step 2/6: Checking /etc/hosts..."
+log "Step 2/5: Checking /etc/hosts & clearing stale dpkg/apt locks..."
 if [ ! -s /etc/hosts ] || ! grep -q '127.0.0.1' /etc/hosts 2>/dev/null; then
     cat > /etc/hosts <<'EOF'
 127.0.0.1 localhost
 ::1 localhost ip6-localhost ip6-loopback
 EOF
     log "Restored /etc/hosts."
-else
-    log "/etc/hosts OK."
 fi
-
-log "Step 3/6: Clearing stale dpkg/apt locks..."
 rm -f /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock /var/cache/apt/archives/lock 2>/dev/null || true
 
-MINIMAL_DEPS=(
-    ca-certificates
-    curl
-    bash
-    coreutils
-    grep
-    sed
-    tar
-    gzip
-    xz-utils
-    libc-bin
-    libstdc++6
-    locales
-    python3
-    python3-pip
-    nodejs
-    npm
-)
+if [ "$PROFILE" = "standard" ]; then
+    DEPS=(
+        ca-certificates
+        curl
+        bash
+        git
+        coreutils
+        grep
+        sed
+        tar
+        gzip
+        xz-utils
+        libc-bin
+        libstdc++6
+        tzdata
+        locales
+        python3
+        python3-pip
+        nodejs
+        npm
+    )
+else
+    DEPS=(
+        ca-certificates
+        curl
+        tar
+        gzip
+        tzdata
+    )
+fi
 
-log "Step 4/6: Repairing dpkg, CA certificates, and Minimal dependencies..."
+log "Step 3/5: Repairing dpkg, CA certificates, and $PROFILE packages..."
 dpkg --configure -a || log "WARN: dpkg --configure -a reported non-zero status"
 
 if [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
-    log "Missing /etc/ssl/certs/ca-certificates.crt; bootstrapping TLS CA bundle and Minimal packages..."
     apt-get -o APT::Sandbox::User=root -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update -y \
         || log "WARN: bootstrap apt-get update reported non-zero status"
     apt-get -o APT::Sandbox::User=root -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
-        install -y --no-install-recommends "${MINIMAL_DEPS[@]}" \
+        install -y --no-install-recommends "${DEPS[@]}" \
         || log "WARN: bootstrap package install reported non-zero status"
 else
     apt-get update -y || log "WARN: apt-get update reported non-zero status"
-    apt-get install -y --no-install-recommends "${MINIMAL_DEPS[@]}" \
-        || log "WARN: minimal package install reported non-zero status"
+    apt-get install -y --no-install-recommends "${DEPS[@]}" \
+        || log "WARN: package install reported non-zero status"
 fi
 
 dpkg --configure -a || log "WARN: post-install dpkg --configure -a reported non-zero status"
 apt-get -f install -y || log "WARN: apt-get -f install reported non-zero status"
 update-ca-certificates --fresh || update-ca-certificates || true
-if command -v locale-gen >/dev/null 2>&1; then
+
+HOST_TZ=""
+if [ -s /etc/timezone ]; then
+    HOST_TZ="$(head -n 1 /etc/timezone | tr -d '[:space:]')"
+elif [ -n "${TZ:-}" ] && [ -f "/usr/share/zoneinfo/${TZ}" ]; then
+    HOST_TZ="${TZ}"
+fi
+if [ -n "$HOST_TZ" ] && [ -f "/usr/share/zoneinfo/${HOST_TZ}" ]; then
+    printf '%s\n' "$HOST_TZ" > /etc/timezone
+    ln -snf "/usr/share/zoneinfo/${HOST_TZ}" /etc/localtime
+fi
+
+if [ "$PROFILE" = "standard" ] && command -v locale-gen >/dev/null 2>&1; then
     locale-gen en_US.UTF-8 C.UTF-8 || true
 fi
 
-log "Step 5/6: Verifying ~/.bashrc and ~/.profile PATH & proxy profile..."
-touch /root/.bashrc /root/.profile
-PATH_LINE='export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"'
-BROWSER_LINE='export BROWSER="/usr/local/bin/agycli-open-url"'
-PROXY_SOURCE_LINE='[ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh'
+log "Step 4/5: Verifying idempotent /etc/profile.d/agyclibox_env.sh & ~/.bashrc..."
+cat > /etc/profile.d/agyclibox_env.sh <<'EOF'
+# Managed by AgyCLI Box (idempotent environment setup)
+_agyclibox_prepend_path() {
+    case ":${PATH:-}:" in
+        *":$1:"*) ;;
+        *) PATH="$1${PATH:+:$PATH}" ;;
+    esac
+}
+_agyclibox_prepend_path "/usr/local/bin"
+_agyclibox_prepend_path "$HOME/.npm-global/bin"
+_agyclibox_prepend_path "$HOME/.claude/local"
+_agyclibox_prepend_path "$HOME/.local/bin"
+export PATH
+unset -f _agyclibox_prepend_path
 
-for rc in /root/.bashrc /root/.profile; do
-    if ! grep -Fq '.local/bin' "$rc" 2>/dev/null; then
-        {
-            echo ""
-            echo "# Added by AgyCLI Box Repair"
-            echo "$PATH_LINE"
-        } >> "$rc"
-        log "Appended PATH to $rc."
-    fi
-    if ! grep -Fq 'agycli-open-url' "$rc" 2>/dev/null; then
-        echo "$BROWSER_LINE" >> "$rc"
-    fi
-    if ! grep -Fq 'agyclibox_proxy.sh' "$rc" 2>/dev/null; then
-        echo "$PROXY_SOURCE_LINE" >> "$rc"
-    fi
-done
+export BROWSER="${BROWSER:-/usr/local/bin/agycli-open-url}"
+_AGYCLIBOX_ENV_LOADED=1
+EOF
+chmod 644 /etc/profile.d/agyclibox_env.sh
+
+touch /root/.bashrc
+if ! grep -Fq '# >>> AgyCLI Box managed env >>>' /root/.bashrc 2>/dev/null; then
+    cat >> /root/.bashrc <<'EOF'
+
+# >>> AgyCLI Box managed env >>>
+if [ -z "${_AGYCLIBOX_ENV_LOADED:-}" ]; then
+    _AGYCLIBOX_ENV_LOADED=1
+    [ -f /etc/profile.d/agyclibox_env.sh ] && . /etc/profile.d/agyclibox_env.sh
+    [ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh
+fi
+# <<< AgyCLI Box managed env <<<
+EOF
+fi
 
 if [ -f /etc/profile.d/agyclibox_proxy.sh ]; then
     # shellcheck disable=SC1091
     . /etc/profile.d/agyclibox_proxy.sh
 fi
 
-log "Pre-Flight Check before Phase 2..."
 if [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
-    log "ERROR: Pre-Flight Check failed — /etc/ssl/certs/ca-certificates.crt is missing or empty."
+    log "ERROR: /etc/ssl/certs/ca-certificates.crt is missing or empty."
     exit 1
 fi
-for cmd in curl uname ldd grep sed sha512sum cut tar gzip node python3; do
-    if ! command -v "$cmd" >/dev/null 2>&1; then
-        log "WARN: Pre-Flight Check missing command '$cmd'."
-    fi
-done
-log "Pre-Flight Versions: node=$(node -v 2>/dev/null || echo missing), npm=$(npm -v 2>/dev/null || echo missing), python3=$(python3 --version 2>/dev/null || echo missing), curl=$(curl --version 2>/dev/null | head -n1 || echo missing)"
 
 # ==============================================================================
-# Phase 2: Verify or Install Google Antigravity CLI (agy)
+# Phase 2: Verify / Repair Selected Agents (if any)
 # ==============================================================================
-log "=== Phase 2 (Step 6/6): Verifying Google Antigravity CLI (agy) ==="
-log "Proxy env: http_proxy=${http_proxy:-<unset>} https_proxy=${https_proxy:-<unset>} all_proxy=${all_proxy:-<unset>}"
-
-if [ -x /root/.local/bin/agy ] && [ -s /root/.local/bin/agy ]; then
-    ln -sf /root/.local/bin/agy /usr/local/bin/agy
-    chmod 755 /root/.local/bin/agy
-    log "Verified /root/.local/bin/agy and linked /usr/local/bin/agy."
-elif [ -x /usr/local/bin/agy ] && [ -s /usr/local/bin/agy ]; then
-    ln -sf /usr/local/bin/agy /root/.local/bin/agy
-    log "Verified /usr/local/bin/agy and linked /root/.local/bin/agy."
-elif [ -f "${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}" ] && [ -s "${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}" ]; then
-    cp -f "${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}" /root/.local/bin/agy
-    chmod 755 /root/.local/bin/agy
-    ln -sf /root/.local/bin/agy /usr/local/bin/agy
-    log "Restored agy from offline binary."
-else
-    log "agy binary not found; installing via official installer..."
-    AGY_INSTALL_URL="${AGY_INSTALL_URL:-https://antigravity.google/cli/install.sh}"
-    INSTALL_SCRIPT_TMP="$(mktemp /tmp/agy-repair-install.XXXXXX.sh)"
-    if curl -fsSL "$AGY_INSTALL_URL" -o "$INSTALL_SCRIPT_TMP" 2>&1; then
-        if bash "$INSTALL_SCRIPT_TMP" 2>&1; then
-            [ -x /root/.local/bin/agy ] && ln -sf /root/.local/bin/agy /usr/local/bin/agy
-            log "Installed agy successfully."
+log "Step 5/5: Checking selected AI agents (${AGYCLI_AGENTS:-none})..."
+if [ -n "${AGYCLI_AGENTS:-}" ]; then
+    if [ -f "${SCRIPT_DIR}/install_agents.sh" ]; then
+        if bash "${SCRIPT_DIR}/install_agents.sh"; then
+            log "Repair completed successfully with all selected agents ready."
+            exit 0
         else
-            log "ERROR: Official agy installer script failed."
+            log "Repair completed with warnings: one or more agents could not be installed."
+            exit 2
         fi
-    else
-        log "ERROR: Unable to download agy installer from $AGY_INSTALL_URL. Check network/VPN/Clash proxy or use offline package."
     fi
-    rm -f "$INSTALL_SCRIPT_TMP"
 fi
 
-if command -v agy >/dev/null 2>&1; then
-    log "Repair completed successfully. agy: $(command -v agy)"
-    agy --version 2>&1 || true
-    exit 0
-else
-    log "Repair completed with warnings: agy executable is still missing."
-    exit 2
-fi
+log "Repair completed successfully."
+exit 0

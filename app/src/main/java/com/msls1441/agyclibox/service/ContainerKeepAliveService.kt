@@ -14,9 +14,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.msls1441.agyclibox.AgyCliBoxApp
 import com.msls1441.agyclibox.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * ForegroundService keeping PRoot Ubuntu containers and terminal sessions alive in background
@@ -25,32 +30,47 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class ContainerKeepAliveService : Service() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            // Do not display a zombie keep-alive notification if restarted without active sessions.
+            stopServiceGracefully()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
-                releaseLocks()
-                _isRunning.value = false
-                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-                runCatching { stopSelf() }
+                if (intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) {
+                    serviceScope.launch {
+                        runCatching {
+                            AgyCliBoxApp.instance.settingsRepository.setKeepAlive(enabled = false)
+                        }
+                    }
+                }
+                stopServiceGracefully()
                 return START_NOT_STICKY
             }
             else -> {
-                val containerName = intent?.getStringExtra(EXTRA_CONTAINER_NAME) ?: "Ubuntu 24.04"
-                val activeContainers = intent?.getIntExtra(EXTRA_ACTIVE_CONTAINERS, 1) ?: 1
-                val activeSessions = intent?.getIntExtra(EXTRA_ACTIVE_SESSIONS, 1) ?: 1
-                val useWakeLock = intent?.getBooleanExtra(EXTRA_WAKELOCK, false) ?: false
-                val useWifiLock = intent?.getBooleanExtra(EXTRA_WIFILOCK, false) ?: false
+                val containerName = intent.getStringExtra(EXTRA_CONTAINER_NAME) ?: "Ubuntu 24.04"
+                val activeContainers = intent.getIntExtra(EXTRA_ACTIVE_CONTAINERS, 0)
+                val activeSessions = intent.getIntExtra(EXTRA_ACTIVE_SESSIONS, 0)
+                val useWakeLock = intent.getBooleanExtra(EXTRA_WAKELOCK, false)
+                val useWifiLock = intent.getBooleanExtra(EXTRA_WIFILOCK, false)
+
+                if (activeContainers <= 0 && activeSessions <= 0) {
+                    stopServiceGracefully()
+                    return START_NOT_STICKY
+                }
 
                 val startedForeground = runCatching {
                     val notification = buildNotification(
                         containerName = containerName,
-                        activeContainers = activeContainers,
-                        activeSessions = activeSessions,
+                        activeContainers = activeContainers.coerceAtLeast(1),
+                        activeSessions = activeSessions.coerceAtLeast(0),
                     )
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -65,22 +85,37 @@ class ContainerKeepAliveService : Service() {
                 }.isSuccess
 
                 if (!startedForeground) {
-                    releaseLocks()
-                    _isRunning.value = false
-                    runCatching { stopSelf() }
+                    stopServiceGracefully()
                     return START_NOT_STICKY
                 }
 
                 updateLocks(useWakeLock = useWakeLock, useWifiLock = useWifiLock)
                 _isRunning.value = true
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
+    }
+
+    /**
+     * Required on Android 15+ (targetSdk >= 35) for FOREGROUND_SERVICE_TYPE_DATA_SYNC:
+     * gracefully release locks and stop the service when the 6-hour OS FGS quota expires
+     * instead of crashing with ForegroundServiceDidNotStopInTimeException.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopServiceGracefully()
+    }
+
+    private fun stopServiceGracefully() {
+        releaseLocks()
+        _isRunning.value = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
     }
 
     override fun onDestroy() {
         releaseLocks()
         _isRunning.value = false
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -102,6 +137,7 @@ class ContainerKeepAliveService : Service() {
 
         val stopIntent = Intent(this, ContainerKeepAliveService::class.java).apply {
             action = ACTION_STOP
+            putExtra(EXTRA_FROM_NOTIFICATION, true)
         }
         val stopPendingIntent = PendingIntent.getService(
             this,
@@ -195,6 +231,7 @@ class ContainerKeepAliveService : Service() {
         const val EXTRA_ACTIVE_SESSIONS = "extra_active_sessions"
         const val EXTRA_WAKELOCK = "extra_wakelock"
         const val EXTRA_WIFILOCK = "extra_wifilock"
+        const val EXTRA_FROM_NOTIFICATION = "extra_from_notification"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()

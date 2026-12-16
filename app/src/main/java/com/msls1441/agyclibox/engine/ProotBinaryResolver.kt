@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import com.msls1441.agyclibox.model.ContainerConfig
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Resolves native PRoot binaries from applicationInfo.nativeLibraryDir with fallback
@@ -134,12 +135,24 @@ object ProotBinaryResolver {
      */
     private fun ensureTallocSonameLink(tallocSource: File, offlineLibsDir: File) {
         val sonameTarget = File(offlineLibsDir, LIB_TALLOC_SONAME)
-        if (sonameTarget.exists() && sonameTarget.length() > 0L) return
+        val sonamePath = sonameTarget.toPath()
+        // If a valid symlink already points to the current nativeLibraryDir binary, keep it.
+        if (Files.isSymbolicLink(sonamePath)) {
+            val existingLink = runCatching { Files.readSymbolicLink(sonamePath).toString() }.getOrNull()
+            if (existingLink == tallocSource.absolutePath && sonameTarget.exists() && sonameTarget.length() > 0L) {
+                return
+            }
+            // Stale or dangling symlink (e.g. after APK update moved nativeLibraryDir): unlink first!
+            runCatching { Files.deleteIfExists(sonamePath) }
+        } else if (sonameTarget.exists() && sonameTarget.length() > 0L) {
+            return
+        }
         runCatching {
-            if (sonameTarget.exists()) sonameTarget.delete()
+            Files.deleteIfExists(sonamePath)
             Os.symlink(tallocSource.absolutePath, sonameTarget.absolutePath)
         }.onFailure {
             runCatching {
+                Files.deleteIfExists(sonamePath)
                 tallocSource.copyTo(sonameTarget, overwrite = true)
                 sonameTarget.setReadable(true, false)
                 sonameTarget.setExecutable(true, false)

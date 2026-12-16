@@ -1,8 +1,9 @@
 #!/bin/bash
 # AgyCLI Box - Mirror Synchronization Script
 # Author: Gemini&msls1441
-# Updates BOTH /etc/apt/sources.list.d/ubuntu.sources (deb822 for Ubuntu 24.04)
-# and /etc/apt/sources.list, then runs apt-get update.
+# Updates /etc/apt/sources.list.d/ubuntu.sources (deb822 for Ubuntu 24.04),
+# removes duplicate Ubuntu noble* entries from legacy /etc/apt/sources.list
+# while preserving user-added third-party repositories, then runs apt-get update.
 
 set -euo pipefail
 
@@ -35,15 +36,47 @@ Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
 
-# 2. Update legacy /etc/apt/sources.list for compatibility with tools reading it
-cat > /etc/apt/sources.list <<EOF
-deb ${MIRROR_URL} ${SUITE} main restricted universe multiverse
-deb ${MIRROR_URL} ${SUITE}-updates main restricted universe multiverse
-deb ${MIRROR_URL} ${SUITE}-backports main restricted universe multiverse
-deb ${MIRROR_URL} ${SUITE}-security main restricted universe multiverse
-EOF
+# 2. Deduplicate legacy /etc/apt/sources.list (preserve third-party repos if any)
+MIRROR_NO_SLASH="${MIRROR_URL%/}"
+if [ -f /etc/apt/sources.list ]; then
+    TMP_LIST="$(mktemp /tmp/sources.list.XXXXXX)"
+    awk -v suite="$SUITE" -v mirror="$MIRROR_NO_SLASH" '
+        /^[[:space:]]*deb(-src)?[[:space:]]+/ {
+            line = $0
+            sub(/^[[:space:]]*deb(-src)?[[:space:]]+/, "", line)
+            if (line ~ /^\[/) {
+                sub(/^\[[^]]*\][[:space:]]+/, "", line)
+            }
+            n = split(line, f, /[[:space:]]+/)
+            uri = f[1]
+            sub(/\/+$/, "", uri)
+            dist = f[2]
+            is_ubuntu_dist = (dist == suite || dist == suite "-updates" || dist == suite "-backports" || dist == suite "-security" || dist == suite "-proposed")
+            is_ubuntu_uri = (index(uri, "/ubuntu-ports") > 0 || uri == mirror || uri ~ /^https?:\/\/([^\/]*\.)?ubuntu\.com(\/|$)/)
+            if (is_ubuntu_dist && is_ubuntu_uri) {
+                next
+            }
+        }
+        { print }
+    ' /etc/apt/sources.list > "$TMP_LIST"
 
-echo "[AgyCLI-Mirror] Updated /etc/apt/sources.list.d/ubuntu.sources and /etc/apt/sources.list."
+    if grep -Eq '^[[:space:]]*[^#[:space:]]' "$TMP_LIST"; then
+        mv -f "$TMP_LIST" /etc/apt/sources.list
+    else
+        rm -f "$TMP_LIST"
+        cat > /etc/apt/sources.list <<'EOF'
+# Ubuntu 24.04 (noble) sources are managed via /etc/apt/sources.list.d/ubuntu.sources by AgyCLI Box.
+# Add any third-party APT repositories below if needed.
+EOF
+    fi
+else
+    cat > /etc/apt/sources.list <<'EOF'
+# Ubuntu 24.04 (noble) sources are managed via /etc/apt/sources.list.d/ubuntu.sources by AgyCLI Box.
+# Add any third-party APT repositories below if needed.
+EOF
+fi
+
+echo "[AgyCLI-Mirror] Updated /etc/apt/sources.list.d/ubuntu.sources and deduplicated /etc/apt/sources.list."
 echo "[AgyCLI-Mirror] Running apt-get update..."
 apt-get update -y
 echo "[AgyCLI-Mirror] Mirror sync complete."

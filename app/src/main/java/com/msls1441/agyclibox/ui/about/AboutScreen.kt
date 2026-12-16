@@ -4,8 +4,11 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.system.Os
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -43,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.BuildConfig
+import com.msls1441.agyclibox.engine.AppUpdateChecker
+import com.msls1441.agyclibox.model.UpdateChannel
 import com.msls1441.agyclibox.ui.components.TerminalTabIcon
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -52,6 +57,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -63,10 +69,24 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun AboutScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    currentChannel: UpdateChannel = UpdateChannel.STABLE,
+    isCheckingUpdate: Boolean = false,
+    onCheckUpdate: () -> Unit = {},
 ) {
     BackHandler(enabled = true) { onBack() }
 
     val context = LocalContext.current
+    fun openUrl(url: String) {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        }.onFailure {
+            Toast.makeText(context, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
+        }
+    }
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val surfaceColor = MiuixTheme.colorScheme.surface
 
@@ -222,7 +242,37 @@ fun AboutScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                     HyperOsStackedRow(value = deviceInfo.osVersion, label = "OS 版本")
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    HyperOsStackedRow(value = deviceInfo.kernelVersion, label = "内核版本")
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                     HyperOsStackedRow(value = deviceInfo.cpuAbi, label = "CPU 架构")
+                }
+
+                // GitHub & Update Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 22.dp,
+                ) {
+                    ArrowPreference(
+                        title = "GitHub 项目主页",
+                        summary = AppUpdateChecker.GITHUB_REPO_URL,
+                        onClick = { openUrl(AppUpdateChecker.GITHUB_REPO_URL) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "版本发布页 (Releases)",
+                        summary = "查看正式版与测试版历史更新记录",
+                        onClick = { openUrl(AppUpdateChecker.GITHUB_RELEASES_URL) },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
+                        summary = "当前更新通道：${currentChannel.displayName} · 当前版本 v${BuildConfig.VERSION_NAME}",
+                        onClick = {
+                            if (!isCheckingUpdate) {
+                                onCheckUpdate()
+                            }
+                        },
+                    )
                 }
 
                 // App & Credits Card
@@ -260,6 +310,7 @@ fun AboutScreen(
                                     appendLine("Device: ${deviceInfo.deviceName} (${deviceInfo.model})")
                                     appendLine("Android: ${deviceInfo.androidVersion}")
                                     appendLine("OS: ${deviceInfo.osVersion}")
+                                    appendLine("Kernel: ${deviceInfo.kernelVersion}")
                                     appendLine("ABI: ${deviceInfo.cpuAbi}")
                                 }
                                 val cm = context.getSystemService(ClipboardManager::class.java)
@@ -317,6 +368,7 @@ private data class DeviceDiagnostics(
     val model: String,
     val androidVersion: String,
     val osVersion: String,
+    val kernelVersion: String,
     val cpuAbi: String,
 )
 
@@ -330,11 +382,18 @@ private fun collectDeviceDiagnostics(context: Context): DeviceDiagnostics {
         ?: readSystemProperty("ro.miui.ui.version.name")
         ?: Build.DISPLAY
 
+    val kernelVer = runCatching { Os.uname().release }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getProperty("os.version")?.takeIf { it.isNotBlank() }
+        ?: "Unknown"
+
     return DeviceDiagnostics(
         deviceName = deviceName,
         model = Build.MODEL,
         androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
         osVersion = osVer,
+        kernelVersion = kernelVer,
         cpuAbi = Build.SUPPORTED_ABIS.joinToString(", "),
     )
 }

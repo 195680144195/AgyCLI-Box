@@ -3,6 +3,7 @@ package com.msls1441.agyclibox.engine
 import android.content.Context
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.data.SettingsRepository
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ProxyConfig
 import com.msls1441.agyclibox.model.RepairResult
@@ -15,6 +16,8 @@ import kotlinx.serialization.json.booleanOrNull
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import java.util.TimeZone
 
 /**
  * Executes one-click container repair (一键修复环境) to fix DNS, /etc/hosts,
@@ -102,10 +105,16 @@ class ContainerRepairManager(
                 null
             }
 
-            val selection = ProvisioningScriptSelector.selectRepairScript(offlineGuestPath)
+            val existingAgents = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+            val repairAgents = AgentRegistry.normalizeIds(container.selectedAgents + existingAgents)
+            val selection = ProvisioningScriptSelector.selectRepairScript(
+                profile = container.installProfile,
+                agents = repairAgents,
+                offlineAgyGuestPath = offlineGuestPath,
+            )
             val settings = settingsRepository.getSnapshot()
             syncProxyProfile(rootfs, settings.proxyConfig)
-            emit("[PRoot] Running repair_container.sh...")
+            emit("[PRoot] Running repair_container.sh (profile=${container.installProfile.profileKey}, agents=${repairAgents.joinToString(",")})...")
 
             val execResult = processRunner.runScript(
                 container = container,
@@ -120,12 +129,14 @@ class ContainerRepairManager(
                 },
             )
 
-            val agyAvailable = ContainerPaths.isAgyInstalled(context.filesDir, containerId)
+            val detectedAfter = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+            val agyAvailable = AgentRegistry.ID_AGY in detectedAfter
             val success = execResult.exitCode == 0
-            containerRepository.markInstalled(
+            containerRepository.updateCachedDetection(
                 containerId = containerId,
+                installedAgents = detectedAfter,
+                agentsScanned = true,
                 rootfsInstalled = true,
-                agyInstalled = agyAvailable,
             )
 
             val finalState = if (previousStatus.activeSessionCount > 0) {
@@ -137,13 +148,18 @@ class ContainerRepairManager(
                 previousStatus.copy(
                     state = if (execResult.exitCode == 0 || execResult.exitCode == 2) finalState else ContainerState.ERROR,
                     agyInstalled = agyAvailable,
+                    installedAgents = detectedAfter,
                     lastError = if (execResult.exitCode == 0) null else "Repair exited with code ${execResult.exitCode}",
                 ),
             )
 
             val summary = when {
-                execResult.exitCode == 0 && agyAvailable -> "容器环境修复完成，agy CLI 可用"
-                execResult.exitCode == 2 -> "系统依赖与权限已修复，但 agy 尚未安装成功（请检查网络或代理）"
+                execResult.exitCode == 0 && detectedAfter.isNotEmpty() -> {
+                    val labels = detectedAfter.mapNotNull { AgentRegistry.findById(it)?.shortName }
+                    "容器环境修复完成，已就绪：${labels.joinToString(" / ")}"
+                }
+                execResult.exitCode == 0 -> "容器基础环境修复完成"
+                execResult.exitCode == 2 -> "系统依赖与权限已修复，但部分 Agent 尚未安装成功（请检查网络或代理）"
                 else -> "修复过程返回错误码 ${execResult.exitCode}"
             }
 
@@ -204,16 +220,60 @@ class ContainerRepairManager(
             if [ -z "${'$'}URL" ]; then
                 URL="${'$'}{1:-}"
             fi
-            [ -n "${'$'}URL" ] || exit 0
-            mkdir -p /tmp/.agycli
-            printf '%s\n' "${'$'}URL" >> /tmp/.agycli/urls.log
-            printf '%s\n' "${'$'}URL" > /tmp/.agycli/open_url.req
+            case "${'$'}URL" in
+                http://*|https://*) ;;
+                *) exit 1 ;;
+            esac
+            REQ_DIR="/tmp/.agycli/req"
+            mkdir -p "${'$'}REQ_DIR" || exit 1
+            TS="${'$'}(date +%s%N 2>/dev/null || date +%s)"
+            TMP_FILE="${'$'}{REQ_DIR}/.tmp.${'$'}{TS}.${'$'}${'$'}"
+            REQ_FILE="${'$'}{REQ_DIR}/${'$'}{TS}-${'$'}${'$'}.req"
+            printf '%s\n' "${'$'}URL" > "${'$'}TMP_FILE" || { rm -f "${'$'}TMP_FILE"; exit 1; }
+            mv -f "${'$'}TMP_FILE" "${'$'}REQ_FILE" || { rm -f "${'$'}TMP_FILE"; exit 1; }
             exit 0
         """.trimIndent() + "\n"
+
+        private val AGYCLIBOX_ENV_PROFILE_SCRIPT = """
+            # Managed by AgyCLI Box (idempotent environment setup)
+            _agyclibox_prepend_path() {
+                case ":${'$'}{PATH:-}:" in
+                    *":${'$'}1:"*) ;;
+                    *) PATH="${'$'}1${'$'}{PATH:+:${'$'}PATH}" ;;
+                esac
+            }
+            _agyclibox_prepend_path "/usr/local/bin"
+            _agyclibox_prepend_path "${'$'}HOME/.npm-global/bin"
+            _agyclibox_prepend_path "${'$'}HOME/.claude/local"
+            _agyclibox_prepend_path "${'$'}HOME/.local/bin"
+            export PATH
+            unset -f _agyclibox_prepend_path
+
+            export BROWSER="${'$'}{BROWSER:-/usr/local/bin/agycli-open-url}"
+            _AGYCLIBOX_ENV_LOADED=1
+        """.trimIndent() + "\n"
+
+        private const val BASHRC_MANAGED_START = "# >>> AgyCLI Box managed env >>>"
+        private const val BASHRC_MANAGED_END = "# <<< AgyCLI Box managed env <<<"
+
+        private val BASHRC_MANAGED_BLOCK = """
+            $BASHRC_MANAGED_START
+            if [ -z "${'$'}{_AGYCLIBOX_ENV_LOADED:-}" ]; then
+                _AGYCLIBOX_ENV_LOADED=1
+                [ -f /etc/profile.d/agyclibox_env.sh ] && . /etc/profile.d/agyclibox_env.sh
+                [ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh
+            fi
+            $BASHRC_MANAGED_END
+        """.trimIndent()
 
         fun ensureHostSideBaselineFiles(rootfsDir: File, mirrorUrl: String) {
             val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
             val resolv = File(etcDir, "resolv.conf")
+            val resolvPath = resolv.toPath()
+            if (Files.isSymbolicLink(resolvPath) && !resolv.exists()) {
+                // Remove dangling symlink shipped by Ubuntu LXC rootfs images before writing.
+                runCatching { Files.deleteIfExists(resolvPath) }
+            }
             val existingResolv = if (resolv.exists()) runCatching { resolv.readText() }.getOrDefault("") else ""
             val firstNameserver = existingResolv.lineSequence()
                 .map { it.trim() }
@@ -222,6 +282,9 @@ class ContainerRepairManager(
                 firstNameserver == null ||
                 firstNameserver.contains("223.5.5.5")
             ) {
+                if (Files.isSymbolicLink(resolvPath)) {
+                    runCatching { Files.deleteIfExists(resolvPath) }
+                }
                 resolv.writeText(DEFAULT_RESOLV_CONF)
             }
 
@@ -233,16 +296,30 @@ class ContainerRepairManager(
             val aptConfDir = File(etcDir, "apt/apt.conf.d").apply { mkdirs() }
             File(aptConfDir, "99agyclibox-proot").writeText("APT::Sandbox::User \"root\";\n")
 
-            File(rootfsDir, "tmp/.agycli").apply {
+            val ipcDir = File(rootfsDir, "tmp/.agycli").apply {
                 mkdirs()
                 setReadable(true, false)
                 setWritable(true, false)
                 setExecutable(true, false)
             }
+            File(ipcDir, "req").apply {
+                mkdirs()
+                setReadable(true, false)
+                setWritable(true, false)
+                setExecutable(true, false)
+            }
+            // Purge legacy unbounded OAuth URL history file if present
+            val legacyUrlLog = File(ipcDir, "urls.log")
+            if (legacyUrlLog.exists()) {
+                runCatching { legacyUrlLog.delete() }
+            }
 
             installUrlBrowserShims(rootfsDir)
             ensureMissingGroupEntries(File(etcDir, "group"), collectHostGroupIds())
+            syncHostTimezone(rootfsDir)
+            ensureIdempotentShellEnv(rootfsDir)
             ensureAgyProotSettings(rootfsDir)
+            ensureCodexProotSettings(rootfsDir)
 
             MirrorSyncManager.writeAptSourcesFiles(rootfsDir, mirrorUrl)
         }
@@ -265,7 +342,10 @@ class ContainerRepairManager(
                         "toolPermission" to JsonPrimitive("request-review"),
                     ),
                 )
-                settingsFile.writeText(agySettingsJson.encodeToString(JsonObject.serializer(), initial) + "\n")
+                writeTextAtomic(
+                    settingsFile,
+                    agySettingsJson.encodeToString(JsonObject.serializer(), initial) + "\n",
+                )
                 return
             }
 
@@ -299,9 +379,73 @@ class ContainerRepairManager(
             }
 
             if (changed) {
-                settingsFile.writeText(
+                writeTextAtomic(
+                    settingsFile,
                     agySettingsJson.encodeToString(JsonObject.serializer(), JsonObject(updated)) + "\n",
                 )
+            }
+        }
+
+        /**
+         * Ensures OpenAI Codex CLI works reliably inside Android PRoot whenever Codex is present:
+         * 1. Disables `features.daemon_auto_start` because PRoot translates
+         *    `/root/.codex/app-server-control/app-server-control.sock` to a >108-byte host path
+         *    exceeding Linux UNIX_PATH_MAX, causing the background app-server socket bind to fail.
+         * 2. Defaults `sandbox_mode` to `"danger-full-access"` only when unset (bwrap user-ns
+         *    sandboxing is unavailable under Android PRoot).
+         * Preserves all user comments, models, providers, profiles, and MCP server sections.
+         */
+        fun ensureCodexProotSettings(rootfsDir: File) {
+            val codexDir = File(rootfsDir, "root/.codex")
+            val codexPresent = codexDir.isDirectory ||
+                ContainerPaths.resolveGuestPath(rootfsDir, "root/.local/bin/codex")?.let { it.exists() && it.isFile } == true ||
+                ContainerPaths.resolveGuestPath(rootfsDir, "usr/local/bin/codex")?.let { it.exists() && it.isFile } == true
+            if (!codexPresent) return
+
+            // Remove stale Unix control socket if left over from an earlier failed daemon attempt
+            val staleSock = File(codexDir, "app-server-control/app-server-control.sock")
+            if (staleSock.exists()) {
+                runCatching { staleSock.delete() }
+            }
+
+            val configFile = File(codexDir, "config.toml")
+            val loaded = CodexConfigManager.load(configFile)
+            val needDisableDaemon = !loaded.draft.disableDaemonAutoStart
+            val needDefaultSandbox = loaded.draft.sandboxMode.isBlank()
+            if (!needDisableDaemon && !needDefaultSandbox) return
+
+            val updatedDraft = loaded.draft.copy(
+                disableDaemonAutoStart = true,
+                sandboxMode = loaded.draft.sandboxMode.ifBlank { "danger-full-access" },
+            )
+            CodexConfigManager.saveDraft(configFile, loaded.rawText, updatedDraft)
+        }
+
+        fun writeTextAtomic(targetFile: File, content: String) {
+            val parent = targetFile.parentFile?.apply { mkdirs() }
+            val tmpFile = File(parent, ".${targetFile.name}.${System.nanoTime()}.tmp")
+            try {
+                tmpFile.writeText(content, Charsets.UTF_8)
+                runCatching {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                }.recoverCatching {
+                    Files.move(
+                        tmpFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }.getOrElse {
+                    targetFile.writeText(content, Charsets.UTF_8)
+                }
+            } finally {
+                if (tmpFile.exists()) {
+                    runCatching { tmpFile.delete() }
+                }
             }
         }
 
@@ -417,17 +561,112 @@ class ContainerRepairManager(
             proxyScript.setReadable(true, false)
             proxyScript.setExecutable(true, false)
 
-            val rootDir = File(rootfsDir, "root")
-            if (rootDir.isDirectory) {
-                val sourceLine = "[ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh"
-                for (rcName in listOf(".bashrc", ".profile")) {
-                    val rcFile = File(rootDir, rcName)
-                    val existing = if (rcFile.exists()) runCatching { rcFile.readText() }.getOrDefault("") else ""
-                    if (!existing.contains("agyclibox_proxy.sh")) {
-                        rcFile.appendText("\n$sourceLine\n")
+            ensureIdempotentShellEnv(rootfsDir)
+        }
+
+        /**
+         * Syncs the host Android device's current [TimeZone] into the container's `/etc/timezone`
+         * and `/etc/localtime` (when the matching `/usr/share/zoneinfo/<id>` file exists).
+         */
+        fun syncHostTimezone(
+            rootfsDir: File,
+            timeZone: TimeZone = TimeZone.getDefault(),
+        ) {
+            val tzId = timeZone.id?.trim().orEmpty()
+            if (tzId.isEmpty() || tzId.contains("..")) return
+            val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
+            File(etcDir, "timezone").writeText("$tzId\n")
+
+            val zoneFile = File(rootfsDir, "usr/share/zoneinfo/$tzId")
+            if (zoneFile.exists() && zoneFile.isFile) {
+                val localtime = File(etcDir, "localtime")
+                val localtimePath = localtime.toPath()
+                runCatching {
+                    if (Files.isSymbolicLink(localtimePath) || localtime.exists()) {
+                        Files.deleteIfExists(localtimePath)
                     }
+                    Files.createSymbolicLink(localtimePath, Paths.get("/usr/share/zoneinfo/$tzId"))
+                }.onFailure {
+                    runCatching { zoneFile.copyTo(localtime, overwrite = true) }
                 }
             }
+        }
+
+        /**
+         * Centralizes PATH, BROWSER, and proxy loading into `/etc/profile.d/agyclibox_env.sh`
+         * with a single guarded block in `/root/.bashrc`, cleaning legacy duplicate lines from
+         * `/root/.profile` and `/root/.bashrc`.
+         */
+        fun ensureIdempotentShellEnv(rootfsDir: File) {
+            val profileDir = File(rootfsDir, "etc/profile.d").apply { mkdirs() }
+            val envScript = File(profileDir, "agyclibox_env.sh")
+            envScript.writeText(AGYCLIBOX_ENV_PROFILE_SCRIPT)
+            envScript.setReadable(true, false)
+            envScript.setExecutable(true, false)
+
+            val rootDir = File(rootfsDir, "root").apply { mkdirs() }
+
+            val profileFile = File(rootDir, ".profile")
+            if (profileFile.exists()) {
+                val cleanedProfile = cleanLegacyAgycliShellRc(
+                    runCatching { profileFile.readText() }.getOrDefault(""),
+                )
+                profileFile.writeText(if (cleanedProfile.isEmpty()) "" else "$cleanedProfile\n")
+            }
+
+            val bashrcFile = File(rootDir, ".bashrc")
+            val existingBashrc = if (bashrcFile.exists()) {
+                runCatching { bashrcFile.readText() }.getOrDefault("")
+            } else {
+                ""
+            }
+            val cleanedBashrc = cleanLegacyAgycliShellRc(existingBashrc)
+            val updatedBashrc = if (cleanedBashrc.isEmpty()) {
+                "$BASHRC_MANAGED_BLOCK\n"
+            } else {
+                "$cleanedBashrc\n\n$BASHRC_MANAGED_BLOCK\n"
+            }
+            bashrcFile.writeText(updatedBashrc)
+        }
+
+        internal fun cleanLegacyAgycliShellRc(raw: String): String {
+            val out = mutableListOf<String>()
+            var insideManagedBlock = false
+            for (line in raw.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed == BASHRC_MANAGED_START) {
+                    insideManagedBlock = true
+                    continue
+                }
+                if (insideManagedBlock) {
+                    if (trimmed == BASHRC_MANAGED_END) {
+                        insideManagedBlock = false
+                    }
+                    continue
+                }
+                if (isLegacyAgycliRcLine(trimmed)) continue
+                out += line
+            }
+            while (out.isNotEmpty() && out.last().isBlank()) {
+                out.removeAt(out.lastIndex)
+            }
+            return out.joinToString("\n")
+        }
+
+        private fun isLegacyAgycliRcLine(trimmed: String): Boolean {
+            if (trimmed == "# Added by AgyCLI Box" || trimmed == "# Added by AgyCLI Box Repair") {
+                return true
+            }
+            if (trimmed == "export BROWSER=\"/usr/local/bin/agycli-open-url\"") {
+                return true
+            }
+            if (trimmed == "[ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh") {
+                return true
+            }
+            if (trimmed.startsWith("export PATH=\"\$HOME/.local/bin:") && trimmed.endsWith(":\$PATH\"")) {
+                return true
+            }
+            return false
         }
 
         private fun shellEscape(value: String): String = value.replace("'", "'\\''")

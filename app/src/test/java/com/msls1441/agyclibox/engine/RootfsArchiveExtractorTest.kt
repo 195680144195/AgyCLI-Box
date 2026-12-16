@@ -4,6 +4,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -117,5 +118,66 @@ class RootfsArchiveExtractorTest {
         }
 
         RootfsArchiveExtractor.extract(archive, target)
+    }
+
+    @Test(expected = SecurityException::class)
+    fun `extract blocks two-hop chained symlink escape`() {
+        val archive = tempFolder.newFile("chained-evil.tar")
+        val target = tempFolder.newFolder("rootfs-chained")
+
+        FileOutputStream(archive).use { fos ->
+            TarArchiveOutputStream(fos).use { tar ->
+                // Hop 1: a -> ../../escape-dir
+                val symA = TarArchiveEntry("a", TarArchiveEntry.LF_SYMLINK).apply {
+                    linkName = "../../escape-dir"
+                }
+                tar.putArchiveEntry(symA)
+                tar.closeArchiveEntry()
+
+                // Hop 2: b -> a
+                val symB = TarArchiveEntry("b", TarArchiveEntry.LF_SYMLINK).apply {
+                    linkName = "a"
+                }
+                tar.putArchiveEntry(symB)
+                tar.closeArchiveEntry()
+
+                // Attempted write through b/pwned.txt
+                val bytes = "pwned".toByteArray()
+                val fileEntry = TarArchiveEntry("b/pwned.txt").apply {
+                    size = bytes.size.toLong()
+                }
+                tar.putArchiveEntry(fileEntry)
+                tar.write(bytes)
+                tar.closeArchiveEntry()
+            }
+        }
+
+        RootfsArchiveExtractor.extract(archive, target)
+    }
+
+    @Test
+    fun `extract refuses hardlink targeting a symlink`() {
+        val hostSecret = tempFolder.newFile("host-secret.txt").apply { writeText("TOP_SECRET") }
+        val archive = tempFolder.newFile("hardlink-sym.tar")
+        val target = tempFolder.newFolder("rootfs-hl")
+
+        FileOutputStream(archive).use { fos ->
+            TarArchiveOutputStream(fos).use { tar ->
+                val sym = TarArchiveEntry("leak", TarArchiveEntry.LF_SYMLINK).apply {
+                    linkName = hostSecret.absolutePath
+                }
+                tar.putArchiveEntry(sym)
+                tar.closeArchiveEntry()
+
+                val hl = TarArchiveEntry("stolen.txt", TarArchiveEntry.LF_LINK).apply {
+                    linkName = "leak"
+                }
+                tar.putArchiveEntry(hl)
+                tar.closeArchiveEntry()
+            }
+        }
+
+        RootfsArchiveExtractor.extract(archive, target)
+        assertFalse(File(target, "stolen.txt").exists())
     }
 }

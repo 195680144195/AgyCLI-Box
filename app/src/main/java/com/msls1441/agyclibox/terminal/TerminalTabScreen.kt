@@ -1,7 +1,13 @@
 package com.msls1441.agyclibox.terminal
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -9,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +24,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,15 +40,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,10 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -62,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.msls1441.agyclibox.engine.ContainerFileManager
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.StatusPill
@@ -96,20 +103,79 @@ fun TerminalTabScreen(
     isFullscreen: Boolean = false,
     onToggleFullscreen: (Boolean) -> Unit = {},
     onOpenFileBrowser: (String) -> Unit = {},
+    onOpenContainerSettings: (String) -> Unit = {},
+    onOpenAgentConfig: (String) -> Unit = {},
     onDrawerVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val uiState by sessionManager.uiState.collectAsStateWithLifecycle()
     val activeSession by sessionManager.activeSession.collectAsStateWithLifecycle()
     val appearance by sessionManager.appearance.collectAsStateWithLifecycle()
-    val detectedUrls by sessionManager.detectedUrls.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
-    var showUrlPickerDialog by remember { mutableStateOf(false) }
     var showContainerPickerDialog by remember { mutableStateOf(false) }
     var showDrawer by remember { mutableStateOf(false) }
     var showExtraKeysInFullscreen by remember { mutableStateOf(true) }
     var terminalViewRef by remember { mutableStateOf<AgyTerminalView?>(null) }
+    var cursorMetrics by remember { mutableStateOf(CursorViewportMetrics()) }
+    var terminalViewportHeightPx by remember { mutableIntStateOf(0) }
+    var currentExtraKeysHeightPx by remember { mutableIntStateOf(0) }
+
+    val attachFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val activeContainerId = uiState.activeContainerId
+        val targetContainer = containers.firstOrNull { it.id == activeContainerId }
+            ?: containers.firstOrNull()
+            ?: return@rememberLauncherForActivityResult
+        val agycliGuestDir = targetContainer.mounts
+            .firstOrNull { it.enabled && it.isDefault && it.guestPath.isNotBlank() }
+            ?.guestPath
+            ?: "/root/agycli"
+
+        scope.launch {
+            val importedPaths = mutableListOf<String>()
+            var failMessage: String? = null
+            uris.forEachIndexed { idx, uri ->
+                val rawName = ContainerFileManager.resolveDisplayName(context, uri)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "attach-${System.currentTimeMillis()}-$idx"
+                val result = ContainerFileManager.importFromUri(
+                    context = context,
+                    container = targetContainer,
+                    targetDirGuestPath = agycliGuestDir,
+                    sourceUri = uri,
+                    displayName = rawName,
+                )
+                result.onSuccess { entry ->
+                    importedPaths += entry.guestPath
+                }.onFailure { err ->
+                    failMessage = err.message
+                }
+            }
+            if (importedPaths.isNotEmpty()) {
+                sessionManager.insertPathsAtCursor(importedPaths)
+                val msg = when {
+                    failMessage != null ->
+                        "已添加 ${importedPaths.size} 个文件到 agycli，部分失败：$failMessage"
+                    importedPaths.size == 1 ->
+                        "已添加到 agycli 并填入路径：${importedPaths.first()}"
+                    else ->
+                        "已添加 ${importedPaths.size} 个文件到 agycli 并填入路径"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    context,
+                    "添加文件失败：${failMessage ?: "无法读取所选文件"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
 
     BackHandler(enabled = showDrawer) {
         showDrawer = false
@@ -119,8 +185,55 @@ fun TerminalTabScreen(
     }
 
     val stableBottomPadding = if (isFullscreen) 0.dp else bottomOverlayPadding
-    val stableBottomPaddingPx = with(LocalDensity.current) { stableBottomPadding.roundToPx() }
-    val imeInsets = WindowInsets.ime
+    val stableBottomPaddingPx = with(density) { stableBottomPadding.roundToPx() }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val extraKeysShiftPx = (imeBottomPx - stableBottomPaddingPx).coerceAtLeast(0)
+    val showExtraKeys = (appearance.showExtraKeys || isFullscreen) &&
+        uiState.isContainerInstalled &&
+        uiState.tabs.isNotEmpty() &&
+        (!isFullscreen || showExtraKeysInFullscreen)
+
+    // Deterministic constant clearance (2-row normal = 81.dp, 3-row fullscreen = 118.dp) so
+    // neither IME toggle nor expanding/collapsing symbol rows EVER resizes the PTY dimensions.
+    val collapsedExtraKeysReserveDp = when {
+        !showExtraKeys -> 0.dp
+        isFullscreen -> 118.dp
+        else -> 81.dp
+    }
+    val baseExtraKeysExpectedPx = with(density) { collapsedExtraKeysReserveDp.roundToPx() }
+    val expandedExtraDeltaPx = if (showExtraKeys && uiState.extraKeysExpanded) {
+        (currentExtraKeysHeightPx - baseExtraKeysExpectedPx).coerceAtLeast(0)
+    } else {
+        0
+    }
+    val occludedBottomPx = extraKeysShiftPx + expandedExtraDeltaPx
+    val effectiveViewportHeightPx = cursorMetrics.viewportHeightPx
+        .takeIf { it > 0 }
+        ?: terminalViewportHeightPx
+    val targetTerminalPanPx = TerminalScrollPhysics.computeCursorAwareImePanPx(
+        cursorBottomPx = cursorMetrics.cursorBottomPx,
+        lineHeightPx = cursorMetrics.lineHeightPx,
+        viewportHeightPx = effectiveViewportHeightPx,
+        occludedBottomPx = occludedBottomPx,
+        comfortMarginRows = 2,
+    )
+    val animatedTerminalPanPx by animateIntAsState(
+        targetValue = targetTerminalPanPx,
+        animationSpec = tween(durationMillis = 120),
+        label = "cursorAwareImePan",
+    )
+
+    LaunchedEffect(isFullscreen) {
+        if (isFullscreen) {
+            showExtraKeysInFullscreen = true
+        }
+    }
+
+    LaunchedEffect(showExtraKeys) {
+        if (!showExtraKeys) {
+            currentExtraKeysHeightPx = 0
+        }
+    }
 
     LaunchedEffect(uiState.activeContainerId, uiState.isContainerInstalled) {
         val activeId = uiState.activeContainerId
@@ -169,10 +282,6 @@ fun TerminalTabScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .offset {
-                    val panUpPx = (imeInsets.getBottom(this) - stableBottomPaddingPx).coerceAtLeast(0)
-                    IntOffset(0, -panUpPx)
-                }
                 .padding(bottom = stableBottomPadding),
         ) {
             if (!isFullscreen) {
@@ -203,7 +312,8 @@ fun TerminalTabScreen(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .clipToBounds(),
             ) {
                 val palette = TerminalColorSchemes.paletteFor(appearance.colorScheme)
                 if (!uiState.isContainerInstalled) {
@@ -219,7 +329,7 @@ fun TerminalTabScreen(
                             .fillMaxSize()
                             .background(palette.backgroundColor),
                     )
-                } else if (uiState.tabs.isEmpty()) {
+                } else if (uiState.tabs.isEmpty() || activeSession == null) {
                     TerminalNoOpenTabsCard(
                         containerName = uiState.activeContainerName.ifEmpty { "Ubuntu 24.04" },
                         onOpenTerminal = openNewTabAction,
@@ -232,28 +342,36 @@ fun TerminalTabScreen(
                             sessionManager.attachTerminalView(null)
                         }
                     }
+                    // Fixed-height terminal container: pans upward smoothly ONLY as needed so the
+                    // cursor stays visible above the IME + ExtraKeysBar without resizing the PTY.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(palette.backgroundColor),
+                            .padding(bottom = collapsedExtraKeysReserveDp)
+                            .background(palette.backgroundColor)
+                            .onSizeChanged { size ->
+                                terminalViewportHeightPx = size.height
+                            },
                     ) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset { IntOffset(0, -animatedTerminalPanPx) },
                             factory = { ctx ->
                                 AgyTerminalView(ctx).apply {
                                     applyAppearance(appearance)
                                     touchScrollMode = uiState.touchScrollMode
-                                    inputMode = uiState.inputMode
                                     isCtrlActive = uiState.ctrlSticky
                                     isAltActive = uiState.altSticky
+                                    isShiftActive = uiState.shiftSticky
                                     onFontSizeChanged = { updatedSp ->
                                         sessionManager.updateFontSizeSp(updatedSp)
                                     }
                                     onModifierConsumed = {
                                         sessionManager.consumeStickyModifiersFromView()
                                     }
-                                    onUrlClicked = { url ->
-                                        sessionManager.openUrlInBrowser(url)
+                                    onCursorMetricsChanged = { metrics ->
+                                        cursorMetrics = metrics
                                     }
                                     terminalViewRef = this
                                     sessionManager.attachTerminalView(this)
@@ -263,68 +381,87 @@ fun TerminalTabScreen(
                                 terminalViewRef = view
                                 view.applyAppearance(appearance)
                                 view.touchScrollMode = uiState.touchScrollMode
-                                view.inputMode = uiState.inputMode
                                 view.isCtrlActive = uiState.ctrlSticky
                                 view.isAltActive = uiState.altSticky
+                                view.isShiftActive = uiState.shiftSticky
+                                view.onCursorMetricsChanged = { metrics ->
+                                    cursorMetrics = metrics
+                                }
                                 if (activeSession != null) {
                                     view.attachSession(activeSession)
                                 }
                             },
                         )
+                    }
 
-                        if (isFullscreen) {
-                            FullscreenFloatingControls(
-                                showExtraKeysToggle = appearance.showExtraKeys && uiState.isContainerInstalled,
-                                extraKeysVisible = showExtraKeysInFullscreen,
-                                onToggleExtraKeys = {
-                                    showExtraKeysInFullscreen = !showExtraKeysInFullscreen
-                                },
-                                onExitFullscreen = { onToggleFullscreen(false) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .displayCutoutPadding()
-                                    .padding(8.dp),
-                            )
-                        }
-
-                        if (uiState.touchScrollMode == TouchScrollMode.WHEEL_LOCK) {
-                            ScrollLockFloatingIndicator(
-                                onJumpToBottom = { terminalViewRef?.scrollToBottom() },
-                                onUnlock = { sessionManager.toggleTouchScrollMode() },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(12.dp),
-                            )
-                        }
+                    if (uiState.touchScrollMode == TouchScrollMode.WHEEL_LOCK) {
+                        ScrollLockFloatingIndicator(
+                            onJumpToBottom = { terminalViewRef?.scrollToBottom() },
+                            onUnlock = { sessionManager.toggleTouchScrollMode() },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = collapsedExtraKeysReserveDp + 12.dp, end = 12.dp)
+                                .offset { IntOffset(0, -extraKeysShiftPx) },
+                        )
                     }
                 }
-            }
 
-            if (appearance.showExtraKeys &&
-                uiState.isContainerInstalled &&
-                uiState.tabs.isNotEmpty() &&
-                (!isFullscreen || showExtraKeysInFullscreen)
-            ) {
-                ExtraKeysBar(
-                    ctrlSticky = uiState.ctrlSticky,
-                    altSticky = uiState.altSticky,
-                    touchScrollMode = uiState.touchScrollMode,
-                    inputMode = uiState.inputMode,
-                    isExpanded = uiState.extraKeysExpanded,
-                    detectedUrlCount = detectedUrls.size,
-                    vibrateOnKey = appearance.vibrateOnKey,
-                    onKeyPress = { keyId ->
-                        if (keyId == ExtraKeyId.URLS) {
-                            sessionManager.refreshDetectedUrlsFromActiveView()
-                            showUrlPickerDialog = true
-                        } else {
-                            sessionManager.sendExtraKey(keyId)
-                        }
-                    },
-                    onSendImeText = { text ->
-                        sessionManager.sendText(text)
-                    },
-                )
+                if (showExtraKeys) {
+                    ExtraKeysBar(
+                        ctrlSticky = uiState.ctrlSticky,
+                        altSticky = uiState.altSticky,
+                        shiftSticky = uiState.shiftSticky,
+                        touchScrollMode = uiState.touchScrollMode,
+                        isExpanded = uiState.extraKeysExpanded,
+                        isFullscreen = isFullscreen,
+                        vibrateOnKey = appearance.vibrateOnKey,
+                        onKeyPress = { keyId ->
+                            when (keyId) {
+                                ExtraKeyId.ATTACH_FILE -> attachFilesLauncher.launch(arrayOf("*/*"))
+                                ExtraKeyId.HIDE_KEYS -> showExtraKeysInFullscreen = false
+                                ExtraKeyId.EXIT_FULLSCREEN -> onToggleFullscreen(false)
+                                else -> sessionManager.sendExtraKey(keyId)
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset { IntOffset(0, -extraKeysShiftPx) }
+                            .onSizeChanged { size ->
+                                currentExtraKeysHeightPx = size.height
+                            },
+                    )
+                } else if (isFullscreen && uiState.isContainerInstalled && uiState.tabs.isNotEmpty()) {
+                    // Minimal translucent bottom-center gesture handle to bring back fullscreen keys.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .offset { IntOffset(0, -extraKeysShiftPx) }
+                            .width(120.dp)
+                            .height(26.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { showExtraKeysInFullscreen = true },
+                            )
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures { _, dragAmount ->
+                                    if (dragAmount < -10f) {
+                                        showExtraKeysInFullscreen = true
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(46.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.42f)),
+                        )
+                    }
+                }
             }
         }
 
@@ -353,14 +490,25 @@ fun TerminalTabScreen(
                 showDrawer = false
                 scope.launch { sessionManager.restartActiveTab() }
             },
-            onToggleInputMode = {
-                sessionManager.toggleInputMode()
-            },
             onOpenFileBrowser = {
                 showDrawer = false
                 val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
                 if (targetId != null) {
                     onOpenFileBrowser(targetId)
+                }
+            },
+            onOpenContainerSettings = {
+                showDrawer = false
+                val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
+                if (targetId != null) {
+                    onOpenContainerSettings(targetId)
+                }
+            },
+            onOpenAgentConfig = {
+                showDrawer = false
+                val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
+                if (targetId != null) {
+                    onOpenAgentConfig(targetId)
                 }
             },
             onNavigateToContainers = {
@@ -387,20 +535,6 @@ fun TerminalTabScreen(
                 onNavigateToContainers()
             },
             onDismiss = { showContainerPickerDialog = false },
-        )
-    }
-
-    if (showUrlPickerDialog) {
-        DetectedUrlsDialog(
-            urls = detectedUrls,
-            onOpenUrl = { url ->
-                showUrlPickerDialog = false
-                sessionManager.openUrlInBrowser(url)
-            },
-            onCopyUrl = { url ->
-                sessionManager.copyToClipboard(url)
-            },
-            onDismiss = { showUrlPickerDialog = false },
         )
     }
 }
@@ -538,8 +672,9 @@ private fun TerminalSidebarDrawer(
     onCloseTab: (String) -> Unit,
     onEnterFullscreen: () -> Unit,
     onRestartActiveTab: () -> Unit,
-    onToggleInputMode: () -> Unit,
     onOpenFileBrowser: () -> Unit,
+    onOpenContainerSettings: () -> Unit,
+    onOpenAgentConfig: () -> Unit,
     onNavigateToContainers: () -> Unit,
 ) {
     val accent = AgySemanticColors.accentColor()
@@ -758,14 +893,18 @@ private fun TerminalSidebarDrawer(
                         }
                         item {
                             DrawerActionRow(
-                                title = "切换输入模式 (${uiState.inputMode.label})",
-                                subtitle = if (uiState.inputMode == TerminalInputMode.DIRECT) {
-                                    "当前：直接按键发送"
-                                } else {
-                                    "当前：中文输入法组合栏"
-                                },
-                                enabled = uiState.isContainerInstalled,
-                                onClick = onToggleInputMode,
+                                title = "当前容器设置",
+                                subtitle = "启动参数、自动启动 Agent 与多 Agent 配置",
+                                enabled = uiState.activeContainerId != null,
+                                onClick = onOpenContainerSettings,
+                            )
+                        }
+                        item {
+                            DrawerActionRow(
+                                title = "Agent 配置文件编辑器",
+                                subtitle = "可视化编辑 Agy / Codex / Claude 配置文件",
+                                enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
+                                onClick = onOpenAgentConfig,
                             )
                         }
                         item {
@@ -912,49 +1051,6 @@ private fun StatusBanner(text: String) {
             fontSize = 12.sp,
             color = accent,
         )
-    }
-}
-
-@Composable
-private fun FullscreenFloatingControls(
-    showExtraKeysToggle: Boolean,
-    extraKeysVisible: Boolean,
-    onToggleExtraKeys: () -> Unit,
-    onExitFullscreen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = MiuixTheme.colorScheme.surface.copy(alpha = 0.78f),
-        border = BorderStroke(
-            0.75.dp,
-            MiuixTheme.colorScheme.outline.copy(alpha = 0.35f),
-        ),
-        shadowElevation = 4.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (showExtraKeysToggle) {
-                Text(
-                    text = if (extraKeysVisible) "隐藏按键" else "显示按键",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.clickable(onClick = onToggleExtraKeys),
-                )
-            }
-            Text(
-                text = "⤢ 退出",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AgySemanticColors.accentColor(),
-                modifier = Modifier.clickable(onClick = onExitFullscreen),
-            )
-        }
     }
 }
 
@@ -1151,123 +1247,6 @@ private fun NewTabContainerPickerDialog(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
-    }
-}
-
-@Composable
-private fun DetectedUrlsDialog(
-    urls: List<String>,
-    onOpenUrl: (String) -> Unit,
-    onCopyUrl: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val accent = AgySemanticColors.accentColor()
-    val running = AgySemanticColors.runningColor()
-
-    WindowDialog(
-        show = true,
-        title = "终端检测到的链接",
-        summary = "点击可直接在浏览器中打开 Google OAuth 登录或回调链接",
-        onDismissRequest = onDismiss,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (urls.isEmpty()) {
-                Text(
-                    text = "当前终端缓冲区暂未检测到 HTTP/HTTPS 链接。运行 agy 登录时打印的链接会自动出现在这里，也可直接在终端中单击链接打开。",
-                    fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(urls, key = { it }) { url ->
-                        val oauth = TerminalUrlDetector.isOAuthUrl(url)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                0.75.dp,
-                                if (oauth) running.copy(alpha = 0.5f) else MiuixTheme.colorScheme.outline.copy(alpha = 0.2f),
-                            ),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenUrl(url) }
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (oauth) {
-                                    StatusPill(text = "OAuth 登录链接", color = running)
-                                }
-                                SelectionContainer {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 120.dp)
-                                            .verticalScroll(rememberScrollState()),
-                                    ) {
-                                        Text(
-                                            text = url,
-                                            fontSize = 12.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = accent,
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "复制",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        modifier = Modifier
-                                            .clickable { onCopyUrl(url) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    )
-                                    Text(
-                                        text = "浏览器打开",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        color = accent,
-                                        modifier = Modifier
-                                            .clickable { onOpenUrl(url) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-            ) {
-                Text(
-                    text = "关闭",
-                    style = MiuixTheme.textStyles.button,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
         }
     }
 }

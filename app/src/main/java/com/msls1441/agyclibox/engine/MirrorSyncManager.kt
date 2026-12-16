@@ -11,8 +11,9 @@ import java.io.File
 
 /**
  * Synchronizes Ubuntu 24.04 (noble) APT mirror sources bidirectionally between app state
- * ([ContainerRepository]) and the container's /etc/apt/sources.list.d/ubuntu.sources +
- * /etc/apt/sources.list, then optionally executes `apt-get update` inside PRoot.
+ * ([ContainerRepository]) and the container's single deb822 `/etc/apt/sources.list.d/ubuntu.sources`
+ * (while deduplicating legacy `/etc/apt/sources.list`), then optionally executes `apt-get update`
+ * inside PRoot.
  */
 class MirrorSyncManager(
     private val context: Context,
@@ -39,49 +40,47 @@ class MirrorSyncManager(
         runAptUpdate: Boolean = true,
         onLog: ((String) -> Unit)? = null,
     ): Result<List<String>> = withContext(Dispatchers.IO) {
-        val logs = mutableListOf<String>()
-        fun emit(line: String) {
-            logs += line
-            onLog?.invoke(line)
-        }
-
-        val rootfs = ContainerPaths.rootfsDir(context.filesDir, container.id)
-        if (!ContainerPaths.isRootfsPopulated(context.filesDir, container.id)) {
-            return@withContext Result.failure(
-                IllegalStateException("Container '${container.name}' rootfs is not installed."),
-            )
-        }
-
-        val mirrorUrl = MirrorConfigGenerator.resolveMirrorUrl(container)
-        emit("[MirrorSync] Writing APT sources for ${container.mirrorSource.displayName} ($mirrorUrl)")
-
-        // Write host-side files directly inside rootfs first so they are immediately updated even offline.
-        writeAptSourcesFiles(rootfs, mirrorUrl)
-
-        if (!runAptUpdate) {
-            emit("[MirrorSync] APT source files updated (apt-get update skipped).")
-            return@withContext Result.success(logs)
-        }
-
-        val settings = settingsRepository.getSnapshot()
-        val selection = ProvisioningScriptSelector.selectMirrorSyncScript(mirrorUrl)
-        val result = processRunner.runScript(
-            container = container,
-            selection = selection,
-            proxyConfig = settings.proxyConfig,
-            scriptArgs = listOf(mirrorUrl),
-            onLog = { line ->
+        runCatching {
+            val logs = mutableListOf<String>()
+            fun emit(line: String) {
                 logs += line
                 onLog?.invoke(line)
-            },
-        )
+            }
 
-        if (result.exitCode == 0) {
-            Result.success(logs)
-        } else {
-            Result.failure(
-                IllegalStateException("Mirror sync failed with exit code ${result.exitCode}"),
+            val rootfs = ContainerPaths.rootfsDir(context.filesDir, container.id)
+            if (!ContainerPaths.isRootfsPopulated(context.filesDir, container.id)) {
+                throw IllegalStateException("Container '${container.name}' rootfs is not installed.")
+            }
+
+            val mirrorUrl = MirrorConfigGenerator.resolveMirrorUrl(container)
+            emit("[MirrorSync] Writing APT sources for ${container.mirrorSource.displayName} ($mirrorUrl)")
+
+            // Write host-side files directly inside rootfs first so they are immediately updated even offline.
+            writeAptSourcesFiles(rootfs, mirrorUrl)
+
+            if (!runAptUpdate) {
+                emit("[MirrorSync] APT source files updated (apt-get update skipped).")
+                return@runCatching logs
+            }
+
+            val settings = settingsRepository.getSnapshot()
+            val selection = ProvisioningScriptSelector.selectMirrorSyncScript(mirrorUrl)
+            val result = processRunner.runScript(
+                container = container,
+                selection = selection,
+                proxyConfig = settings.proxyConfig,
+                scriptArgs = listOf(mirrorUrl),
+                onLog = { line ->
+                    logs += line
+                    onLog?.invoke(line)
+                },
             )
+
+            if (result.exitCode == 0) {
+                logs
+            } else {
+                throw IllegalStateException("Mirror sync failed with exit code ${result.exitCode}")
+            }
         }
     }
 
@@ -93,7 +92,16 @@ class MirrorSyncManager(
 
             val legacySources = File(rootfsDir, "etc/apt/sources.list")
             legacySources.parentFile?.mkdirs()
-            legacySources.writeText(MirrorConfigGenerator.generateLegacySourcesList(mirrorUrl))
+            val existingLegacy = if (legacySources.exists()) {
+                runCatching { legacySources.readText() }.getOrDefault("")
+            } else {
+                ""
+            }
+            val cleanedLegacy = MirrorConfigGenerator.stripDuplicateUbuntuSourcesFromLegacyList(
+                existingContent = existingLegacy,
+                mirrorUrl = mirrorUrl,
+            )
+            legacySources.writeText(cleanedLegacy)
         }
     }
 }

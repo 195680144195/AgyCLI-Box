@@ -1,14 +1,24 @@
 package com.msls1441.agyclibox.engine
 
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.MountBinding
 import com.msls1441.agyclibox.model.ProxyConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.TimeZone
 
 class ProotCommandBuilderTest {
+
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
 
     private val samplePaths = ProotPathsConfig(
         prootBinaryPath = "/data/app/lib/arm64/libproot.so",
@@ -172,6 +182,95 @@ class ProotCommandBuilderTest {
         assertEquals(
             "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/",
             spec.environment["AGY_MIRROR_URL"],
+        )
+    }
+
+    @Test
+    fun `buildShellLaunch injects cross-container shared mount and AGYCLI_SHARED_DIR env var`() {
+        val container = ContainerConfig(
+            id = "c1",
+            name = "Default",
+            mounts = listOf(MountBinding.defaultMount()),
+        )
+        val fakeFilesDir = File("/data/user/0/com.msls1441.agyclibox/files")
+        val sharedMount = ProotCommandBuilder.buildCrossContainerSharedMount(
+            filesDir = fakeFilesDir,
+            shareConfig = CrossContainerShareConfig(enabled = true),
+            ensureHostDir = false,
+        )
+        assertNotNull(sharedMount)
+
+        val spec = ProotCommandBuilder.buildShellLaunch(
+            container = container,
+            paths = samplePaths,
+            extraMounts = listOf(sharedMount!!),
+        )
+        assertTrue(
+            spec.command.contains("/data/user/0/com.msls1441.agyclibox/files/containers-shared:/root/containers-shared"),
+        )
+        assertEquals("/root/containers-shared", spec.environment["AGYCLI_SHARED_DIR"])
+    }
+
+    @Test
+    fun `DEFAULT_PATH includes claude and npm-global bins and TZ is injected`() {
+        assertTrue(ProotCommandBuilder.DEFAULT_PATH.contains("/root/.local/bin"))
+        assertTrue(ProotCommandBuilder.DEFAULT_PATH.contains("/root/.claude/local"))
+        assertTrue(ProotCommandBuilder.DEFAULT_PATH.contains("/root/.npm-global/bin"))
+
+        val container = ContainerConfig(id = "c1", name = "TzTest")
+        val env = ProotCommandBuilder.buildEnvironment(container, samplePaths)
+        assertTrue(!env["TZ"].isNullOrBlank())
+
+        // User explicit TZ override via container.envVars must win
+        val overrideEnv = ProotCommandBuilder.buildEnvironment(
+            container = container.copy(envVars = mapOf("TZ" to "Europe/London")),
+            paths = samplePaths,
+        )
+        assertEquals("Europe/London", overrideEnv["TZ"])
+    }
+
+    @Test
+    fun `formatPosixTimezone uses inverted POSIX sign convention and resolveGuestTimezoneEnv checks zoneinfo`() {
+        val winterEpochMs = 1736899200000L // 2025-01-15T00:00:00Z (non-DST)
+        assertEquals(
+            "UTC-8",
+            ProotCommandBuilder.formatPosixTimezone(TimeZone.getTimeZone("Asia/Shanghai"), winterEpochMs),
+        )
+        assertEquals(
+            "UTC+5",
+            ProotCommandBuilder.formatPosixTimezone(TimeZone.getTimeZone("GMT-05:00"), winterEpochMs),
+        )
+        assertEquals(
+            "UTC-5:30",
+            ProotCommandBuilder.formatPosixTimezone(TimeZone.getTimeZone("Asia/Kolkata"), winterEpochMs),
+        )
+        assertEquals(
+            "UTC0",
+            ProotCommandBuilder.formatPosixTimezone(TimeZone.getTimeZone("UTC"), winterEpochMs),
+        )
+
+        val rootfsWithoutTzdata = tempFolder.newFolder("rootfs-no-tz")
+        assertEquals(
+            "UTC-8",
+            ProotCommandBuilder.resolveGuestTimezoneEnv(
+                rootfsDir = rootfsWithoutTzdata,
+                timeZone = TimeZone.getTimeZone("Asia/Shanghai"),
+                nowMs = winterEpochMs,
+            ),
+        )
+
+        val zoneFile = File(rootfsWithoutTzdata, "usr/share/zoneinfo/Asia/Shanghai").apply {
+            parentFile!!.mkdirs()
+            writeText("TZif2")
+        }
+        assertTrue(zoneFile.exists())
+        assertEquals(
+            "Asia/Shanghai",
+            ProotCommandBuilder.resolveGuestTimezoneEnv(
+                rootfsDir = rootfsWithoutTzdata,
+                timeZone = TimeZone.getTimeZone("Asia/Shanghai"),
+                nowMs = winterEpochMs,
+            ),
         )
     }
 }
