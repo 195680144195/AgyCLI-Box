@@ -27,8 +27,8 @@ log() {
 log "=== Phase 1: Repairing Container Environment ($PROFILE) ==="
 
 log "Step 1/5: Checking /tmp, /etc/resolv.conf, and APT sandbox config..."
-mkdir -p /tmp /tmp/.agycli /var/tmp /etc /etc/apt/apt.conf.d /etc/profile.d /var/cache/apt/archives/partial /var/lib/apt/lists/partial /root/.local/bin /usr/local/bin
-chmod 1777 /tmp /tmp/.agycli /var/tmp 2>/dev/null || true
+mkdir -p /tmp /tmp/.agycli /tmp/.agycli/req /var/tmp /etc /etc/apt/apt.conf.d /etc/profile.d /var/cache/apt/archives/partial /var/lib/apt/lists/partial /root/.local/bin /usr/local/bin
+chmod 1777 /tmp /tmp/.agycli /tmp/.agycli/req /var/tmp 2>/dev/null || true
 chmod 755 /root /root/.local /root/.local/bin 2>/dev/null || true
 printf 'APT::Sandbox::User "root";\n' > /etc/apt/apt.conf.d/99agyclibox-proot
 
@@ -67,6 +67,7 @@ if [ "$PROFILE" = "standard" ]; then
         xz-utils
         libc-bin
         libstdc++6
+        tzdata
         locales
         python3
         python3-pip
@@ -79,6 +80,7 @@ else
         curl
         tar
         gzip
+        tzdata
     )
 fi
 
@@ -100,31 +102,56 @@ fi
 dpkg --configure -a || log "WARN: post-install dpkg --configure -a reported non-zero status"
 apt-get -f install -y || log "WARN: apt-get -f install reported non-zero status"
 update-ca-certificates --fresh || update-ca-certificates || true
+
+HOST_TZ=""
+if [ -s /etc/timezone ]; then
+    HOST_TZ="$(head -n 1 /etc/timezone | tr -d '[:space:]')"
+elif [ -n "${TZ:-}" ] && [ -f "/usr/share/zoneinfo/${TZ}" ]; then
+    HOST_TZ="${TZ}"
+fi
+if [ -n "$HOST_TZ" ] && [ -f "/usr/share/zoneinfo/${HOST_TZ}" ]; then
+    printf '%s\n' "$HOST_TZ" > /etc/timezone
+    ln -snf "/usr/share/zoneinfo/${HOST_TZ}" /etc/localtime
+fi
+
 if [ "$PROFILE" = "standard" ] && command -v locale-gen >/dev/null 2>&1; then
     locale-gen en_US.UTF-8 C.UTF-8 || true
 fi
 
-log "Step 4/5: Verifying ~/.bashrc and ~/.profile PATH & proxy profile..."
-touch /root/.bashrc /root/.profile
-PATH_LINE='export PATH="$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin:/usr/local/bin:$PATH"'
-BROWSER_LINE='export BROWSER="/usr/local/bin/agycli-open-url"'
-PROXY_SOURCE_LINE='[ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh'
+log "Step 4/5: Verifying idempotent /etc/profile.d/agyclibox_env.sh & ~/.bashrc..."
+cat > /etc/profile.d/agyclibox_env.sh <<'EOF'
+# Managed by AgyCLI Box (idempotent environment setup)
+_agyclibox_prepend_path() {
+    case ":${PATH:-}:" in
+        *":$1:"*) ;;
+        *) PATH="$1${PATH:+:$PATH}" ;;
+    esac
+}
+_agyclibox_prepend_path "/usr/local/bin"
+_agyclibox_prepend_path "$HOME/.npm-global/bin"
+_agyclibox_prepend_path "$HOME/.claude/local"
+_agyclibox_prepend_path "$HOME/.local/bin"
+export PATH
+unset -f _agyclibox_prepend_path
 
-for rc in /root/.bashrc /root/.profile; do
-    if ! grep -Fq '.local/bin' "$rc" 2>/dev/null; then
-        {
-            echo ""
-            echo "# Added by AgyCLI Box Repair"
-            echo "$PATH_LINE"
-        } >> "$rc"
-    fi
-    if ! grep -Fq 'agycli-open-url' "$rc" 2>/dev/null; then
-        echo "$BROWSER_LINE" >> "$rc"
-    fi
-    if ! grep -Fq 'agyclibox_proxy.sh' "$rc" 2>/dev/null; then
-        echo "$PROXY_SOURCE_LINE" >> "$rc"
-    fi
-done
+export BROWSER="${BROWSER:-/usr/local/bin/agycli-open-url}"
+_AGYCLIBOX_ENV_LOADED=1
+EOF
+chmod 644 /etc/profile.d/agyclibox_env.sh
+
+touch /root/.bashrc
+if ! grep -Fq '# >>> AgyCLI Box managed env >>>' /root/.bashrc 2>/dev/null; then
+    cat >> /root/.bashrc <<'EOF'
+
+# >>> AgyCLI Box managed env >>>
+if [ -z "${_AGYCLIBOX_ENV_LOADED:-}" ]; then
+    _AGYCLIBOX_ENV_LOADED=1
+    [ -f /etc/profile.d/agyclibox_env.sh ] && . /etc/profile.d/agyclibox_env.sh
+    [ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh
+fi
+# <<< AgyCLI Box managed env <<<
+EOF
+fi
 
 if [ -f /etc/profile.d/agyclibox_proxy.sh ]; then
     # shellcheck disable=SC1091

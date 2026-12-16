@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.system.Os
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -56,9 +57,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -244,6 +242,8 @@ fun AboutScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                     HyperOsStackedRow(value = deviceInfo.osVersion, label = "OS 版本")
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    HyperOsStackedRow(value = deviceInfo.kernelVersion, label = "内核版本")
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                     HyperOsStackedRow(value = deviceInfo.cpuAbi, label = "CPU 架构")
                 }
 
@@ -255,42 +255,18 @@ fun AboutScreen(
                     ArrowPreference(
                         title = "GitHub 项目主页",
                         summary = AppUpdateChecker.GITHUB_REPO_URL,
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.Info,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
                         onClick = { openUrl(AppUpdateChecker.GITHUB_REPO_URL) },
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "版本发布页 (Releases)",
                         summary = "查看正式版与测试版历史更新记录",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.Download,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
                         onClick = { openUrl(AppUpdateChecker.GITHUB_RELEASES_URL) },
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
                         summary = "当前更新通道：${currentChannel.displayName} · 当前版本 v${BuildConfig.VERSION_NAME}",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.Refresh,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
                         onClick = {
                             if (!isCheckingUpdate) {
                                 onCheckUpdate()
@@ -334,6 +310,7 @@ fun AboutScreen(
                                     appendLine("Device: ${deviceInfo.deviceName} (${deviceInfo.model})")
                                     appendLine("Android: ${deviceInfo.androidVersion}")
                                     appendLine("OS: ${deviceInfo.osVersion}")
+                                    appendLine("Kernel: ${deviceInfo.kernelVersion}")
                                     appendLine("ABI: ${deviceInfo.cpuAbi}")
                                 }
                                 val cm = context.getSystemService(ClipboardManager::class.java)
@@ -391,6 +368,7 @@ private data class DeviceDiagnostics(
     val model: String,
     val androidVersion: String,
     val osVersion: String,
+    val kernelVersion: String,
     val cpuAbi: String,
 )
 
@@ -404,11 +382,18 @@ private fun collectDeviceDiagnostics(context: Context): DeviceDiagnostics {
         ?: readSystemProperty("ro.miui.ui.version.name")
         ?: Build.DISPLAY
 
+    val kernelVer = runCatching { Os.uname().release }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getProperty("os.version")?.takeIf { it.isNotBlank() }
+        ?: "Unknown"
+
     return DeviceDiagnostics(
         deviceName = deviceName,
         model = Build.MODEL,
         androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
         osVersion = osVer,
+        kernelVersion = kernelVer,
         cpuAbi = Build.SUPPORTED_ABIS.joinToString(", "),
     )
 }

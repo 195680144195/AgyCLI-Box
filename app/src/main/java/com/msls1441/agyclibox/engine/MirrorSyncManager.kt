@@ -11,8 +11,9 @@ import java.io.File
 
 /**
  * Synchronizes Ubuntu 24.04 (noble) APT mirror sources bidirectionally between app state
- * ([ContainerRepository]) and the container's /etc/apt/sources.list.d/ubuntu.sources +
- * /etc/apt/sources.list, then optionally executes `apt-get update` inside PRoot.
+ * ([ContainerRepository]) and the container's single deb822 `/etc/apt/sources.list.d/ubuntu.sources`
+ * (while deduplicating legacy `/etc/apt/sources.list`), then optionally executes `apt-get update`
+ * inside PRoot.
  */
 class MirrorSyncManager(
     private val context: Context,
@@ -91,7 +92,16 @@ class MirrorSyncManager(
 
             val legacySources = File(rootfsDir, "etc/apt/sources.list")
             legacySources.parentFile?.mkdirs()
-            legacySources.writeText(MirrorConfigGenerator.generateLegacySourcesList(mirrorUrl))
+            val existingLegacy = if (legacySources.exists()) {
+                runCatching { legacySources.readText() }.getOrDefault("")
+            } else {
+                ""
+            }
+            val cleanedLegacy = MirrorConfigGenerator.stripDuplicateUbuntuSourcesFromLegacyList(
+                existingContent = existingLegacy,
+                mirrorUrl = mirrorUrl,
+            )
+            legacySources.writeText(cleanedLegacy)
         }
     }
 }

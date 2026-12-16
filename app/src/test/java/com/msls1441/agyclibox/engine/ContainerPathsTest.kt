@@ -73,6 +73,7 @@ class ContainerPathsTest {
         val filesDir = tempFolder.newFolder("files-ipc")
         val id = "ubuntu-ipc"
         val ipcDir = ContainerPaths.agycliIpcDir(filesDir, id)
+        val queueDir = ContainerPaths.agycliUrlQueueDir(filesDir, id)
         val req = ContainerPaths.agycliUrlRequestFile(filesDir, id)
         val log = ContainerPaths.agycliUrlLogFile(filesDir, id)
 
@@ -80,6 +81,7 @@ class ContainerPathsTest {
             File(filesDir, "containers/ubuntu-ipc/rootfs/tmp/.agycli").absolutePath,
             ipcDir.absolutePath,
         )
+        assertEquals(File(ipcDir, "req").absolutePath, queueDir.absolutePath)
         assertEquals(File(ipcDir, "open_url.req").absolutePath, req.absolutePath)
         assertEquals(File(ipcDir, "urls.log").absolutePath, log.absolutePath)
     }

@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -582,8 +583,9 @@ class TerminalSessionManager(
     }
 
     /**
-     * Polls `/tmp/.agycli/open_url.req` so `agy` Google OAuth login redirects automatically
-     * open in the Android system browser.
+     * Polls `/tmp/.agycli/req/` `.req` spool files (and legacy `/tmp/.agycli/open_url.req`) so
+     * OAuth login redirects automatically open in the Android system browser without losing
+     * concurrent requests.
      */
     private fun startUrlBridgePoller() {
         scope.launch {
@@ -601,12 +603,8 @@ class TerminalSessionManager(
                 val requestedUrls = withContext(Dispatchers.IO) {
                     val found = mutableListOf<String>()
                     for (cid in containerIds) {
-                        val reqFile = ContainerPaths.agycliUrlRequestFile(context.filesDir, cid)
-                        if (reqFile.exists() && reqFile.length() > 0L) {
-                            val raw = runCatching { reqFile.readText() }.getOrNull().orEmpty()
-                            runCatching { reqFile.delete() }
-                            parseRawBridgeUrls(raw).forEach { found.add(it) }
-                        }
+                        val ipcDir = ContainerPaths.agycliIpcDir(context.filesDir, cid)
+                        drainUrlRequests(ipcDir).forEach { found.add(it) }
                     }
                     found.distinct()
                 }
@@ -624,18 +622,6 @@ class TerminalSessionManager(
                 }
             }
         }
-    }
-
-    private fun parseRawBridgeUrls(raw: String): List<String> {
-        if (raw.isBlank()) return emptyList()
-        return raw.lineSequence()
-            .map { it.trim() }
-            .filter { line ->
-                line.startsWith("https://", ignoreCase = true) ||
-                    line.startsWith("http://", ignoreCase = true)
-            }
-            .distinct()
-            .toList()
     }
 
     private fun syncActiveSessionPointer() {
@@ -744,5 +730,43 @@ class TerminalSessionManager(
          */
         internal fun shouldKillSession(pid: Int, hasEmulator: Boolean): Boolean =
             hasEmulator && pid > 0
+
+        /**
+         * Drains atomic `.req` spool files in `<ipcDir>/req/` (ignoring in-progress `.tmp*` files)
+         * as well as the legacy `<ipcDir>/open_url.req` file, deleting each file after reading.
+         */
+        internal fun drainUrlRequests(ipcDir: File): List<String> {
+            val found = mutableListOf<String>()
+            val queueDir = File(ipcDir, "req")
+            if (queueDir.isDirectory) {
+                val reqFiles = queueDir.listFiles { f ->
+                    f.isFile && !f.name.startsWith(".") && f.name.endsWith(".req")
+                }?.sortedBy { it.name }.orEmpty()
+                for (f in reqFiles) {
+                    val raw = runCatching { f.readText() }.getOrNull().orEmpty()
+                    runCatching { f.delete() }
+                    parseRawBridgeUrls(raw).forEach { found.add(it) }
+                }
+            }
+            val legacyReq = File(ipcDir, "open_url.req")
+            if (legacyReq.exists() && legacyReq.length() > 0L) {
+                val raw = runCatching { legacyReq.readText() }.getOrNull().orEmpty()
+                runCatching { legacyReq.delete() }
+                parseRawBridgeUrls(raw).forEach { found.add(it) }
+            }
+            return found.distinct()
+        }
+
+        internal fun parseRawBridgeUrls(raw: String): List<String> {
+            if (raw.isBlank()) return emptyList()
+            return raw.lineSequence()
+                .map { it.trim() }
+                .filter { line ->
+                    line.startsWith("https://", ignoreCase = true) ||
+                        line.startsWith("http://", ignoreCase = true)
+                }
+                .distinct()
+                .toList()
+        }
     }
 }

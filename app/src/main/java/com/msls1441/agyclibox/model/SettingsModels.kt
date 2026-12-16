@@ -42,6 +42,8 @@ data class TerminalAppearance(
     val touchScrollSpeed: Float = 1.0f,
     val showExtraKeys: Boolean = true,
     val vibrateOnKey: Boolean = false,
+    val fontId: String = "builtin_default",
+    val customFontName: String = "",
 )
 
 @Serializable

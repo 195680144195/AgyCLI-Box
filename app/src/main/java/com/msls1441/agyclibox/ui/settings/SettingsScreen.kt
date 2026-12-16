@@ -3,6 +3,7 @@ package com.msls1441.agyclibox.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -65,10 +68,15 @@ import com.msls1441.agyclibox.model.TerminalColorScheme
 import com.msls1441.agyclibox.model.ThemeMode
 import com.msls1441.agyclibox.model.UpdateChannel
 import com.msls1441.agyclibox.service.ContainerKeepAliveService
+import com.msls1441.agyclibox.terminal.FontDownloadProgress
+import com.msls1441.agyclibox.terminal.TerminalFontCategory
+import com.msls1441.agyclibox.terminal.TerminalFontManager
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -83,7 +91,6 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
@@ -140,6 +147,47 @@ fun SettingsScreen(
 
     // Proxy dialog
     var showProxyDialog by remember { mutableStateOf(false) }
+
+    // Terminal font picker & on-demand download dialog
+    var showFontPickerDialog by remember { mutableStateOf(false) }
+    var downloadingFontId by remember { mutableStateOf<String?>(null) }
+    var fontDownloadProgress by remember { mutableStateOf(FontDownloadProgress()) }
+    var fontDownloadError by remember { mutableStateOf<String?>(null) }
+    var fontDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var fontCacheVersion by remember { mutableStateOf(0) }
+
+    val localFontPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            var displayName = "custom-font.ttf"
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: displayName
+                }
+            }
+            scope.launch {
+                val res = TerminalFontManager.importLocalFont(context, uri, displayName)
+                res.onSuccess { cleanName ->
+                    settingsRepository.setTerminalAppearance(
+                        settings.terminalAppearance.copy(
+                            fontId = TerminalFontManager.ID_CUSTOM_LOCAL,
+                            customFontName = cleanName,
+                        ),
+                    )
+                    fontCacheVersion++
+                    fontDownloadError = null
+                    showFontPickerDialog = false
+                    Toast.makeText(context, "已导入并应用本地字体：$cleanName", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    val msg = err.message ?: "本地字体导入失败"
+                    fontDownloadError = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     val offlinePackagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -452,6 +500,19 @@ fun SettingsScreen(
                         },
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "终端字体",
+                        summary = TerminalFontManager.resolveDisplayName(
+                            appearance.fontId,
+                            appearance.customFontName,
+                        ),
+                        onClick = {
+                            fontDownloadError = null
+                            fontCacheVersion++
+                            showFontPickerDialog = true
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
                         checked = appearance.showExtraKeys,
                         onCheckedChange = { show ->
@@ -538,14 +599,6 @@ fun SettingsScreen(
                     ArrowPreference(
                         title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
                         summary = "当前版本 v${BuildConfig.VERSION_NAME} · ${activeChannel.displayName}通道",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.Refresh,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
                         onClick = {
                             if (!isCheckingUpdate) {
                                 onCheckUpdate()
@@ -556,14 +609,6 @@ fun SettingsScreen(
                     ArrowPreference(
                         title = "关于 AgyCLI Box",
                         summary = "v${BuildConfig.VERSION_NAME} · GitHub 仓库与设备信息",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.Info,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        },
                         onClick = onOpenAbout,
                     )
                 }
@@ -1035,6 +1080,347 @@ fun SettingsScreen(
                         }
                     },
                 )
+            }
+        }
+    }
+
+    // Terminal Font Picker Dialog (Online On-Demand Download + Local Font Import)
+    if (showFontPickerDialog) {
+        val currentAppearance = settings.terminalAppearance
+        val downloadedBytes = remember(fontCacheVersion, downloadingFontId) {
+            TerminalFontManager.totalDownloadedFontsBytes(context.filesDir)
+        }
+        val activeDownloadSpec = downloadingFontId?.let { TerminalFontManager.findSpec(it) }
+
+        WindowDialog(
+            show = true,
+            title = "终端字体",
+            summary = "预置开源与手机厂商字体均不内置，点选即在线下载并即时生效；亦支持导入本地字体",
+            onDismissRequest = {
+                if (downloadingFontId == null) showFontPickerDialog = false
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (activeDownloadSpec != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.surface)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "正在下载：${activeDownloadSpec.displayName}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                        if (fontDownloadProgress.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { fontDownloadProgress.fraction },
+                            )
+                        } else {
+                            LinearProgressIndicator()
+                        }
+                        Text(
+                            text = fontDownloadProgress.statusText.ifBlank { "准备下载..." },
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+
+                fontDownloadError?.let { errMsg ->
+                    Text(
+                        text = errMsg,
+                        fontSize = 12.sp,
+                        color = AgySemanticColors.errorColor(),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 370.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TerminalFontCategory.entries.forEach { category ->
+                        val items = TerminalFontManager.PRESETS.filter { it.category == category }
+                        if (items.isNotEmpty()) {
+                            Text(
+                                text = category.title,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(top = 4.dp, start = 2.dp),
+                            )
+                            items.forEach { spec ->
+                                val isSelected = currentAppearance.fontId == spec.id
+                                val isLocal = remember(fontCacheVersion, downloadingFontId, spec.id) {
+                                    TerminalFontManager.isFontAvailableLocally(context.filesDir, spec.id)
+                                }
+                                val isDownloadingThis = downloadingFontId == spec.id
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelected) {
+                                                MiuixTheme.colorScheme.primary.copy(alpha = 0.13f)
+                                            } else {
+                                                MiuixTheme.colorScheme.surface
+                                            },
+                                        )
+                                        .clickable(enabled = downloadingFontId == null) {
+                                            fontDownloadError = null
+                                            if (isLocal) {
+                                                scope.launch {
+                                                    settingsRepository.setTerminalAppearance(
+                                                        currentAppearance.copy(fontId = spec.id),
+                                                    )
+                                                }
+                                                showFontPickerDialog = false
+                                                Toast.makeText(
+                                                    context,
+                                                    "已切换终端字体：${spec.displayName}",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                downloadingFontId = spec.id
+                                                fontDownloadProgress = FontDownloadProgress(
+                                                    statusText = "正在连接下载 ${spec.displayName}...",
+                                                )
+                                                fontDownloadJob = scope.launch {
+                                                    val res = TerminalFontManager.downloadFont(
+                                                        context = context,
+                                                        spec = spec,
+                                                        proxyConfig = settings.proxyConfig,
+                                                        onProgress = { prog ->
+                                                            scope.launch { fontDownloadProgress = prog }
+                                                        },
+                                                    )
+                                                    downloadingFontId = null
+                                                    fontDownloadJob = null
+                                                    fontCacheVersion++
+                                                    res.onSuccess {
+                                                        settingsRepository.setTerminalAppearance(
+                                                            settings.terminalAppearance.copy(fontId = spec.id),
+                                                        )
+                                                        showFontPickerDialog = false
+                                                        Toast.makeText(
+                                                            context,
+                                                            "已下载并应用：${spec.displayName}",
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }.onFailure { err ->
+                                                        if (err !is CancellationException) {
+                                                            fontDownloadError =
+                                                                "${spec.displayName} 下载失败：${err.message ?: "请检查网络或代理"}"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = spec.displayName,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) {
+                                                MiuixTheme.colorScheme.primary
+                                            } else {
+                                                MiuixTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                        Text(
+                                            text = spec.subtitle,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    val badgeLabel = when {
+                                        isDownloadingThis -> "下载中"
+                                        isSelected -> "使用中"
+                                        spec.isBuiltIn -> "内置"
+                                        isLocal -> "已下载"
+                                        else -> "下载 ${spec.approximateSizeLabel}"
+                                    }
+                                    val badgeBg = when {
+                                        isSelected || isDownloadingThis -> MiuixTheme.colorScheme.primary
+                                        isLocal || spec.isBuiltIn -> MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                        else -> MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    }
+                                    val badgeFg = when {
+                                        isSelected || isDownloadingThis -> MiuixTheme.colorScheme.onPrimary
+                                        isLocal || spec.isBuiltIn -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        else -> MiuixTheme.colorScheme.primary
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(badgeBg)
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = badgeLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = badgeFg,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Local Font Picker Entry
+                    Text(
+                        text = "本地字体文件",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 4.dp, start = 2.dp),
+                    )
+                    val isLocalCustomSelected = currentAppearance.fontId == TerminalFontManager.ID_CUSTOM_LOCAL
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isLocalCustomSelected) {
+                                    MiuixTheme.colorScheme.primary.copy(alpha = 0.13f)
+                                } else {
+                                    MiuixTheme.colorScheme.surface
+                                },
+                            )
+                            .clickable(enabled = downloadingFontId == null) {
+                                fontDownloadError = null
+                                localFontPicker.launch(
+                                    arrayOf(
+                                        "font/ttf",
+                                        "font/otf",
+                                        "font/collection",
+                                        "application/x-font-ttf",
+                                        "application/x-font-otf",
+                                        "application/octet-stream",
+                                        "*/*",
+                                    ),
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "选择本地字体 (.ttf / .otf / .ttc)",
+                                fontSize = 14.sp,
+                                fontWeight = if (isLocalCustomSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isLocalCustomSelected) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.onSurface
+                                },
+                            )
+                            Text(
+                                text = if (isLocalCustomSelected && currentAppearance.customFontName.isNotBlank()) {
+                                    "当前已导入：${currentAppearance.customFontName}（点击重新选择）"
+                                } else {
+                                    "从手机存储中选取任意 TrueType / OpenType 字体文件"
+                                },
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (isLocalCustomSelected) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    },
+                                )
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = if (isLocalCustomSelected) "使用中" else "浏览文件",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isLocalCustomSelected) {
+                                    MiuixTheme.colorScheme.onPrimary
+                                } else {
+                                    MiuixTheme.colorScheme.primary
+                                },
+                            )
+                        }
+                    }
+                }
+
+                when {
+                    downloadingFontId != null -> {
+                        Button(
+                            onClick = {
+                                fontDownloadJob?.cancel()
+                                fontDownloadJob = null
+                                downloadingFontId = null
+                                fontDownloadError = "已取消字体下载"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("取消下载", style = MiuixTheme.textStyles.button)
+                        }
+                    }
+
+                    downloadedBytes > 0L -> {
+                        DialogActionFooter(
+                            negativeText = "清理已下 (${formatBytes(downloadedBytes)})",
+                            positiveText = "关闭",
+                            onNegative = {
+                                TerminalFontManager.clearDownloadedFonts(context.filesDir)
+                                fontCacheVersion++
+                                if (currentAppearance.fontId != TerminalFontManager.ID_BUILTIN_DEFAULT) {
+                                    scope.launch {
+                                        settingsRepository.setTerminalAppearance(
+                                            currentAppearance.copy(
+                                                fontId = TerminalFontManager.ID_BUILTIN_DEFAULT,
+                                                customFontName = "",
+                                            ),
+                                        )
+                                    }
+                                }
+                                Toast.makeText(context, "已清理本地字体缓存", Toast.LENGTH_SHORT).show()
+                            },
+                            onPositive = { showFontPickerDialog = false },
+                        )
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = { showFontPickerDialog = false },
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("关闭", style = MiuixTheme.textStyles.button)
+                        }
+                    }
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,6 +14,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.util.TimeZone
 
 class ContainerRepairBaselineTest {
 
@@ -35,15 +37,18 @@ class ContainerRepairBaselineTest {
         assertTrue(shim.exists())
         assertTrue(shim.canExecute())
         val shimText = shim.readText()
-        assertTrue(shimText.contains("/tmp/.agycli/urls.log"))
-        assertTrue(shimText.contains("/tmp/.agycli/open_url.req"))
+        assertFalse(shimText.contains("urls.log"))
+        assertTrue(shimText.contains("/tmp/.agycli/req"))
+        assertTrue(shimText.contains("exit 1"))
 
         for (alias in listOf("xdg-open", "x-www-browser", "www-browser", "sensible-browser", "open")) {
             val f = File(rootfs, "usr/local/bin/$alias")
             assertTrue("Missing browser shim alias $alias", f.exists())
         }
 
-        assertTrue(File(rootfs, "tmp/.agycli").isDirectory)
+        assertTrue(File(rootfs, "tmp/.agycli/req").isDirectory)
+        assertTrue(File(rootfs, "etc/profile.d/agyclibox_env.sh").isFile)
+        assertTrue(File(rootfs, "etc/timezone").isFile)
         assertTrue(
             File(etcDir, "apt/apt.conf.d/99agyclibox-proot").readText()
                 .contains("APT::Sandbox::User \"root\""),
@@ -141,5 +146,80 @@ class ContainerRepairBaselineTest {
         assertTrue(resolv.exists())
         assertTrue(!Files.isSymbolicLink(resolv.toPath()))
         assertTrue(resolv.readText().startsWith("nameserver 8.8.8.8"))
+    }
+
+    @Test
+    fun `ensureIdempotentShellEnv deduplicates legacy bashrc and profile entries`() {
+        val rootfs = tempFolder.newFolder("rootfs-shell")
+        val rootDir = File(rootfs, "root").apply { mkdirs() }
+        val legacySnippet = """
+            # User customization
+            alias ll='ls -la'
+
+            # Added by AgyCLI Box
+            export PATH="${'$'}HOME/.local/bin:${'$'}HOME/.claude/local:${'$'}HOME/.npm-global/bin:/usr/local/bin:${'$'}PATH"
+            export BROWSER="/usr/local/bin/agycli-open-url"
+            [ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh
+        """.trimIndent() + "\n"
+        val bashrc = File(rootDir, ".bashrc").apply { writeText(legacySnippet) }
+        val profile = File(rootDir, ".profile").apply { writeText(legacySnippet) }
+
+        // Run twice to guarantee strict idempotency
+        ContainerRepairManager.ensureIdempotentShellEnv(rootfs)
+        ContainerRepairManager.ensureIdempotentShellEnv(rootfs)
+
+        val envProfile = File(rootfs, "etc/profile.d/agyclibox_env.sh").readText()
+        assertTrue(envProfile.contains("_agyclibox_prepend_path"))
+        assertTrue(envProfile.contains("_AGYCLIBOX_ENV_LOADED=1"))
+
+        val profileText = profile.readText()
+        assertTrue(profileText.contains("alias ll='ls -la'"))
+        assertFalse(profileText.contains("agyclibox_proxy.sh"))
+        assertFalse(profileText.contains("agycli-open-url"))
+
+        val bashrcText = bashrc.readText()
+        assertTrue(bashrcText.contains("alias ll='ls -la'"))
+        assertEquals(
+            1,
+            bashrcText.lineSequence().count { it.contains("# >>> AgyCLI Box managed env >>>") },
+        )
+        assertEquals(
+            1,
+            bashrcText.lineSequence().count { it.contains("agyclibox_proxy.sh") },
+        )
+    }
+
+    @Test
+    fun `syncHostTimezone writes etc timezone and links etc localtime when zoneinfo exists`() {
+        val rootfs = tempFolder.newFolder("rootfs-tz")
+        val zoneFile = File(rootfs, "usr/share/zoneinfo/Asia/Shanghai").apply {
+            parentFile!!.mkdirs()
+            writeText("TZif2-dummy")
+        }
+        assertTrue(zoneFile.exists())
+
+        ContainerRepairManager.syncHostTimezone(rootfs, TimeZone.getTimeZone("Asia/Shanghai"))
+
+        assertEquals("Asia/Shanghai", File(rootfs, "etc/timezone").readText().trim())
+        val localtimePath = File(rootfs, "etc/localtime").toPath()
+        assertTrue(Files.isSymbolicLink(localtimePath))
+        assertEquals("/usr/share/zoneinfo/Asia/Shanghai", Files.readSymbolicLink(localtimePath).toString())
+    }
+
+    @Test
+    fun `ensureHostSideBaselineFiles removes legacy urls log file`() {
+        val rootfs = tempFolder.newFolder("rootfs-purge-urls")
+        val legacyLog = File(rootfs, "tmp/.agycli/urls.log").apply {
+            parentFile!!.mkdirs()
+            writeText("https://accounts.google.com/o/oauth2/v2/auth?state=secret\n")
+        }
+        assertTrue(legacyLog.exists())
+
+        ContainerRepairManager.ensureHostSideBaselineFiles(
+            rootfsDir = rootfs,
+            mirrorUrl = "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/",
+        )
+        assertFalse(legacyLog.exists())
+        assertTrue(File(rootfs, "tmp/.agycli/req").isDirectory)
     }
 }

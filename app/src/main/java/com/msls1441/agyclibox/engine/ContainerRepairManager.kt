@@ -17,6 +17,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.util.TimeZone
 
 /**
  * Executes one-click container repair (一键修复环境) to fix DNS, /etc/hosts,
@@ -219,12 +220,51 @@ class ContainerRepairManager(
             if [ -z "${'$'}URL" ]; then
                 URL="${'$'}{1:-}"
             fi
-            [ -n "${'$'}URL" ] || exit 0
-            mkdir -p /tmp/.agycli
-            printf '%s\n' "${'$'}URL" >> /tmp/.agycli/urls.log
-            printf '%s\n' "${'$'}URL" > /tmp/.agycli/open_url.req
+            case "${'$'}URL" in
+                http://*|https://*) ;;
+                *) exit 1 ;;
+            esac
+            REQ_DIR="/tmp/.agycli/req"
+            mkdir -p "${'$'}REQ_DIR" || exit 1
+            TS="${'$'}(date +%s%N 2>/dev/null || date +%s)"
+            TMP_FILE="${'$'}{REQ_DIR}/.tmp.${'$'}{TS}.${'$'}${'$'}"
+            REQ_FILE="${'$'}{REQ_DIR}/${'$'}{TS}-${'$'}${'$'}.req"
+            printf '%s\n' "${'$'}URL" > "${'$'}TMP_FILE" || { rm -f "${'$'}TMP_FILE"; exit 1; }
+            mv -f "${'$'}TMP_FILE" "${'$'}REQ_FILE" || { rm -f "${'$'}TMP_FILE"; exit 1; }
             exit 0
         """.trimIndent() + "\n"
+
+        private val AGYCLIBOX_ENV_PROFILE_SCRIPT = """
+            # Managed by AgyCLI Box (idempotent environment setup)
+            _agyclibox_prepend_path() {
+                case ":${'$'}{PATH:-}:" in
+                    *":${'$'}1:"*) ;;
+                    *) PATH="${'$'}1${'$'}{PATH:+:${'$'}PATH}" ;;
+                esac
+            }
+            _agyclibox_prepend_path "/usr/local/bin"
+            _agyclibox_prepend_path "${'$'}HOME/.npm-global/bin"
+            _agyclibox_prepend_path "${'$'}HOME/.claude/local"
+            _agyclibox_prepend_path "${'$'}HOME/.local/bin"
+            export PATH
+            unset -f _agyclibox_prepend_path
+
+            export BROWSER="${'$'}{BROWSER:-/usr/local/bin/agycli-open-url}"
+            _AGYCLIBOX_ENV_LOADED=1
+        """.trimIndent() + "\n"
+
+        private const val BASHRC_MANAGED_START = "# >>> AgyCLI Box managed env >>>"
+        private const val BASHRC_MANAGED_END = "# <<< AgyCLI Box managed env <<<"
+
+        private val BASHRC_MANAGED_BLOCK = """
+            $BASHRC_MANAGED_START
+            if [ -z "${'$'}{_AGYCLIBOX_ENV_LOADED:-}" ]; then
+                _AGYCLIBOX_ENV_LOADED=1
+                [ -f /etc/profile.d/agyclibox_env.sh ] && . /etc/profile.d/agyclibox_env.sh
+                [ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh
+            fi
+            $BASHRC_MANAGED_END
+        """.trimIndent()
 
         fun ensureHostSideBaselineFiles(rootfsDir: File, mirrorUrl: String) {
             val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
@@ -256,15 +296,28 @@ class ContainerRepairManager(
             val aptConfDir = File(etcDir, "apt/apt.conf.d").apply { mkdirs() }
             File(aptConfDir, "99agyclibox-proot").writeText("APT::Sandbox::User \"root\";\n")
 
-            File(rootfsDir, "tmp/.agycli").apply {
+            val ipcDir = File(rootfsDir, "tmp/.agycli").apply {
                 mkdirs()
                 setReadable(true, false)
                 setWritable(true, false)
                 setExecutable(true, false)
             }
+            File(ipcDir, "req").apply {
+                mkdirs()
+                setReadable(true, false)
+                setWritable(true, false)
+                setExecutable(true, false)
+            }
+            // Purge legacy unbounded OAuth URL history file if present
+            val legacyUrlLog = File(ipcDir, "urls.log")
+            if (legacyUrlLog.exists()) {
+                runCatching { legacyUrlLog.delete() }
+            }
 
             installUrlBrowserShims(rootfsDir)
             ensureMissingGroupEntries(File(etcDir, "group"), collectHostGroupIds())
+            syncHostTimezone(rootfsDir)
+            ensureIdempotentShellEnv(rootfsDir)
             ensureAgyProotSettings(rootfsDir)
             ensureCodexProotSettings(rootfsDir)
 
@@ -508,17 +561,112 @@ class ContainerRepairManager(
             proxyScript.setReadable(true, false)
             proxyScript.setExecutable(true, false)
 
-            val rootDir = File(rootfsDir, "root")
-            if (rootDir.isDirectory) {
-                val sourceLine = "[ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh"
-                for (rcName in listOf(".bashrc", ".profile")) {
-                    val rcFile = File(rootDir, rcName)
-                    val existing = if (rcFile.exists()) runCatching { rcFile.readText() }.getOrDefault("") else ""
-                    if (!existing.contains("agyclibox_proxy.sh")) {
-                        rcFile.appendText("\n$sourceLine\n")
+            ensureIdempotentShellEnv(rootfsDir)
+        }
+
+        /**
+         * Syncs the host Android device's current [TimeZone] into the container's `/etc/timezone`
+         * and `/etc/localtime` (when the matching `/usr/share/zoneinfo/<id>` file exists).
+         */
+        fun syncHostTimezone(
+            rootfsDir: File,
+            timeZone: TimeZone = TimeZone.getDefault(),
+        ) {
+            val tzId = timeZone.id?.trim().orEmpty()
+            if (tzId.isEmpty() || tzId.contains("..")) return
+            val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
+            File(etcDir, "timezone").writeText("$tzId\n")
+
+            val zoneFile = File(rootfsDir, "usr/share/zoneinfo/$tzId")
+            if (zoneFile.exists() && zoneFile.isFile) {
+                val localtime = File(etcDir, "localtime")
+                val localtimePath = localtime.toPath()
+                runCatching {
+                    if (Files.isSymbolicLink(localtimePath) || localtime.exists()) {
+                        Files.deleteIfExists(localtimePath)
                     }
+                    Files.createSymbolicLink(localtimePath, Paths.get("/usr/share/zoneinfo/$tzId"))
+                }.onFailure {
+                    runCatching { zoneFile.copyTo(localtime, overwrite = true) }
                 }
             }
+        }
+
+        /**
+         * Centralizes PATH, BROWSER, and proxy loading into `/etc/profile.d/agyclibox_env.sh`
+         * with a single guarded block in `/root/.bashrc`, cleaning legacy duplicate lines from
+         * `/root/.profile` and `/root/.bashrc`.
+         */
+        fun ensureIdempotentShellEnv(rootfsDir: File) {
+            val profileDir = File(rootfsDir, "etc/profile.d").apply { mkdirs() }
+            val envScript = File(profileDir, "agyclibox_env.sh")
+            envScript.writeText(AGYCLIBOX_ENV_PROFILE_SCRIPT)
+            envScript.setReadable(true, false)
+            envScript.setExecutable(true, false)
+
+            val rootDir = File(rootfsDir, "root").apply { mkdirs() }
+
+            val profileFile = File(rootDir, ".profile")
+            if (profileFile.exists()) {
+                val cleanedProfile = cleanLegacyAgycliShellRc(
+                    runCatching { profileFile.readText() }.getOrDefault(""),
+                )
+                profileFile.writeText(if (cleanedProfile.isEmpty()) "" else "$cleanedProfile\n")
+            }
+
+            val bashrcFile = File(rootDir, ".bashrc")
+            val existingBashrc = if (bashrcFile.exists()) {
+                runCatching { bashrcFile.readText() }.getOrDefault("")
+            } else {
+                ""
+            }
+            val cleanedBashrc = cleanLegacyAgycliShellRc(existingBashrc)
+            val updatedBashrc = if (cleanedBashrc.isEmpty()) {
+                "$BASHRC_MANAGED_BLOCK\n"
+            } else {
+                "$cleanedBashrc\n\n$BASHRC_MANAGED_BLOCK\n"
+            }
+            bashrcFile.writeText(updatedBashrc)
+        }
+
+        internal fun cleanLegacyAgycliShellRc(raw: String): String {
+            val out = mutableListOf<String>()
+            var insideManagedBlock = false
+            for (line in raw.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed == BASHRC_MANAGED_START) {
+                    insideManagedBlock = true
+                    continue
+                }
+                if (insideManagedBlock) {
+                    if (trimmed == BASHRC_MANAGED_END) {
+                        insideManagedBlock = false
+                    }
+                    continue
+                }
+                if (isLegacyAgycliRcLine(trimmed)) continue
+                out += line
+            }
+            while (out.isNotEmpty() && out.last().isBlank()) {
+                out.removeAt(out.lastIndex)
+            }
+            return out.joinToString("\n")
+        }
+
+        private fun isLegacyAgycliRcLine(trimmed: String): Boolean {
+            if (trimmed == "# Added by AgyCLI Box" || trimmed == "# Added by AgyCLI Box Repair") {
+                return true
+            }
+            if (trimmed == "export BROWSER=\"/usr/local/bin/agycli-open-url\"") {
+                return true
+            }
+            if (trimmed == "[ -f /etc/profile.d/agyclibox_proxy.sh ] && . /etc/profile.d/agyclibox_proxy.sh") {
+                return true
+            }
+            if (trimmed.startsWith("export PATH=\"\$HOME/.local/bin:") && trimmed.endsWith(":\$PATH\"")) {
+                return true
+            }
+            return false
         }
 
         private fun shellEscape(value: String): String = value.replace("'", "'\\''")

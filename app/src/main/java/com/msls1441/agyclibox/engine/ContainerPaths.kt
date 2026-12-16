@@ -87,6 +87,9 @@ object ContainerPaths {
     fun agycliIpcDir(filesDir: File, containerId: String): File =
         File(rootfsDir(filesDir, containerId), "tmp/.agycli")
 
+    fun agycliUrlQueueDir(filesDir: File, containerId: String): File =
+        File(agycliIpcDir(filesDir, containerId), "req")
+
     fun agycliUrlRequestFile(filesDir: File, containerId: String): File =
         File(agycliIpcDir(filesDir, containerId), "open_url.req")
 

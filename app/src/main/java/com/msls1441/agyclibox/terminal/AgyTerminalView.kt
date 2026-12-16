@@ -34,7 +34,8 @@ import kotlin.math.roundToInt
  * 2. Intercepts single-finger vertical drag & pixel-domain [OverScroller] fling in BOTH
  *    [TouchScrollMode.AUTO] and [TouchScrollMode.WHEEL_LOCK] for crisp, jitter-free scrolling
  *    across both normal scrollback and TUI/alternate screens (`agy`, `less`, `tmux`, `vim`).
- * 3. Uses bundled `fonts/DejaVuSansMono.ttf` for full Unicode / box-drawing / Braille glyphs.
+ * 3. Uses Scheme-B [TerminalFontManager] (`UbuntuMono-Regular.ttf` 1:2 + explicit AOSP CJK fallback,
+ *    or user-downloaded/imported fonts) to prevent OEM system theme fonts from squishing terminal text.
  * 4. Supports pinch-to-zoom font size adjustment and sticky extra-key modifiers.
  */
 /**
@@ -242,7 +243,7 @@ class AgyTerminalView @JvmOverloads constructor(
         scroller.setFriction(ViewConfiguration.getScrollFriction() * 1.45f)
         applyAppearance(appearance)
         if (terminalView.mRenderer != null) {
-            terminalView.setTypeface(loadTerminalTypeface(context))
+            terminalView.setTypeface(loadTerminalTypeface(context, appearance.fontId))
         }
         terminalView.setTerminalCursorBlinkerRate(500)
         setupTouchInterception()
@@ -495,9 +496,12 @@ class AgyTerminalView @JvmOverloads constructor(
 
     fun applyAppearance(newAppearance: TerminalAppearance) {
         val fontSizeChanged = !appearanceInitialized || newAppearance.fontSizeSp != appearance.fontSizeSp
+        val fontChanged = !appearanceInitialized ||
+            newAppearance.fontId != appearance.fontId ||
+            newAppearance.customFontName != appearance.customFontName
         val schemeChanged = !appearanceInitialized || newAppearance.colorScheme != appearance.colorScheme
         val blinkChanged = !appearanceInitialized || newAppearance.cursorBlink != appearance.cursorBlink
-        if (appearanceInitialized && !fontSizeChanged && !schemeChanged && !blinkChanged) {
+        if (appearanceInitialized && !fontSizeChanged && !fontChanged && !schemeChanged && !blinkChanged) {
             appearance = newAppearance
             return
         }
@@ -507,6 +511,8 @@ class AgyTerminalView @JvmOverloads constructor(
 
         if (fontSizeChanged || terminalView.mRenderer == null) {
             applyFontSizeSp(newAppearance.fontSizeSp)
+        } else if (fontChanged) {
+            terminalView.setTypeface(loadTerminalTypeface(context, newAppearance.fontId))
         }
         val palette = if (schemeChanged) {
             TerminalColorSchemes.applyToEmulator(terminalView.mEmulator, newAppearance.colorScheme)
@@ -533,7 +539,7 @@ class AgyTerminalView @JvmOverloads constructor(
         ).roundToInt().coerceAtLeast(12)
         terminalView.setTextSize(px)
         if (terminalView.mRenderer != null) {
-            terminalView.setTypeface(loadTerminalTypeface(context))
+            terminalView.setTypeface(loadTerminalTypeface(context, appearance.fontId))
         }
     }
 
@@ -673,18 +679,9 @@ class AgyTerminalView @JvmOverloads constructor(
     }
 
     companion object {
-        @Volatile
-        private var cachedTypeface: Typeface? = null
-
-        fun loadTerminalTypeface(context: Context): Typeface {
-            cachedTypeface?.let { return it }
-            return synchronized(this) {
-                cachedTypeface ?: runCatching {
-                    Typeface.createFromAsset(context.assets, "fonts/DejaVuSansMono.ttf")
-                }.getOrElse {
-                    Typeface.MONOSPACE
-                }.also { cachedTypeface = it }
-            }
-        }
+        fun loadTerminalTypeface(
+            context: Context,
+            fontId: String = TerminalFontManager.ID_BUILTIN_DEFAULT,
+        ): Typeface = TerminalFontManager.loadTerminalTypeface(context, fontId)
     }
 }
