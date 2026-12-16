@@ -64,7 +64,6 @@ import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
 import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.model.InstallProfile
-import com.msls1441.agyclibox.model.MountBinding
 import com.msls1441.agyclibox.model.OfflinePackageSourceType
 import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.RepairResult
@@ -74,14 +73,10 @@ import com.msls1441.agyclibox.ui.components.AgentIconBadge
 import com.msls1441.agyclibox.ui.components.AgentStatusChip
 import com.msls1441.agyclibox.ui.components.ContainerStateBadge
 import com.msls1441.agyclibox.ui.components.DialogActionFooter
-import com.msls1441.agyclibox.ui.components.GenericAgentIcon
 import com.msls1441.agyclibox.ui.components.HyperOsInlineAction
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.TerminalTabIcon
-import com.msls1441.agyclibox.ui.components.agentColorFor
-import com.msls1441.agyclibox.ui.components.agentIconFor
 import com.msls1441.agyclibox.ui.components.formatBytes
-import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
@@ -96,22 +91,24 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.Copy
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Edit
 import top.yukonga.miuix.kmp.icon.extended.Folder
+import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
+import top.yukonga.miuix.kmp.icon.extended.Refresh
+import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Tune
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
-import java.util.UUID
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -126,7 +123,7 @@ fun ContainersScreen(
     bottomOverlayPadding: Dp,
     onOpenInTerminal: (containerId: String, launchAgentId: String?) -> Unit,
     onOpenCreateContainer: () -> Unit,
-    onRestartSessionsForContainer: (containerId: String) -> Unit,
+    onOpenContainerSettings: (containerId: String) -> Unit,
     onRestartAllSessions: () -> Unit,
     onStartContainer: (containerId: String) -> Unit,
     onStopContainer: (containerId: String) -> Unit,
@@ -137,23 +134,27 @@ fun ContainersScreen(
     listState: LazyListState = rememberLazyListState(),
     pendingSetupRequest: Pair<String, OfflinePackageSpec?>? = null,
     onConsumePendingSetup: () -> Unit = {},
+    pendingAgentManagerContainerId: String? = null,
+    onConsumePendingAgentManager: () -> Unit = {},
+    pendingRepairContainerId: String? = null,
+    onConsumePendingRepair: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var moreActionsCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var agentManagerCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var renameCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
+    var cloneCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var deleteCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
-    var showMountEditorDialog by remember { mutableStateOf(false) }
-    var editingMount by remember { mutableStateOf<MountBinding?>(null) }
+    var offlineImportTargetId by remember { mutableStateOf<String?>(null) }
     var showSharedPathEditorDialog by remember { mutableStateOf(false) }
-    var pendingMountRestartContainerId by remember { mutableStateOf<String?>(null) }
     var pendingSharedRestartBanner by remember { mutableStateOf(false) }
 
     // Persistent Ubuntu 24.04 rootfs local cache status
     var cachedRootfs by remember { mutableStateOf(containerManager.getCachedRootfsInfo()) }
 
-    // Active setup / import / agent-install job modal
+    // Active setup / import / agent-install / clone job modal
     var showSetupDialog by remember { mutableStateOf(false) }
     var setupDialogTitle by remember { mutableStateOf("部署容器环境") }
     var activeSetupProgress by remember { mutableStateOf(SetupProgress()) }
@@ -184,7 +185,11 @@ fun ContainersScreen(
             )
             repairResult = res
             isRepairing = false
-            containerManager.refreshContainerStatus(target.id)
+            containerManager.refreshContainerStatus(
+                containerId = target.id,
+                forceRescanAgents = true,
+                forceRecalcDisk = true,
+            )
         }
     }
 
@@ -249,6 +254,20 @@ fun ContainersScreen(
         }
     }
 
+    fun startCloneContainer(source: ContainerConfig, newName: String, activate: Boolean) {
+        beginSetupDialog(source.id, isOffline = false, title = "克隆容器（${source.name}）")
+        scope.launch {
+            containerManager.cloneContainer(
+                sourceContainerId = source.id,
+                newName = newName,
+                activate = activate,
+            ).collect { progress ->
+                activeSetupProgress = progress
+                progress.logLine?.let { setupLogs += it }
+            }
+        }
+    }
+
     LaunchedEffect(pendingSetupRequest) {
         val req = pendingSetupRequest ?: return@LaunchedEffect
         onConsumePendingSetup()
@@ -260,10 +279,24 @@ fun ContainersScreen(
         }
     }
 
+    LaunchedEffect(pendingAgentManagerContainerId, containers) {
+        val id = pendingAgentManagerContainerId ?: return@LaunchedEffect
+        onConsumePendingAgentManager()
+        containers.firstOrNull { it.id == id }?.let { agentManagerCandidate = it }
+    }
+
+    LaunchedEffect(pendingRepairContainerId, containers) {
+        val id = pendingRepairContainerId ?: return@LaunchedEffect
+        onConsumePendingRepair()
+        containers.firstOrNull { it.id == id }?.let { launchRepairContainer(it) }
+    }
+
     val offlinePackagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        val target = activeContainer ?: return@rememberLauncherForActivityResult
+        val targetId = offlineImportTargetId ?: activeContainer?.id
+        offlineImportTargetId = null
+        val target = containers.firstOrNull { it.id == targetId } ?: return@rememberLauncherForActivityResult
         if (uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
@@ -287,14 +320,19 @@ fun ContainersScreen(
                 displayName = displayName,
                 sizeBytes = sizeBytes,
             )
-            startOfflineImport(target.id, spec, profileOverride = offlineTargetProfile)
+            startOfflineImport(target.id, spec, profileOverride = target.installProfile)
         }
     }
 
-    LaunchedEffect(containers.size, activeContainer?.id) {
+    // Uses cached agent detection & disk usage after first scan — zero repeated FS scans on startup!
+    LaunchedEffect(containers.size) {
         cachedRootfs = containerManager.getCachedRootfsInfo()
         containers.forEach { container ->
-            containerManager.refreshContainerStatus(container.id)
+            containerManager.refreshContainerStatus(
+                containerId = container.id,
+                forceRescanAgents = false,
+                forceRecalcDisk = false,
+            )
         }
     }
 
@@ -349,28 +387,28 @@ fun ContainersScreen(
             }
 
             items(containers, key = { it.id }) { container ->
-                val status = statuses[container.id] ?: ContainerStatus(containerId = container.id)
+                val status = statuses[container.id] ?: ContainerStatus(
+                    containerId = container.id,
+                    state = if (container.rootfsInstalled) ContainerState.STOPPED else ContainerState.NOT_INSTALLED,
+                    diskUsageBytes = container.cachedDiskUsageBytes,
+                    agyInstalled = container.agyInstalled,
+                    installedAgents = container.effectiveCachedAgents(),
+                )
                 val isActive = container.id == activeContainer?.id
                 ContainerItemCard(
                     container = container,
                     status = status,
                     isActive = isActive,
-                    canDelete = containers.size > 1,
-                    onStart = {
-                        onStartContainer(container.id)
-                    },
-                    onStop = {
-                        onStopContainer(container.id)
-                    },
+                    onStart = { onStartContainer(container.id) },
+                    onStop = { onStopContainer(container.id) },
                     onInstallOnline = { startOnlineSetup(container.id) },
-                    onRepairContainer = { launchRepairContainer(container) },
                     onManageAgents = { agentManagerCandidate = container },
-                    onRename = { renameCandidate = container },
+                    onOpenSettings = { onOpenContainerSettings(container.id) },
+                    onOpenMore = { moreActionsCandidate = container },
                     onOpenFiles = { onOpenFileBrowser(container.id, null) },
                     onOpenTerminal = { launchAgentId ->
                         onOpenInTerminal(container.id, launchAgentId)
                     },
-                    onDelete = { deleteCandidate = container },
                 )
             }
 
@@ -515,185 +553,89 @@ fun ContainersScreen(
                 }
             }
 
-            // Multi-Shared-Directory Mount Manager for Active Container
-            if (activeContainer != null) {
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
+            // Persistent rootfs cache & offline component package management
+            item {
+                Spacer(modifier = Modifier.height(6.dp))
+                SmallTitle(
+                    text = "本地本体缓存与离线包",
+                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    val cacheInfo = cachedRootfs
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SmallTitle(
-                            text = "共享目录挂载 (${activeContainer.name})",
-                            insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                        HyperOsInlineAction(
-                            text = "+ 添加挂载",
-                            onClick = {
-                                editingMount = null
-                                showMountEditorDialog = true
-                            },
-                        )
-                    }
-                }
-
-                if (pendingMountRestartContainerId == activeContainer.id) {
-                    item {
-                        Card(
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    width = 1.dp,
-                                    color = AgySemanticColors.warningColor().copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(16.dp),
-                                ),
-                            insideMargin = PaddingValues(14.dp),
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "挂载配置已变更",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = AgySemanticColors.warningColor(),
-                                    )
-                                    Text(
-                                        text = "需要重启当前容器的终端会话使新挂载生效",
-                                        fontSize = 12.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Button(
-                                    onClick = {
-                                        pendingMountRestartContainerId = null
-                                        onRestartSessionsForContainer(activeContainer.id)
+                                Text(
+                                    text = "Ubuntu 24.04 本体缓存",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                                StatusPill(
+                                    text = if (cacheInfo != null) {
+                                        formatBytes(cacheInfo.sizeBytes)
+                                    } else {
+                                        "未缓存"
                                     },
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                ) {
-                                    Text("重启会话", style = MiuixTheme.textStyles.button)
-                                }
+                                    color = if (cacheInfo != null) {
+                                        AgySemanticColors.runningColor()
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
+                                )
                             }
+                            Text(
+                                text = if (cacheInfo != null) {
+                                    "来源：${cacheInfo.sourceLabel} · 新建容器直接复用，无需重复下载"
+                                } else {
+                                    "首次在线部署或导入离线包后自动保存至本地缓存目录"
+                                },
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                lineHeight = 15.sp,
+                            )
                         }
-                    }
-                }
-
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        activeContainer.mounts.forEachIndexed { idx, mount ->
-                            if (idx > 0) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            }
-                            MountBindingRow(
-                                mount = mount,
-                                onToggle = { enabled ->
+                        if (cacheInfo != null) {
+                            HyperOsInlineAction(
+                                text = "清理缓存",
+                                onClick = {
                                     scope.launch {
-                                        containerRepository.toggleMount(activeContainer.id, mount.id, enabled)
-                                        pendingMountRestartContainerId = activeContainer.id
-                                    }
-                                },
-                                onEdit = {
-                                    editingMount = mount
-                                    showMountEditorDialog = true
-                                },
-                                onDelete = {
-                                    scope.launch {
-                                        containerRepository.removeMount(activeContainer.id, mount.id)
-                                        pendingMountRestartContainerId = activeContainer.id
+                                        containerManager.clearRootfsCache()
+                                        cachedRootfs = containerManager.getCachedRootfsInfo()
+                                        Toast.makeText(
+                                            context,
+                                            "已清理本地 Ubuntu 本体缓存",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
                                     }
                                 },
                             )
                         }
                     }
-                }
-
-                // Persistent rootfs cache & offline component package management
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    SmallTitle(
-                        text = "本地本体缓存与离线包",
-                        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        val cacheInfo = cachedRootfs
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = "Ubuntu 24.04 本体缓存",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MiuixTheme.colorScheme.onSurface,
-                                    )
-                                    StatusPill(
-                                        text = if (cacheInfo != null) {
-                                            formatBytes(cacheInfo.sizeBytes)
-                                        } else {
-                                            "未缓存"
-                                        },
-                                        color = if (cacheInfo != null) {
-                                            AgySemanticColors.runningColor()
-                                        } else {
-                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        },
-                                    )
-                                }
-                                Text(
-                                    text = if (cacheInfo != null) {
-                                        "来源：${cacheInfo.sourceLabel} · 新建容器直接复用，无需重复下载"
-                                    } else {
-                                        "首次在线部署或导入离线包后自动保存至本地缓存目录"
-                                    },
-                                    fontSize = 11.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    lineHeight = 15.sp,
-                                )
-                            }
-                            if (cacheInfo != null) {
-                                HyperOsInlineAction(
-                                    text = "清理缓存",
-                                    onClick = {
-                                        scope.launch {
-                                            containerManager.clearRootfsCache()
-                                            cachedRootfs = containerManager.getCachedRootfsInfo()
-                                            Toast.makeText(
-                                                context,
-                                                "已清理本地 Ubuntu 本体缓存",
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        }
-                                    },
-                                )
-                            }
-                        }
+                    if (activeContainer != null) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         val profiles = InstallProfile.entries
                         WindowDropdownPreference(
                             items = profiles.map { it.displayName },
                             selectedIndex = profiles.indexOf(offlineTargetProfile).coerceAtLeast(0),
-                            title = "基础环境方案",
+                            title = "主容器基础环境方案",
                             summary = offlineTargetProfile.subtitle,
                             onSelectedIndexChange = { idx ->
                                 val chosen = profiles[idx]
@@ -708,7 +650,7 @@ fun ContainersScreen(
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "导入离线组件包 (.tar.gz / .tar.xz / .zip)",
-                            summary = "为「${activeContainer.name}」导入 Ubuntu arm64 rootfs 或完整离线包",
+                            summary = "为主容器「${activeContainer.name}」导入 Ubuntu arm64 rootfs 或离线包",
                             startAction = {
                                 Icon(
                                     imageVector = MiuixIcons.Download,
@@ -718,6 +660,7 @@ fun ContainersScreen(
                                 )
                             },
                             onClick = {
+                                offlineImportTargetId = activeContainer.id
                                 offlinePackagePicker.launch(
                                     arrayOf(
                                         "application/gzip",
@@ -731,37 +674,134 @@ fun ContainersScreen(
                                 )
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "当前预设包含组件 (${offlineTargetProfile.defaultPackages.size})",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                offlineTargetProfile.defaultPackages.forEach { pkg ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(MiuixTheme.colorScheme.surface)
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    ) {
-                                        Text(
-                                            text = pkg,
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
+                }
+            }
+        }
+    }
+
+    // "More" Actions Dialog (merges Repair, Delete, Clone, Rename, Rescan Agents, Offline Import)
+    moreActionsCandidate?.let { target ->
+        val latestStatus = statuses[target.id] ?: ContainerStatus(containerId = target.id)
+        val isInstalled = target.rootfsInstalled ||
+            latestStatus.state == ContainerState.RUNNING ||
+            latestStatus.state == ContainerState.STOPPED ||
+            latestStatus.state == ContainerState.REPAIRING
+        val canDelete = containers.size > 1
+
+        WindowDialog(
+            show = true,
+            title = "更多操作（${target.name}）",
+            summary = "管理 Agent、修复环境、克隆或维护当前容器",
+            onDismissRequest = { moreActionsCandidate = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    if (isInstalled) {
+                        MoreActionRow(
+                            icon = MiuixIcons.Add,
+                            title = "管理 / 安装 AI Agent",
+                            subtitle = "一键安装或补装 Agy / Codex / Claude Code",
+                            onClick = {
+                                moreActionsCandidate = null
+                                agentManagerCandidate = target
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        MoreActionRow(
+                            icon = MiuixIcons.Refresh,
+                            title = "重新检测已安装 Agent",
+                            subtitle = "刷新并更新此容器的 Agent 缓存与磁盘占用",
+                            onClick = {
+                                moreActionsCandidate = null
+                                scope.launch {
+                                    val refreshed = containerManager.refreshContainerStatus(
+                                        containerId = target.id,
+                                        forceRescanAgents = true,
+                                        forceRecalcDisk = true,
+                                    )
+                                    val labels = refreshed.installedAgents
+                                        .mapNotNull { AgentRegistry.findById(it)?.shortName }
+                                    val msg = if (labels.isEmpty()) {
+                                        "已刷新缓存：未检测到已安装的 AI Agent"
+                                    } else {
+                                        "已刷新缓存：${labels.joinToString(" / ")}"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        MoreActionRow(
+                            icon = MiuixIcons.Tune,
+                            title = "修复容器环境",
+                            subtitle = "修复 DNS、权限、依赖并校验已选 Agent",
+                            onClick = {
+                                moreActionsCandidate = null
+                                launchRepairContainer(target)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        MoreActionRow(
+                            icon = MiuixIcons.Copy,
+                            title = "克隆此容器",
+                            subtitle = "完整复制文件系统与配置创建独立副本",
+                            onClick = {
+                                moreActionsCandidate = null
+                                cloneCandidate = target
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                    }
+                    MoreActionRow(
+                        icon = MiuixIcons.Download,
+                        title = "导入离线组件包",
+                        subtitle = "从本地文件导入 .tar.gz / .tar.xz / .zip rootfs",
+                        onClick = {
+                            moreActionsCandidate = null
+                            offlineImportTargetId = target.id
+                            offlinePackagePicker.launch(
+                                arrayOf(
+                                    "application/gzip",
+                                    "application/x-gzip",
+                                    "application/x-xz",
+                                    "application/x-tar",
+                                    "application/zip",
+                                    "application/octet-stream",
+                                    "*/*",
+                                ),
+                            )
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                    MoreActionRow(
+                        icon = MiuixIcons.Edit,
+                        title = "重命名容器",
+                        subtitle = "仅修改显示名称，不影响正在运行的会话",
+                        onClick = {
+                            moreActionsCandidate = null
+                            renameCandidate = target
+                        },
+                    )
+                    if (canDelete) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        MoreActionRow(
+                            icon = MiuixIcons.Delete,
+                            title = "删除容器",
+                            subtitle = "永久移除该容器 rootfs（不影响共享目录）",
+                            tint = AgySemanticColors.errorColor(),
+                            onClick = {
+                                moreActionsCandidate = null
+                                deleteCandidate = target
+                            },
+                        )
+                    }
+                }
+                Button(
+                    onClick = { moreActionsCandidate = null },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("取消", style = MiuixTheme.textStyles.button)
                 }
             }
         }
@@ -769,9 +809,14 @@ fun ContainersScreen(
 
     agentManagerCandidate?.let { target ->
         val latestStatus = statuses[target.id] ?: ContainerStatus(containerId = target.id)
+        val effectiveInstalled = if (latestStatus.effectiveInstalledAgents().isNotEmpty()) {
+            latestStatus.effectiveInstalledAgents()
+        } else {
+            target.effectiveCachedAgents()
+        }
         AgentInstallDialog(
             container = target,
-            installedAgentIds = latestStatus.effectiveInstalledAgents(),
+            installedAgentIds = effectiveInstalled,
             onDismiss = { agentManagerCandidate = null },
             onLaunchAgent = { agentId ->
                 agentManagerCandidate = null
@@ -780,24 +825,6 @@ fun ContainersScreen(
             onInstallSelected = { chosenAgents ->
                 agentManagerCandidate = null
                 startInstallAgents(target, chosenAgents)
-            },
-        )
-    }
-
-    if (showMountEditorDialog && activeContainer != null) {
-        MountEditorDialog(
-            existing = editingMount,
-            onDismiss = { showMountEditorDialog = false },
-            onSave = { saved ->
-                showMountEditorDialog = false
-                scope.launch {
-                    if (editingMount == null) {
-                        containerRepository.addMount(activeContainer.id, saved)
-                    } else {
-                        containerRepository.updateMount(activeContainer.id, saved)
-                    }
-                    pendingMountRestartContainerId = activeContainer.id
-                }
             },
         )
     }
@@ -885,11 +912,52 @@ fun ContainersScreen(
         }
     }
 
+    cloneCandidate?.let { source ->
+        val newNameState = rememberTextFieldState("${source.name} 副本")
+        var activateAfterClone by remember { mutableStateOf(true) }
+        WindowDialog(
+            show = true,
+            title = "克隆容器「${source.name}」",
+            summary = "复制容器的文件系统、已装 Agent 与启动参数生成独立副本",
+            onDismissRequest = { cloneCandidate = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    state = newNameState,
+                    label = "新容器名称",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("克隆后设为当前主容器", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
+                    Switch(checked = activateAfterClone, onCheckedChange = { activateAfterClone = it })
+                }
+                val trimmed = newNameState.text.toString().trim()
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "开始克隆",
+                    positiveEnabled = trimmed.isNotEmpty(),
+                    onNegative = { cloneCandidate = null },
+                    onPositive = {
+                        cloneCandidate = null
+                        startCloneContainer(source, trimmed, activateAfterClone)
+                    },
+                )
+            }
+        }
+    }
+
     deleteCandidate?.let { target ->
+        val diskBytes = statuses[target.id]?.diskUsageBytes?.takeIf { it > 0L } ?: target.cachedDiskUsageBytes
         WindowDialog(
             show = true,
             title = "删除容器「${target.name}」",
-            summary = "此操作将永久删除容器根目录 (${formatBytes(statuses[target.id]?.diskUsageBytes ?: 0L)})，不会删除宿主机共享目录与多容器共享目录中的文件。",
+            summary = "此操作将永久删除容器根目录 (${formatBytes(diskBytes)})，不会删除宿主机共享目录与多容器共享目录中的文件。",
             onDismissRequest = { deleteCandidate = null },
         ) {
             DialogActionFooter(
@@ -968,7 +1036,7 @@ fun ContainersScreen(
                     colors = ButtonDefaults.buttonColorsPrimary(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (finished) "完成" else "部署进行中...", style = MiuixTheme.textStyles.button)
+                    Text(if (finished) "完成" else "处理进行中...", style = MiuixTheme.textStyles.button)
                 }
             }
         }
@@ -1031,25 +1099,28 @@ private fun ContainerItemCard(
     container: ContainerConfig,
     status: ContainerStatus,
     isActive: Boolean,
-    canDelete: Boolean,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onInstallOnline: () -> Unit,
-    onRepairContainer: () -> Unit,
     onManageAgents: () -> Unit,
-    onRename: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenMore: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenTerminal: (launchAgentId: String?) -> Unit,
-    onDelete: () -> Unit,
 ) {
     val isInstalled = container.rootfsInstalled ||
         status.state == ContainerState.RUNNING ||
         status.state == ContainerState.STOPPED ||
         status.state == ContainerState.REPAIRING
     val isRunning = status.state == ContainerState.RUNNING
-    val installedAgentIds = status.effectiveInstalledAgents()
+    val installedAgentIds = if (status.effectiveInstalledAgents().isNotEmpty()) {
+        status.effectiveInstalledAgents()
+    } else {
+        container.effectiveCachedAgents()
+    }
     val installedAgentSpecs = AgentRegistry.ALL.filter { it.id in installedAgentIds }
     val plannedAgentSpecs = AgentRegistry.ALL.filter { it.id in container.selectedAgents }
+    val effectiveDiskBytes = status.diskUsageBytes.takeIf { it > 0L } ?: container.cachedDiskUsageBytes
 
     Card(
         modifier = Modifier
@@ -1080,20 +1151,6 @@ private fun ContainerItemCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onRename),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Edit,
-                            contentDescription = "重命名容器",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
                     if (isActive) {
                         StatusPill(text = "主容器", color = MiuixTheme.colorScheme.primary)
                     }
@@ -1116,7 +1173,7 @@ private fun ContainerItemCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "占用：${formatBytes(status.diskUsageBytes)}",
+                text = "占用：${formatBytes(effectiveDiskBytes)}",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -1129,7 +1186,7 @@ private fun ContainerItemCard(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Auto-detected AI Agent chips (distinct brand icons & labels; clickable to launch or install)
+        // Cached auto-detected AI Agent chips (click any badge to launch directly, or tap to install)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1215,7 +1272,7 @@ private fun ContainerItemCard(
         HorizontalDivider()
         Spacer(modifier = Modifier.height(10.dp))
 
-        // HyperOS horizontal icon-action dock (40.dp circles + crisp 11.sp single-line labels)
+        // Clean 5-slot HyperOS icon dock: 终端 · 文件 · 设置 · 启动/停止 · 更多
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1228,6 +1285,16 @@ private fun ContainerItemCard(
                     isPrimary = true,
                     onClick = onInstallOnline,
                 )
+                ContainerDockAction(
+                    icon = MiuixIcons.Settings,
+                    label = "设置",
+                    onClick = onOpenSettings,
+                )
+                ContainerDockAction(
+                    icon = MiuixIcons.More,
+                    label = "更多",
+                    onClick = onOpenMore,
+                )
             } else {
                 ContainerDockAction(
                     icon = TerminalTabIcon,
@@ -1235,56 +1302,25 @@ private fun ContainerItemCard(
                     isPrimary = true,
                     onClick = { onOpenTerminal(null) },
                 )
-                when {
-                    installedAgentSpecs.isEmpty() -> {
-                        ContainerDockAction(
-                            icon = MiuixIcons.Add,
-                            label = "装Agent",
-                            tintOverride = MiuixTheme.colorScheme.primary,
-                            onClick = onManageAgents,
-                        )
-                    }
-                    installedAgentSpecs.size == 1 -> {
-                        val only = installedAgentSpecs.first()
-                        ContainerDockAction(
-                            icon = agentIconFor(only.id),
-                            label = only.shortName,
-                            tintOverride = agentColorFor(only.id),
-                            onClick = { onOpenTerminal(only.id) },
-                        )
-                    }
-                    else -> {
-                        ContainerDockAction(
-                            icon = GenericAgentIcon,
-                            label = "Agent",
-                            tintOverride = MiuixTheme.colorScheme.primary,
-                            onClick = onManageAgents,
-                        )
-                    }
-                }
                 ContainerDockAction(
                     icon = MiuixIcons.Folder,
                     label = "文件",
                     onClick = onOpenFiles,
                 )
                 ContainerDockAction(
-                    icon = MiuixIcons.Tune,
-                    label = "修复",
-                    onClick = onRepairContainer,
+                    icon = MiuixIcons.Settings,
+                    label = "设置",
+                    onClick = onOpenSettings,
                 )
                 ContainerDockAction(
                     icon = if (isRunning) MiuixIcons.Pause else MiuixIcons.Play,
                     label = if (isRunning) "停止" else "启动",
                     onClick = if (isRunning) onStop else onStart,
                 )
-            }
-
-            if (canDelete) {
                 ContainerDockAction(
-                    icon = MiuixIcons.Delete,
-                    label = "删除",
-                    tintOverride = AgySemanticColors.errorColor(),
-                    onClick = onDelete,
+                    icon = MiuixIcons.More,
+                    label = "更多",
+                    onClick = onOpenMore,
                 )
             }
         }
@@ -1344,72 +1380,42 @@ private fun ContainerDockAction(
 }
 
 @Composable
-private fun MountBindingRow(
-    mount: MountBinding,
-    onToggle: (Boolean) -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+private fun MoreActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color? = null,
+    onClick: () -> Unit,
 ) {
+    val resolvedTint = tint ?: MiuixTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onEdit() }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
-            imageVector = MiuixIcons.Folder,
+            imageVector = icon,
             contentDescription = null,
-            tint = if (mount.enabled) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(22.dp),
+            tint = tint ?: MiuixTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = mount.label.ifBlank { "自定义目录" },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-                if (mount.isDefault) {
-                    StatusPill(text = "默认", color = MiuixTheme.colorScheme.primary)
-                }
-            }
-            Spacer(modifier = Modifier.height(2.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "${mount.hostPath}\n→ ${mount.guestPath}",
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = resolvedTint,
+            )
+            Text(
+                text = subtitle,
                 fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                lineHeight = 15.sp,
+                lineHeight = 14.sp,
             )
         }
-        IconButton(onClick = onEdit) {
-            Icon(
-                imageVector = MiuixIcons.Edit,
-                contentDescription = "编辑挂载",
-                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        if (!mount.isDefault) {
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = MiuixIcons.Delete,
-                    contentDescription = "删除挂载",
-                    tint = AgySemanticColors.errorColor(),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        Switch(
-            checked = mount.enabled,
-            onCheckedChange = onToggle,
-        )
     }
 }
 
@@ -1556,110 +1562,6 @@ private fun AgentInstallDialog(
                     onPositive = { onInstallSelected(chosenToInstall) },
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun MountEditorDialog(
-    existing: MountBinding?,
-    onDismiss: () -> Unit,
-    onSave: (MountBinding) -> Unit,
-) {
-    val labelState = rememberTextFieldState(existing?.label ?: "自定义目录")
-    val hostPathState = rememberTextFieldState(existing?.hostPath ?: "/storage/emulated/0/Documents")
-    val guestPathState = rememberTextFieldState(existing?.guestPath ?: "/root/docs")
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    val folderPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val resolved = PermissionHelpers.resolveTreeUriToHostPath(uri)
-            if (resolved != null) {
-                hostPathState.edit {
-                    replace(0, length, resolved)
-                }
-                errorMsg = null
-            } else {
-                errorMsg = "无法解析所选 SAF 路径，请手动输入 /storage/emulated/0/... 路径"
-            }
-        }
-    }
-
-    WindowDialog(
-        show = true,
-        title = if (existing == null) "添加共享目录挂载" else "编辑挂载路径",
-        summary = "配置 Android 宿主机目录到容器内部路径的 PRoot 绑定",
-        onDismissRequest = onDismiss,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextField(
-                state = labelState,
-                label = "备注名称",
-                useLabelAsPlaceholder = true,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextField(
-                    state = hostPathState,
-                    label = "宿主机路径 (/storage/emulated/0/...)",
-                    useLabelAsPlaceholder = true,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    enabled = existing?.isDefault != true,
-                    modifier = Modifier.weight(1f),
-                )
-                if (existing?.isDefault != true) {
-                    TextButton(
-                        text = "选择",
-                        onClick = { folderPicker.launch(null) },
-                    )
-                }
-            }
-            TextField(
-                state = guestPathState,
-                label = "容器内挂载路径 (例如 /root/workspace)",
-                useLabelAsPlaceholder = true,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            errorMsg?.let { err ->
-                Text(text = err, fontSize = 12.sp, color = AgySemanticColors.errorColor())
-            }
-            DialogActionFooter(
-                negativeText = "取消",
-                positiveText = "保存",
-                onNegative = onDismiss,
-                onPositive = {
-                    val host = hostPathState.text.toString().trim()
-                    val guest = guestPathState.text.toString().trim()
-                    val guestSegments = guest.split('/').filter { it.isNotEmpty() }
-                    if (!host.startsWith("/") || !guest.startsWith("/")) {
-                        errorMsg = "宿主机路径和容器内路径都必须以 / 开头"
-                        return@DialogActionFooter
-                    }
-                    if (guest == "/" || guestSegments.any { it == ".." }) {
-                        errorMsg = "容器内挂载路径不能为 / 或包含 .."
-                        return@DialogActionFooter
-                    }
-                    onSave(
-                        MountBinding(
-                            id = existing?.id ?: "mnt-${UUID.randomUUID().toString().take(8)}",
-                            hostPath = host,
-                            guestPath = guest,
-                            label = labelState.text.toString().trim(),
-                            enabled = existing?.enabled ?: true,
-                            readOnly = existing?.readOnly ?: false,
-                            isDefault = existing?.isDefault ?: false,
-                        ),
-                    )
-                },
-            )
         }
     }
 }

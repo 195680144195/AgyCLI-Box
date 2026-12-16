@@ -121,47 +121,106 @@ install_agent_agy() {
     return 1
 }
 
-install_agent_codex() {
-    log "--- [codex] Installing OpenAI Codex CLI ---"
+is_codex_package_complete() {
+    local standalone_cur="/root/.codex/packages/standalone/current"
+    if [ -f "$standalone_cur/codex-package.json" ] &&
+        [ -x "$standalone_cur/bin/codex" ] &&
+        [ -x "$standalone_cur/bin/codex-code-mode-host" ] &&
+        [ -x "$standalone_cur/codex-path/rg" ]; then
+        return 0
+    fi
+    local existing_bin=""
+    existing_bin="$(command -v codex 2>/dev/null || true)"
+    if [ -n "$existing_bin" ] && [ -f "$existing_bin" ]; then
+        if head -n 1 "$existing_bin" 2>/dev/null | grep -Fq 'node'; then
+            return 0
+        fi
+    fi
+    return 1
+}
 
-    if [ -x /root/.local/bin/codex ] && [ -s /root/.local/bin/codex ]; then
-        ln -sf /root/.local/bin/codex /usr/local/bin/codex
-        log "[codex] Already installed at /root/.local/bin/codex"
-    elif command -v codex >/dev/null 2>&1; then
-        log "[codex] Already installed at $(command -v codex)"
+install_codex_package_tarball() {
+    local tmp_dir="$1"
+    local pkg_url="${CODEX_PACKAGE_URL:-https://github.com/openai/codex/releases/latest/download/codex-package-aarch64-unknown-linux-musl.tar.gz}"
+    local tmp_tgz="$tmp_dir/codex-package.tar.gz"
+    local standalone_root="/root/.codex/packages/standalone"
+    local releases_dir="$standalone_root/releases"
+    local stage_dir="$releases_dir/.staging.$$"
+    local target_dir="$releases_dir/latest-aarch64-unknown-linux-musl"
+
+    log "[codex] Downloading complete arm64 standalone package (codex-package-aarch64-unknown-linux-musl.tar.gz)..."
+    if ! curl --retry 3 --retry-delay 2 --connect-timeout 20 -fSL "$pkg_url" -o "$tmp_tgz" 2>&1; then
+        return 1
+    fi
+
+    mkdir -p "$releases_dir"
+    rm -rf "$stage_dir"
+    mkdir -p "$stage_dir"
+    if ! tar -xzf "$tmp_tgz" -C "$stage_dir" 2>&1; then
+        rm -rf "$stage_dir"
+        return 1
+    fi
+
+    if [ ! -f "$stage_dir/bin/codex" ] || [ ! -f "$stage_dir/codex-package.json" ]; then
+        log "[codex] WARN: Extracted archive missing bin/codex or codex-package.json."
+        rm -rf "$stage_dir"
+        return 1
+    fi
+
+    chmod 755 "$stage_dir/bin/codex" 2>/dev/null || true
+    [ -f "$stage_dir/bin/codex-code-mode-host" ] && chmod 755 "$stage_dir/bin/codex-code-mode-host" || true
+    [ -f "$stage_dir/bin/codex-exec-server" ] && chmod 755 "$stage_dir/bin/codex-exec-server" || true
+    [ -f "$stage_dir/codex-path/rg" ] && chmod 755 "$stage_dir/codex-path/rg" || true
+    [ -f "$stage_dir/codex-resources/bwrap" ] && chmod 755 "$stage_dir/codex-resources/bwrap" || true
+    ln -sf "bin/codex" "$stage_dir/codex"
+
+    rm -rf "$target_dir"
+    mv "$stage_dir" "$target_dir"
+    ln -sfn "$target_dir" "$standalone_root/current"
+    ln -sfn "$standalone_root/current/bin/codex" /root/.local/bin/codex
+    ln -sfn /root/.local/bin/codex /usr/local/bin/codex
+    return 0
+}
+
+install_agent_codex() {
+    log "--- [codex] Installing OpenAI Codex CLI (Complete Standalone Package) ---"
+
+    if is_codex_package_complete; then
+        if [ -x /root/.codex/packages/standalone/current/bin/codex ]; then
+            ln -sfn /root/.codex/packages/standalone/current/bin/codex /root/.local/bin/codex
+            ln -sfn /root/.local/bin/codex /usr/local/bin/codex
+        fi
+        log "[codex] Complete local package already installed at $(command -v codex || echo /root/.local/bin/codex)"
     else
+        if [ -e /root/.local/bin/codex ] || [ -L /root/.local/bin/codex ]; then
+            log "[codex] Detected incomplete/bare codex binary; upgrading to complete standalone package..."
+            rm -f /root/.local/bin/codex /usr/local/bin/codex 2>/dev/null || true
+        fi
+
         local tmp_dir
         tmp_dir="$(mktemp -d /tmp/codex-inst.XXXXXX)"
         local installed=0
 
-        # Primary: standalone statically linked musl arm64 binary from GitHub Releases (no Node.js required)
-        local gh_url="${CODEX_GITHUB_URL:-https://github.com/openai/codex/releases/latest/download/codex-aarch64-unknown-linux-musl.tar.gz}"
-        local tmp_tgz="$tmp_dir/codex.tar.gz"
-        log "[codex] Downloading arm64 standalone binary from GitHub Releases..."
-        if curl --retry 3 --retry-delay 2 --connect-timeout 20 -fSL "$gh_url" -o "$tmp_tgz" 2>&1; then
-            if tar -xzf "$tmp_tgz" -C "$tmp_dir" 2>&1; then
-                local found=""
-                for cand in codex codex-aarch64-unknown-linux-musl; do
-                    found="$(find "$tmp_dir" -type f -name "$cand" | head -n1 || true)"
-                    [ -n "$found" ] && [ -s "$found" ] && break
-                done
-                if [ -z "$found" ]; then
-                    found="$(find "$tmp_dir" -type f ! -name 'codex.tar.gz' | head -n1 || true)"
-                fi
-                if [ -n "$found" ] && [ -s "$found" ]; then
-                    cp -f "$found" /root/.local/bin/codex
-                    chmod 755 /root/.local/bin/codex
+        # Primary: Official standalone installer (installs complete codex-package layout under ~/.codex/packages/standalone)
+        local inst_sh="$tmp_dir/codex-install.sh"
+        local gh_inst_url="${CODEX_INSTALL_SCRIPT_URL:-https://github.com/openai/codex/releases/latest/download/install.sh}"
+        log "[codex] Downloading official standalone installer (install.sh)..."
+        if curl --retry 2 --retry-delay 2 --connect-timeout 20 -fsSL "$gh_inst_url" -o "$inst_sh" 2>&1 || \
+           curl --retry 2 --retry-delay 2 --connect-timeout 20 -fsSL "https://chatgpt.com/codex/install.sh" -o "$inst_sh" 2>&1; then
+            if CODEX_NON_INTERACTIVE=1 CODEX_INSTALL_DIR=/root/.local/bin CODEX_HOME=/root/.codex sh "$inst_sh" 2>&1; then
+                if is_codex_package_complete; then
                     installed=1
                 fi
             fi
         fi
 
-        # Fallback 1: Official standalone installer script
+        # Fallback 1: Direct complete standalone package archive (bypasses GitHub API rate limits)
         if [ "$installed" -ne 1 ]; then
-            log "[codex] GitHub tarball unavailable; trying official install.sh..."
-            local inst_sh="$tmp_dir/codex-install.sh"
-            if curl --retry 2 --connect-timeout 20 -fsSL "https://chatgpt.com/codex/install.sh" -o "$inst_sh" 2>&1 && sh "$inst_sh" 2>&1; then
-                installed=1
+            log "[codex] Official install.sh did not complete; installing codex-package-aarch64-unknown-linux-musl.tar.gz directly..."
+            if install_codex_package_tarball "$tmp_dir"; then
+                if is_codex_package_complete; then
+                    installed=1
+                fi
             fi
         fi
 
@@ -176,16 +235,18 @@ install_agent_codex() {
         rm -rf "$tmp_dir"
     fi
 
-    if [ -f /root/.local/bin/codex ] && [ ! -L /root/.local/bin/codex ] && [ -s /root/.local/bin/codex ]; then
-        chmod 755 /root/.local/bin/codex
-        ln -sf /root/.local/bin/codex /usr/local/bin/codex
+    if [ -x /root/.codex/packages/standalone/current/bin/codex ]; then
+        ln -sfn /root/.codex/packages/standalone/current/bin/codex /root/.local/bin/codex
+        ln -sfn /root/.local/bin/codex /usr/local/bin/codex
+    elif [ -e /root/.local/bin/codex ] && [ -s /root/.local/bin/codex ]; then
+        ln -sfn /root/.local/bin/codex /usr/local/bin/codex
     fi
 
-    if command -v codex >/dev/null 2>&1; then
-        log "[codex] Ready: $(command -v codex) ($(codex --version 2>&1 | head -n1 || echo ok))"
+    if command -v codex >/dev/null 2>&1 && is_codex_package_complete; then
+        log "[codex] Ready (complete package): $(command -v codex) ($(codex --version 2>&1 | head -n1 || echo ok))"
         return 0
     fi
-    log "[codex] ERROR: Installation failed. Check proxy/network or switch to Standard profile with npm."
+    log "[codex] ERROR: Complete Codex CLI package installation failed. Check proxy/network and retry."
     return 1
 }
 
@@ -225,11 +286,11 @@ install_agent_claude() {
         rm -rf "$tmp_dir"
     fi
 
-    if [ -f /root/.local/bin/claude ] && [ ! -L /root/.local/bin/claude ] && [ -s /root/.local/bin/claude ]; then
-        chmod 755 /root/.local/bin/claude
-        ln -sf /root/.local/bin/claude /usr/local/bin/claude
-    elif [ -x /root/.claude/local/claude ] && [ -s /root/.claude/local/claude ]; then
-        ln -sf /root/.claude/local/claude /usr/local/bin/claude
+    if [ -e /root/.local/bin/claude ] && [ -s /root/.local/bin/claude ]; then
+        [ ! -L /root/.local/bin/claude ] && chmod 755 /root/.local/bin/claude || true
+        ln -sfn /root/.local/bin/claude /usr/local/bin/claude
+    elif [ -e /root/.claude/local/claude ] && [ -s /root/.claude/local/claude ]; then
+        ln -sfn /root/.claude/local/claude /usr/local/bin/claude
     fi
 
     if command -v claude >/dev/null 2>&1; then

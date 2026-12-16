@@ -130,6 +130,41 @@ class ContainerPathsTest {
     }
 
     @Test
+    fun `detectInstalledAgents resolves codex intermediate chroot-absolute directory symlink chain`() {
+        val filesDir = tempFolder.newFolder("files-codex-standalone")
+        val id = "ubuntu-codex"
+        val rootfs = ContainerPaths.rootfsDir(filesDir, id).apply { mkdirs() }
+
+        // Mimic official Codex standalone layout:
+        // /root/.codex/packages/standalone/releases/0.178.0-aarch64-unknown-linux-musl/bin/codex
+        // /root/.codex/packages/standalone/current -> /root/.codex/packages/standalone/releases/0.178.0-aarch64-unknown-linux-musl
+        // /root/.local/bin/codex -> /root/.codex/packages/standalone/current/bin/codex
+        // /usr/local/bin/codex -> /root/.local/bin/codex
+        val releaseDir = File(rootfs, "root/.codex/packages/standalone/releases/0.178.0-aarch64-unknown-linux-musl")
+        File(releaseDir, "bin").mkdirs()
+        File(releaseDir, "bin/codex").writeText("codex-elf-binary")
+
+        val standaloneRoot = File(rootfs, "root/.codex/packages/standalone")
+        Files.createSymbolicLink(
+            File(standaloneRoot, "current").toPath(),
+            Paths.get("/root/.codex/packages/standalone/releases/0.178.0-aarch64-unknown-linux-musl"),
+        )
+        val localBin = File(rootfs, "root/.local/bin").apply { mkdirs() }
+        Files.createSymbolicLink(
+            File(localBin, "codex").toPath(),
+            Paths.get("/root/.codex/packages/standalone/current/bin/codex"),
+        )
+        val usrLocalBin = File(rootfs, "usr/local/bin").apply { mkdirs() }
+        Files.createSymbolicLink(
+            File(usrLocalBin, "codex").toPath(),
+            Paths.get("/root/.local/bin/codex"),
+        )
+
+        val detected = ContainerPaths.detectInstalledAgents(filesDir, id)
+        assertEquals(setOf(AgentRegistry.ID_CODEX), detected)
+    }
+
+    @Test
     fun `rootfsCacheDir and rootfsCacheMetaFile resolve inside persistent rootfs-cache`() {
         val filesDir = tempFolder.newFolder("files-cache")
         val cacheDir = ContainerPaths.rootfsCacheDir(filesDir)

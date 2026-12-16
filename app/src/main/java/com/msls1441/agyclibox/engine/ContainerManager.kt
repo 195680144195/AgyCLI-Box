@@ -224,12 +224,16 @@ class ContainerManager(
         val effectiveCreated = if (
             source.envVars.isNotEmpty() ||
             source.notes.isNotEmpty() ||
-            source.agyLaunchArgsOverride.isNotEmpty()
+            source.agyLaunchArgsOverride.isNotEmpty() ||
+            source.autoLaunchAgentId.isNotEmpty() ||
+            source.agentLaunchArgs.isNotEmpty()
         ) {
             created.copy(
                 envVars = source.envVars,
                 notes = source.notes,
                 agyLaunchArgsOverride = source.agyLaunchArgsOverride,
+                autoLaunchAgentId = source.autoLaunchAgentId,
+                agentLaunchArgs = source.agentLaunchArgs,
             ).also {
                 containerRepository.upsertContainer(it)
             }
@@ -291,7 +295,12 @@ class ContainerManager(
                     message = "正在校验容器状态与统计空间...",
                 ),
             )
-            val status = refreshContainerStatus(effectiveCreated.id, finishActiveOperation = true)
+            val status = refreshContainerStatus(
+                containerId = effectiveCreated.id,
+                finishActiveOperation = true,
+                forceRescanAgents = true,
+                forceRecalcDisk = true,
+            )
 
             emitProgress(
                 SetupProgress(
@@ -340,11 +349,12 @@ class ContainerManager(
         }
 
         val paths = prepareContainerEnvironment(container)
-        val installedAgents = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+        val installedAgents = resolveInstalledAgentsCached(container, forceRescan = false)
         val currentStatus = containerRepository.getStatus(containerId)
         containerRepository.updateStatus(
             currentStatus.copy(
                 state = ContainerState.RUNNING,
+                diskUsageBytes = currentStatus.diskUsageBytes.takeIf { it > 0L } ?: container.cachedDiskUsageBytes,
                 agyInstalled = AgentRegistry.ID_AGY in installedAgents,
                 installedAgents = installedAgents,
                 lastError = null,
@@ -389,7 +399,13 @@ class ContainerManager(
         if (tmpDir.exists()) {
             SafeFileWalker.deleteTreeSafely(tmpDir)
         }
-        containerRepository.markInstalled(containerId, rootfsInstalled = false, agyInstalled = false)
+        containerRepository.updateCachedDetection(
+            containerId = containerId,
+            installedAgents = emptyList(),
+            agentsScanned = false,
+            diskUsageBytes = 0L,
+            rootfsInstalled = false,
+        )
         containerRepository.updateStatus(
             ContainerStatus(
                 containerId = containerId,
@@ -457,24 +473,45 @@ class ContainerManager(
         }
     }
 
+    private suspend fun resolveInstalledAgentsCached(
+        container: ContainerConfig,
+        forceRescan: Boolean,
+    ): Set<String> {
+        if (!forceRescan && container.agentsScanned) {
+            return container.cachedInstalledAgents.toSet()
+        }
+        val detected = ContainerPaths.detectInstalledAgents(context.filesDir, container.id)
+        containerRepository.updateCachedDetection(
+            containerId = container.id,
+            installedAgents = detected,
+            agentsScanned = true,
+        )
+        return detected
+    }
+
     suspend fun notifySessionCountChanged(containerId: String, activeSessionCount: Int) {
         val current = containerRepository.getStatus(containerId)
+        val container = containerRepository.getContainer(containerId)
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, containerId)
         val nextState = when {
             !installed -> ContainerState.NOT_INSTALLED
             activeSessionCount > 0 -> ContainerState.RUNNING
             else -> ContainerState.STOPPED
         }
-        val installedAgents = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+        val installedAgents = when {
+            !installed -> emptySet()
+            container != null -> resolveInstalledAgentsCached(container, forceRescan = false)
+            else -> current.installedAgents
+        }
         containerRepository.updateStatus(
             current.copy(
                 state = nextState,
                 activeSessionCount = activeSessionCount.coerceAtLeast(0),
+                diskUsageBytes = current.diskUsageBytes.takeIf { it > 0L } ?: (container?.cachedDiskUsageBytes ?: 0L),
                 agyInstalled = AgentRegistry.ID_AGY in installedAgents,
                 installedAgents = installedAgents,
             ),
         )
-        val container = containerRepository.getContainer(containerId)
         if (activeSessionCount > 0 && container != null) {
             syncKeepAliveService(container)
         } else {
@@ -490,16 +527,54 @@ class ContainerManager(
     suspend fun refreshContainerStatus(
         containerId: String,
         finishActiveOperation: Boolean = false,
+        forceRescanAgents: Boolean = false,
+        forceRecalcDisk: Boolean = false,
     ): ContainerStatus = withContext(Dispatchers.IO) {
         val existing = containerRepository.getStatus(containerId)
+        val container = containerRepository.getContainer(containerId)
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, containerId)
-        val installedAgents = if (installed) {
-            ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+
+        val installedAgents: Set<String>
+        val diskBytes: Long
+        if (!installed) {
+            installedAgents = emptySet()
+            diskBytes = 0L
+            if (container != null && (container.rootfsInstalled || container.agentsScanned || container.cachedDiskUsageBytes > 0L)) {
+                containerRepository.updateCachedDetection(
+                    containerId = containerId,
+                    installedAgents = emptyList(),
+                    agentsScanned = false,
+                    diskUsageBytes = 0L,
+                    rootfsInstalled = false,
+                )
+            }
         } else {
-            emptySet()
+            val needAgentScan = forceRescanAgents || container == null || !container.agentsScanned
+            installedAgents = if (needAgentScan) {
+                ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
+            } else {
+                container.cachedInstalledAgents.toSet()
+            }
+
+            val needDiskWalk = forceRecalcDisk || container == null || container.cachedDiskUsageBytes <= 0L
+            diskBytes = if (needDiskWalk) {
+                calculateDiskUsageBytes(containerId)
+            } else {
+                container.cachedDiskUsageBytes
+            }
+
+            if (needAgentScan || needDiskWalk || (container != null && !container.rootfsInstalled)) {
+                containerRepository.updateCachedDetection(
+                    containerId = containerId,
+                    installedAgents = installedAgents,
+                    agentsScanned = true,
+                    diskUsageBytes = diskBytes,
+                    rootfsInstalled = true,
+                )
+            }
         }
+
         val agyReady = AgentRegistry.ID_AGY in installedAgents
-        val diskBytes = if (installed) calculateDiskUsageBytes(containerId) else 0L
         val state = when {
             !installed -> ContainerState.NOT_INSTALLED
             !finishActiveOperation &&
@@ -513,7 +588,6 @@ class ContainerManager(
             agyInstalled = agyReady,
             installedAgents = installedAgents,
         )
-        containerRepository.markInstalled(containerId, rootfsInstalled = installed, agyInstalled = agyReady)
         containerRepository.updateStatus(updated)
         updated
     }
@@ -904,7 +978,12 @@ class ContainerManager(
                 )
             }
 
-            val status = refreshContainerStatus(containerId, finishActiveOperation = true)
+            val status = refreshContainerStatus(
+                containerId = containerId,
+                finishActiveOperation = true,
+                forceRescanAgents = true,
+                forceRecalcDisk = true,
+            )
             val missing = targetAgents.filterNot { it in status.installedAgents }
 
             if (result.exitCode != 0 || missing.isNotEmpty()) {
@@ -1265,7 +1344,12 @@ class ContainerManager(
                 ),
             )
 
-            val status = refreshContainerStatus(container.id, finishActiveOperation = true)
+            val status = refreshContainerStatus(
+                containerId = container.id,
+                finishActiveOperation = true,
+                forceRescanAgents = true,
+                forceRecalcDisk = true,
+            )
             if (result.exitCode != 0) {
                 val lastErrLine = result.outputLines.lastOrNull { it.isNotBlank() }
                     ?: "Exit code ${result.exitCode}"
@@ -1334,7 +1418,12 @@ class ContainerManager(
                 isOfflineImport = isOffline,
             ),
         )
-        val status = refreshContainerStatus(container.id, finishActiveOperation = true)
+        val status = refreshContainerStatus(
+            containerId = container.id,
+            finishActiveOperation = true,
+            forceRescanAgents = true,
+            forceRecalcDisk = true,
+        )
         emitProgress(
             SetupProgress(
                 containerId = container.id,

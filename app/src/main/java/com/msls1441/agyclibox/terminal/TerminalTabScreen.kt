@@ -103,7 +103,8 @@ fun TerminalTabScreen(
     isFullscreen: Boolean = false,
     onToggleFullscreen: (Boolean) -> Unit = {},
     onOpenFileBrowser: (String) -> Unit = {},
-    onOpenAgySettings: (String) -> Unit = {},
+    onOpenContainerSettings: (String) -> Unit = {},
+    onOpenAgentConfig: (String) -> Unit = {},
     onDrawerVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -496,11 +497,18 @@ fun TerminalTabScreen(
                     onOpenFileBrowser(targetId)
                 }
             },
-            onOpenAgySettings = {
+            onOpenContainerSettings = {
                 showDrawer = false
                 val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
                 if (targetId != null) {
-                    onOpenAgySettings(targetId)
+                    onOpenContainerSettings(targetId)
+                }
+            },
+            onOpenAgentConfig = {
+                showDrawer = false
+                val targetId = uiState.activeContainerId ?: containers.firstOrNull()?.id
+                if (targetId != null) {
+                    onOpenAgentConfig(targetId)
                 }
             },
             onNavigateToContainers = {
@@ -665,7 +673,8 @@ private fun TerminalSidebarDrawer(
     onEnterFullscreen: () -> Unit,
     onRestartActiveTab: () -> Unit,
     onOpenFileBrowser: () -> Unit,
-    onOpenAgySettings: () -> Unit,
+    onOpenContainerSettings: () -> Unit,
+    onOpenAgentConfig: () -> Unit,
     onNavigateToContainers: () -> Unit,
 ) {
     val accent = AgySemanticColors.accentColor()
@@ -884,10 +893,18 @@ private fun TerminalSidebarDrawer(
                         }
                         item {
                             DrawerActionRow(
-                                title = "Agy CLI 配置编辑器",
-                                subtitle = "可视化修改 settings.json 权限与外观",
+                                title = "当前容器设置",
+                                subtitle = "启动参数、自动启动 Agent、镜像源与挂载",
+                                enabled = uiState.activeContainerId != null,
+                                onClick = onOpenContainerSettings,
+                            )
+                        }
+                        item {
+                            DrawerActionRow(
+                                title = "Agent 配置文件编辑器",
+                                subtitle = "可视化编辑 Agy / Codex / Claude 配置文件",
                                 enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
-                                onClick = onOpenAgySettings,
+                                onClick = onOpenAgentConfig,
                             )
                         }
                         item {

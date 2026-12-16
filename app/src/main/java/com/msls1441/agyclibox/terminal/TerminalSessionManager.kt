@@ -232,9 +232,27 @@ class TerminalSessionManager(
 
         val effectiveInitialCommand = when {
             initialCommand != null -> initialCommand
-            settingsSnapshot.autoLaunchAgyOnTerminalStart &&
-                ContainerPaths.isAgyInstalled(context.filesDir, container.id) ->
-                resolveAgyLaunchCommand(container, settingsSnapshot)
+            container.autoLaunchAgentId.isNotBlank() -> {
+                val targetAgentId = container.autoLaunchAgentId.trim().lowercase()
+                val installedAgents = if (container.agentsScanned) {
+                    container.cachedInstalledAgents.toSet()
+                } else {
+                    val scanned = withContext(Dispatchers.IO) {
+                        ContainerPaths.detectInstalledAgents(context.filesDir, container.id)
+                    }
+                    containerRepository.updateCachedDetection(
+                        containerId = container.id,
+                        installedAgents = scanned,
+                        agentsScanned = true,
+                    )
+                    scanned
+                }
+                if (targetAgentId in installedAgents) {
+                    resolveAgentLaunchCommand(targetAgentId, container, settingsSnapshot)
+                } else {
+                    null
+                }
+            }
             else -> null
         }
 
@@ -396,20 +414,11 @@ class TerminalSessionManager(
         container: ContainerConfig?,
         settings: AppSettings,
     ): String {
-        if (agentId == AgentRegistry.ID_AGY) {
-            return resolveAgyLaunchCommand(container, settings)
-        }
-        val cmd = AgentRegistry.findById(agentId)?.command ?: agentId
-        return "$cmd\r"
-    }
-
-    private fun resolveAgyLaunchCommand(
-        container: ContainerConfig?,
-        settings: AppSettings,
-    ): String {
-        val overrideArgs = container?.agyLaunchArgsOverride?.trim().orEmpty()
-        val effectiveArgs = overrideArgs.ifEmpty { settings.agyLaunchArgs }
-        return TerminalKeySequences.buildAgyLaunchCommand(effectiveArgs)
+        val spec = AgentRegistry.findById(agentId)
+        val command = spec?.command ?: agentId.trim().ifEmpty { AgentRegistry.ID_AGY }
+        val args = container?.effectiveLaunchArgsFor(agentId, settings.agyLaunchArgs)
+            ?: if (agentId == AgentRegistry.ID_AGY) settings.agyLaunchArgs else ""
+        return TerminalKeySequences.buildAgentLaunchCommand(command, args)
     }
 
     fun sendExtraKey(keyId: ExtraKeyId) {

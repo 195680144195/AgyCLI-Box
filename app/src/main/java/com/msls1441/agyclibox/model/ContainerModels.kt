@@ -50,6 +50,30 @@ data class ContainerConfig(
     val agyInstalled: Boolean = false,
     val notes: String = "",
     val agyLaunchArgsOverride: String = "",
+    val autoLaunchAgentId: String = "",
+    val agentLaunchArgs: Map<String, String> = emptyMap(),
+    val agentsScanned: Boolean = false,
+    val cachedInstalledAgents: List<String> = emptyList(),
+    val cachedDiskUsageBytes: Long = 0L,
 ) {
     fun effectiveAptMirrorUrl(): String = mirrorSource.resolveAptBaseUrl(customMirrorUrl)
+
+    fun effectiveLaunchArgsFor(agentId: String, legacyGlobalAgyArgs: String = ""): String {
+        val key = agentId.trim().lowercase()
+        val mapped = agentLaunchArgs[key]?.trim().orEmpty()
+        if (mapped.isNotEmpty()) return mapped
+        if (key == AgentRegistry.ID_AGY) {
+            return agyLaunchArgsOverride.trim().ifEmpty { legacyGlobalAgyArgs.trim() }
+        }
+        return ""
+    }
+
+    fun effectiveCachedAgents(): Set<String> =
+        if (agentsScanned) {
+            cachedInstalledAgents.toSet()
+        } else if (agyInstalled) {
+            setOf(AgentRegistry.ID_AGY)
+        } else {
+            emptySet()
+        }
 }

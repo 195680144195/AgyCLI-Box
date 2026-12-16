@@ -131,10 +131,11 @@ class ContainerRepairManager(
             val detectedAfter = ContainerPaths.detectInstalledAgents(context.filesDir, containerId)
             val agyAvailable = AgentRegistry.ID_AGY in detectedAfter
             val success = execResult.exitCode == 0
-            containerRepository.markInstalled(
+            containerRepository.updateCachedDetection(
                 containerId = containerId,
+                installedAgents = detectedAfter,
+                agentsScanned = true,
                 rootfsInstalled = true,
-                agyInstalled = agyAvailable,
             )
 
             val finalState = if (previousStatus.activeSessionCount > 0) {

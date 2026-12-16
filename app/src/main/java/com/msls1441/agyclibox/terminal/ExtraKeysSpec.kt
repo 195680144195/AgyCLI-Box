@@ -64,24 +64,31 @@ object TerminalKeySequences {
     const val QUICK_AGY_COMMAND = "agy\r"
 
     /**
-     * Builds the PTY command sent to bash when launching `agy`, normalizing custom CLI flags:
+     * Builds the PTY command sent to bash when launching any CLI agent, normalizing custom flags:
      * strips newlines/CR (preventing accidental multi-command injection) and strips a redundant
-     * leading `agy` token if the user typed the full command.
+     * leading command token if the user typed the full command (e.g. `codex --no-daemon`).
      */
-    fun buildAgyLaunchCommand(rawArgs: String?): String {
+    fun buildAgentLaunchCommand(command: String, rawArgs: String?): String {
+        val bin = command.trim().ifEmpty { "agy" }
         val singleLine = rawArgs
             .orEmpty()
             .replace('\r', ' ')
             .replace('\n', ' ')
             .trim()
         val stripped = when {
-            singleLine.equals("agy", ignoreCase = true) -> ""
-            singleLine.startsWith("agy ", ignoreCase = true) ||
-                singleLine.startsWith("agy\t", ignoreCase = true) -> singleLine.substring(3).trim()
+            singleLine.equals(bin, ignoreCase = true) -> ""
+            singleLine.startsWith("$bin ", ignoreCase = true) ||
+                singleLine.startsWith("$bin\t", ignoreCase = true) -> singleLine.substring(bin.length).trim()
             else -> singleLine
         }
-        return if (stripped.isEmpty()) QUICK_AGY_COMMAND else "agy $stripped\r"
+        return if (stripped.isEmpty()) "$bin\r" else "$bin $stripped\r"
     }
+
+    /**
+     * Builds the PTY command sent to bash when launching `agy`.
+     */
+    fun buildAgyLaunchCommand(rawArgs: String?): String =
+        buildAgentLaunchCommand("agy", rawArgs)
 
     /**
      * Primary 2x9 HyperOS extra-keys layout with inverted-T arrows (`UP` at index 4 directly above `DOWN`).

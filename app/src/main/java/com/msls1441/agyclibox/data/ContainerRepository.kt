@@ -181,8 +181,64 @@ class ContainerRepository(
     }
 
     suspend fun updateAgyLaunchArgsOverride(containerId: String, rawArgs: String) {
+        val trimmed = rawArgs.trim()
         mutateContainer(containerId) { c ->
-            c.copy(agyLaunchArgsOverride = rawArgs.trim())
+            val nextArgs = c.agentLaunchArgs.toMutableMap()
+            if (trimmed.isEmpty()) {
+                nextArgs.remove(AgentRegistry.ID_AGY)
+            } else {
+                nextArgs[AgentRegistry.ID_AGY] = trimmed
+            }
+            c.copy(
+                agyLaunchArgsOverride = trimmed,
+                agentLaunchArgs = nextArgs,
+            )
+        }
+    }
+
+    suspend fun updateAgentLaunchConfig(
+        containerId: String,
+        autoLaunchAgentId: String,
+        agentLaunchArgs: Map<String, String>,
+    ) {
+        val cleanedAuto = autoLaunchAgentId.trim().lowercase().takeIf {
+            it.isNotEmpty() && AgentRegistry.findById(it) != null
+        }.orEmpty()
+        val cleanedArgs = LinkedHashMap<String, String>()
+        for ((k, v) in agentLaunchArgs) {
+            val key = k.trim().lowercase()
+            val value = v.trim()
+            if (key.isNotEmpty() && value.isNotEmpty()) {
+                cleanedArgs[key] = value
+            }
+        }
+        val agyArgs = cleanedArgs[AgentRegistry.ID_AGY].orEmpty()
+        mutateContainer(containerId) { c ->
+            c.copy(
+                autoLaunchAgentId = cleanedAuto,
+                agentLaunchArgs = cleanedArgs,
+                agyLaunchArgsOverride = agyArgs,
+            )
+        }
+    }
+
+    suspend fun updateCachedDetection(
+        containerId: String,
+        installedAgents: Collection<String>,
+        agentsScanned: Boolean = true,
+        diskUsageBytes: Long? = null,
+        rootfsInstalled: Boolean? = null,
+    ) {
+        val normalized = AgentRegistry.normalizeIds(installedAgents)
+        val agyReady = AgentRegistry.ID_AGY in normalized
+        mutateContainer(containerId) { c ->
+            c.copy(
+                rootfsInstalled = rootfsInstalled ?: c.rootfsInstalled,
+                agyInstalled = agyReady,
+                agentsScanned = agentsScanned,
+                cachedInstalledAgents = normalized,
+                cachedDiskUsageBytes = diskUsageBytes ?: c.cachedDiskUsageBytes,
+            )
         }
     }
 

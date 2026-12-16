@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.AgyCliSettingsDraft
 import com.msls1441.agyclibox.engine.AgyPermissionPreset
 import com.msls1441.agyclibox.engine.AgySettingsManager
+import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
@@ -99,6 +100,7 @@ fun AgySettingsEditorScreen(
     onRestartContainerSessions: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectAgent: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -331,9 +333,26 @@ fun AgySettingsEditorScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Top unified Miuix dropdown card: Container + Edit Mode + Permission Preset
+                // Top unified Miuix dropdown card: Agent + Container + Edit Mode + Permission Preset
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
+                        if (onSelectAgent != null) {
+                            val agents = AgentRegistry.ALL
+                            val agyIdx = agents.indexOfFirst { it.id == AgentRegistry.ID_AGY }.coerceAtLeast(0)
+                            WindowDropdownPreference(
+                                items = agents.map { "${it.displayName} (${it.command})" },
+                                selectedIndex = agyIdx,
+                                title = "目标 AI Agent",
+                                summary = "/root/.gemini/antigravity-cli/settings.json",
+                                onSelectedIndexChange = { nextIdx ->
+                                    val chosen = agents.getOrNull(nextIdx) ?: return@WindowDropdownPreference
+                                    if (chosen.id != AgentRegistry.ID_AGY) {
+                                        onSelectAgent(chosen.id)
+                                    }
+                                },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
                         if (installedContainers.size > 1) {
                             val idx = installedContainers.indexOfFirst { it.id == currentContainer.id }.coerceAtLeast(0)
                             WindowDropdownPreference(

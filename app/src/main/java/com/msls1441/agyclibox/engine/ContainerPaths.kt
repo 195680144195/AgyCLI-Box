@@ -3,6 +3,7 @@ package com.msls1441.agyclibox.engine
 import com.msls1441.agyclibox.model.AgentRegistry
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * Computes isolated filesystem paths for multi-container PRoot Ubuntu 24.04 instances.
@@ -58,6 +59,25 @@ object ContainerPaths {
     fun guestAgySettingsFile(filesDir: File, containerId: String): File =
         File(guestAgyConfigDir(filesDir, containerId), "settings.json")
 
+    fun guestCodexConfigDir(filesDir: File, containerId: String): File =
+        File(rootfsDir(filesDir, containerId), "root/.codex")
+
+    fun guestCodexConfigFile(filesDir: File, containerId: String): File =
+        File(guestCodexConfigDir(filesDir, containerId), "config.toml")
+
+    fun guestClaudeConfigDir(filesDir: File, containerId: String): File =
+        File(rootfsDir(filesDir, containerId), "root/.claude")
+
+    fun guestClaudeSettingsFile(filesDir: File, containerId: String): File =
+        File(guestClaudeConfigDir(filesDir, containerId), "settings.json")
+
+    fun guestConfigFileForAgent(filesDir: File, containerId: String, agentId: String): File =
+        when (agentId.lowercase()) {
+            AgentRegistry.ID_CODEX -> guestCodexConfigFile(filesDir, containerId)
+            AgentRegistry.ID_CLAUDE -> guestClaudeSettingsFile(filesDir, containerId)
+            else -> guestAgySettingsFile(filesDir, containerId)
+        }
+
     fun guestScriptsStagingDir(filesDir: File, containerId: String): File =
         File(rootfsDir(filesDir, containerId), "tmp/agycli-scripts")
 
@@ -106,27 +126,53 @@ object ContainerPaths {
         return found
     }
 
-    private fun isGuestBinaryPresent(rootfs: File, relativePath: String): Boolean {
-        val candidate = File(rootfs, relativePath)
-        val path = candidate.toPath()
-        if (!Files.isSymbolicLink(path)) {
-            return candidate.exists() && candidate.isFile && candidate.length() > 0L
-        }
+    /**
+     * Resolves a guest-relative path inside [rootfs] while following BOTH relative and
+     * chroot-absolute symlinks at every intermediate directory component (such as Codex's
+     * `/root/.local/bin/codex -> /root/.codex/packages/standalone/current/bin/codex`
+     * where `current -> /root/.codex/packages/standalone/releases/<ver>`).
+     */
+    fun resolveGuestPath(rootfs: File, relativePath: String): File? {
         val rootPath = rootfs.toPath().toAbsolutePath().normalize()
-        var current = path
-        var hops = 0
-        while (Files.isSymbolicLink(current) && hops < 16) {
-            hops++
-            val target = runCatching { Files.readSymbolicLink(current) }.getOrNull() ?: return false
-            current = if (target.isAbsolute) {
-                rootPath.resolve(target.toString().trimStart('/')).normalize()
-            } else {
-                val parent = current.parent ?: rootPath
-                parent.resolve(target).normalize()
+        val pending = ArrayDeque<String>()
+        relativePath.split('/').filter { it.isNotEmpty() }.forEach { pending.addLast(it) }
+
+        var current: Path = rootPath
+        var symlinkHops = 0
+
+        while (pending.isNotEmpty()) {
+            val segment = pending.removeFirst()
+            if (segment == ".") continue
+            if (segment == "..") {
+                if (current != rootPath) {
+                    current = current.parent ?: rootPath
+                }
+                continue
             }
-            if (!current.startsWith(rootPath)) return false
+            current = current.resolve(segment)
+            if (!current.startsWith(rootPath)) return null
+
+            if (Files.isSymbolicLink(current)) {
+                symlinkHops++
+                if (symlinkHops > 24) return null
+                val target = runCatching { Files.readSymbolicLink(current) }.getOrNull() ?: return null
+                val targetStr = target.toString()
+                val targetSegments = targetStr.split('/').filter { it.isNotEmpty() }
+                if (target.isAbsolute) {
+                    current = rootPath
+                } else {
+                    current = current.parent ?: rootPath
+                }
+                for (i in targetSegments.lastIndex downTo 0) {
+                    pending.addFirst(targetSegments[i])
+                }
+            }
         }
-        val resolvedFile = current.toFile()
+        return current.toFile()
+    }
+
+    private fun isGuestBinaryPresent(rootfs: File, relativePath: String): Boolean {
+        val resolvedFile = resolveGuestPath(rootfs, relativePath) ?: return false
         return resolvedFile.exists() && resolvedFile.isFile && resolvedFile.length() > 0L
     }
 }
