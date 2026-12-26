@@ -94,6 +94,7 @@ import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -351,10 +352,16 @@ fun WebUiTabScreen(
             return@LaunchedEffect
         }
         val wv = webEntry?.webView ?: return@LaunchedEffect
-        wv.evaluateJavascript(ACTIVE_INPUT_BOTTOM_JS) { raw ->
-            val parsed = raw?.trim()?.trim('"')?.toIntOrNull()
-            focusedInputBottomPx = parsed?.takeIf { it >= 0 }
+        fun queryActiveInputBottom() {
+            wv.evaluateJavascript(ACTIVE_INPUT_BOTTOM_JS) { raw ->
+                val parsed = raw?.trim()?.trim('"')?.toIntOrNull()
+                focusedInputBottomPx = parsed?.takeIf { it >= 0 }
+            }
         }
+        queryActiveInputBottom()
+        // Re-check once after focus settles when tapping directly into the WebView composer
+        delay(140L)
+        queryActiveInputBottom()
     }
 
     val targetWebUiPanPx = WebUiProtocolHelpers.computeWebUiImePanPx(
@@ -391,8 +398,8 @@ fun WebUiTabScreen(
                     },
                     onCloseSession = { containerId ->
                         scope.launch {
-                            webViewPool.evict(containerId)
                             sessionManager.stopContainerWebUi(containerId)
+                            webViewPool.evict(containerId)
                         }
                     },
                     onAddOrSwitch = openNewGuiAction,
@@ -604,8 +611,8 @@ fun WebUiTabScreen(
             },
             onCloseSession = { containerId ->
                 scope.launch {
-                    webViewPool.evict(containerId)
                     sessionManager.stopContainerWebUi(containerId)
+                    webViewPool.evict(containerId)
                 }
             },
             onRefreshPage = {
@@ -635,8 +642,8 @@ fun WebUiTabScreen(
                 showDrawer = false
                 if (activeContainerId != null) {
                     scope.launch {
-                        webViewPool.evict(activeContainerId)
                         sessionManager.stopContainerWebUi(activeContainerId)
+                        webViewPool.evict(activeContainerId)
                     }
                 }
             },
@@ -806,9 +813,17 @@ private const val ACTIVE_INPUT_BOTTOM_JS: String = """
 (() => {
   const el = document.activeElement;
   if (!el || el === document.body || el === document.documentElement) return -1;
+  const dpr = window.devicePixelRatio || 1;
   const r = el.getBoundingClientRect();
   if (!r || (r.width === 0 && r.height === 0)) return -1;
-  return Math.round(r.bottom * (window.devicePixelRatio || 1));
+  const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  // When typing inside the bottom chat composer (lower half of viewport), pan the full
+  // viewport bottom flush above the keyboard so the model picker, mic, send, and checkout
+  // toolbar rows below the textarea are never cut off by the keyboard.
+  if (vh > 0 && r.bottom >= vh * 0.45) {
+    return Math.round(vh * dpr);
+  }
+  return Math.round(r.bottom * dpr);
 })()
 """
 
@@ -925,14 +940,14 @@ private fun WebUiSessionTabStrip(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(22.dp)
                                         .clip(CircleShape)
                                         .clickable { onCloseSession(session.containerId) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = "×",
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     )
                                 }

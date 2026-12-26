@@ -446,23 +446,40 @@ private fun AgyCliBoxRoot(
             } else {
                 null
             }
-            // Chromium WebView uses an async DrawWebViewFunctor that cannot be safely double-rendered
-            // into a Compose LayerBackdrop offscreen RenderNode on Android 13+/HyperOS (causes rapid
-            // frame-by-frame flickering). Bypass layerBackdrop on the GUI tab while keeping frosted
-            // glass styling on the bottom bar.
-            val backdropForActiveTab = if (effectiveTab == MainTab.GUI) null else backdrop
+            // Dedicated static surface backdrop for the GUI tab: Chromium WebView's async
+            // DrawWebViewFunctor flickers if wrapped directly in Modifier.layerBackdrop(),
+            // whereas sampling a sibling flat surface Box lets Miuix GlassNavigationBar render
+            // the EXACT same AGSL Liquid Glass capsule & indicator pill as all other tabs.
+            val guiSurfaceBackdrop = if (useBackdropCapture) {
+                rememberLayerBackdrop {
+                    drawRect(surfaceColor)
+                    drawContent()
+                }
+            } else {
+                null
+            }
+            val backdropForActiveTab = if (effectiveTab == MainTab.GUI) guiSurfaceBackdrop else backdrop
 
             val activeUpdateChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
 
             Box(modifier = Modifier.fillMaxSize()) {
+                if (effectiveTab == MainTab.GUI && guiSurfaceBackdrop != null && showBottomBar && !hasOverlayOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(surfaceColor)
+                            .layerBackdrop(guiSurfaceBackdrop),
+                    )
+                }
+
                 // Base Main Tabs Layer — stays mounted when subpages slide in on top, preserving
                 // exact scroll positions and active TerminalView without flicker or reset-to-top.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (backdropForActiveTab != null && showBottomBar && !hasOverlayOpen) {
-                                Modifier.layerBackdrop(backdropForActiveTab)
+                            if (effectiveTab != MainTab.GUI && backdrop != null && showBottomBar && !hasOverlayOpen) {
+                                Modifier.layerBackdrop(backdrop)
                             } else {
                                 Modifier
                             },

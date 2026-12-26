@@ -215,7 +215,7 @@ fun TerminalTabScreen(
         lineHeightPx = cursorMetrics.lineHeightPx,
         viewportHeightPx = effectiveViewportHeightPx,
         occludedBottomPx = occludedBottomPx,
-        comfortMarginRows = 2,
+        comfortMarginRows = 8,
     )
     val animatedTerminalPanPx by animateIntAsState(
         targetValue = targetTerminalPanPx,

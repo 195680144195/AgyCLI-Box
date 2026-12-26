@@ -314,13 +314,20 @@ class WebUiSessionManager(
 
         val (port, process) = launchOutcome.getOrElse { err ->
             updateContainerSession(container.id) { current ->
-                current.copy(
+                if (current.revision != revision) current
+                else current.copy(
                     phase = WebUiPhase.ERROR,
                     statusMessage = "启动失败",
                     errorKind = WebUiErrorKind.LAUNCH_FAILED,
                     errorDetail = err.message ?: "无法启动 PRoot WebUI 进程",
                 )
             }
+            return
+        }
+
+        // If the user closed/stopped this tab while PRoot was still spinning up, abort cleanly.
+        if (_uiState.value.sessions[container.id]?.revision != revision) {
+            withContext(Dispatchers.IO) { destroyProcessGracefully(process) }
             return
         }
 
@@ -468,7 +475,7 @@ class WebUiSessionManager(
     }
 
     suspend fun stopContainerWebUi(containerId: String) {
-        stopContainerWebUiInternal(containerId, updateToIdle = true)
+        stopContainerWebUiInternal(containerId, updateToIdle = true, asyncProcessCleanup = true)
         // If user closed the currently displayed tab and another container's WebUI is running,
         // seamlessly switch focus to that running session (mirroring Terminal tab close behavior).
         if (_uiState.value.activeContainerId == containerId) {
@@ -486,18 +493,18 @@ class WebUiSessionManager(
     private suspend fun stopContainerWebUiInternal(
         containerId: String,
         updateToIdle: Boolean,
+        asyncProcessCleanup: Boolean = false,
     ) {
         val managed = managedProcesses.remove(containerId)
         if (managed != null) {
             managed.intentionallyStopped.set(true)
             managed.timeoutJob?.cancel()
             managed.readerJob?.cancel()
-            withContext(Dispatchers.IO) {
-                destroyProcessGracefully(managed.process)
-            }
-            containerManager.notifyWebUiSessionStateChanged(containerId, isRunning = false)
         }
+        // Update UI state BEFORE waiting on PRoot process teardown so closing a top tab pill
+        // takes effect immediately on the very first tap (no 2-second stall or WebView re-creation).
         if (updateToIdle) {
+            val stopRevision = revisionCounter.incrementAndGet()
             val containerName = containerRepository.getContainer(containerId)?.name
                 ?: _uiState.value.sessions[containerId]?.containerName
                 ?: ""
@@ -510,9 +517,22 @@ class WebUiSessionManager(
                     statusMessage = "WebUI 已停止",
                     errorKind = WebUiErrorKind.NONE,
                     errorDetail = null,
+                    revision = stopRevision,
                     userStopped = true,
                 )
             }
+        }
+        if (managed != null) {
+            if (asyncProcessCleanup) {
+                scope.launch(Dispatchers.IO) {
+                    destroyProcessGracefully(managed.process)
+                }
+            } else {
+                withContext(Dispatchers.IO) {
+                    destroyProcessGracefully(managed.process)
+                }
+            }
+            containerManager.notifyWebUiSessionStateChanged(containerId, isRunning = false)
         }
     }
 
@@ -601,7 +621,7 @@ class WebUiSessionManager(
     private fun destroyProcessGracefully(process: Process) {
         runCatching {
             process.destroy()
-            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+            if (!process.waitFor(400, TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly()
                 process.waitFor(1, TimeUnit.SECONDS)
             }
