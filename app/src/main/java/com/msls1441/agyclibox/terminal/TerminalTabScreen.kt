@@ -20,7 +20,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -71,13 +70,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.msls1441.agyclibox.engine.ContainerFileManager
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
+import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
@@ -316,24 +313,31 @@ fun TerminalTabScreen(
                     .clipToBounds(),
             ) {
                 val palette = TerminalColorSchemes.paletteFor(appearance.colorScheme)
-                if (!uiState.isContainerInstalled) {
-                    TerminalEmptyContainerCard(
-                        containerName = uiState.activeContainerName.ifEmpty { "Ubuntu 24.04" },
-                        onNavigateToContainers = onNavigateToContainers,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                } else if (uiState.tabs.isEmpty() && sessionManager.isPendingAutoStart(uiState.activeContainerId)) {
-                    // Clean dark surface while auto-start session spins up (no flash of "打开终端")
+                if (uiState.tabs.isEmpty() && sessionManager.isPendingAutoStart(uiState.activeContainerId)) {
+                    // Clean dark surface while auto-start session spins up (no flash of launcher)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(palette.backgroundColor),
                     )
                 } else if (uiState.tabs.isEmpty() || activeSession == null) {
-                    TerminalNoOpenTabsCard(
-                        containerName = uiState.activeContainerName.ifEmpty { "Ubuntu 24.04" },
-                        onOpenTerminal = openNewTabAction,
-                        modifier = Modifier.align(Alignment.Center),
+                    EmptySessionContainerLauncher(
+                        mode = ContainerLauncherMode.CLI,
+                        containers = containers,
+                        activeContainerId = uiState.activeContainerId,
+                        isContainerInstalled = { container ->
+                            ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
+                        },
+                        onSelectInstalled = { selected ->
+                            scope.launch {
+                                sessionManager.openNewTab(containerOverride = selected)
+                            }
+                        },
+                        onSelectUninstalled = {
+                            onNavigateToContainers()
+                        },
+                        onNavigateToContainers = onNavigateToContainers,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     DisposableEffect(Unit) {
@@ -1087,78 +1091,6 @@ private fun ScrollLockFloatingIndicator(
                 color = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.clickable(onClick = onJumpToBottom),
             )
-        }
-    }
-}
-
-@Composable
-private fun TerminalNoOpenTabsCard(
-    containerName: String,
-    onOpenTerminal: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        colors = CardDefaults.defaultColors(),
-        insideMargin = PaddingValues(20.dp),
-    ) {
-        Text(
-            text = "终端已关闭",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "当前容器「$containerName」暂无活动终端。点击下方按钮或右上角 + 即可打开容器终端。",
-            fontSize = 14.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = onOpenTerminal,
-            colors = ButtonDefaults.buttonColorsPrimary(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(text = "打开终端", style = MiuixTheme.textStyles.button)
-        }
-    }
-}
-
-@Composable
-private fun TerminalEmptyContainerCard(
-    containerName: String,
-    onNavigateToContainers: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        colors = CardDefaults.defaultColors(),
-        insideMargin = PaddingValues(20.dp),
-    ) {
-        Text(
-            text = "容器尚未初始化",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "当前容器「$containerName」尚未安装 Ubuntu 24.04 rootfs。请前往「容器」页面在线下载或导入离线组件包。",
-            fontSize = 14.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = onNavigateToContainers,
-            colors = ButtonDefaults.buttonColorsPrimary(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(text = "前往容器管理", style = MiuixTheme.textStyles.button)
         }
     }
 }

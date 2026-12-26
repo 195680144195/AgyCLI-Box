@@ -92,6 +92,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
+import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
+import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.delay
@@ -420,16 +422,23 @@ fun WebUiTabScreen(
                     activeSession != null &&
                         activeSession.phase == WebUiPhase.IDLE &&
                         activeSession.userStopped -> {
-                        WebUiStoppedStateCard(
-                            containerName = activeContainerName,
-                            onStart = {
-                                scope.launch { sessionManager.restartActiveContainer() }
+                        EmptySessionContainerLauncher(
+                            mode = ContainerLauncherMode.GUI,
+                            containers = containers,
+                            activeContainerId = activeContainerId,
+                            isContainerInstalled = { container ->
+                                ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
                             },
-                            onOpenTerminal = {
-                                val cid = activeContainerId ?: containers.firstOrNull()?.id
-                                if (cid != null) onOpenTerminalWithCommand(cid, null)
+                            onSelectInstalled = { selected ->
+                                scope.launch {
+                                    sessionManager.selectAndStartContainer(selected.id)
+                                }
                             },
-                            modifier = Modifier.align(Alignment.Center),
+                            onSelectUninstalled = {
+                                onNavigateToContainers()
+                            },
+                            onNavigateToContainers = onNavigateToContainers,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
 
@@ -1377,62 +1386,6 @@ private fun WebUiHeaderActionButton(
                 MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f)
             },
         )
-    }
-}
-
-@Composable
-private fun WebUiStoppedStateCard(
-    containerName: String,
-    onStart: () -> Unit,
-    onOpenTerminal: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        colors = CardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.surfaceContainer,
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "WebUI 服务已停止",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "当前容器：$containerName",
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = onOpenTerminal,
-                    colors = ButtonDefaults.buttonColors(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(text = "打开终端", style = MiuixTheme.textStyles.button)
-                }
-                Button(
-                    onClick = onStart,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(text = "启动 GUI", style = MiuixTheme.textStyles.button)
-                }
-            }
-        }
     }
 }
 
