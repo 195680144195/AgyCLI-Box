@@ -15,35 +15,25 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -58,18 +48,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.ContainerFileDetails
 import com.msls1441.agyclibox.engine.ContainerFileEntry
 import com.msls1441.agyclibox.engine.ContainerFileManager
@@ -79,45 +63,85 @@ import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
 import com.msls1441.agyclibox.model.CrossContainerShareConfig
-import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.formatBytes
-import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import com.msls1441.agyclibox.ui.theme.LocalGlassBlurEnabled
+import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BreadcrumbBar
+import top.yukonga.miuix.kmp.basic.BreadcrumbItem
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.Surface
-import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.ToolbarPosition
+import top.yukonga.miuix.kmp.basic.VerticalScrollBar
+import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
+import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
+import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.AddFolder
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.File
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Import
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Layers
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.icon.extended.Tune
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.AddFolder
+import top.yukonga.miuix.kmp.icon.symbol.Audio
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Cut
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.HtmlViewer
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Import
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Layers
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.MoveFile
+import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
+import top.yukonga.miuix.kmp.icon.symbol.Paste
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Send
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.icon.symbol.Tune
+import top.yukonga.miuix.kmp.icon.symbol.Video
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,7 +161,12 @@ private data class FileClipboardState(
     val entries: List<ContainerFileEntry>,
 )
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Pure Miuix HyperOS 4 container file browser using [GlassTopAppBar], [BreadcrumbBar],
+ * [GlassScrollableTabRow], [GlassSearchOverlay], [GlassFloatingToolbar], [Card], [Checkbox],
+ * [GlassBottomSheet], and [GlassDialog].
+ */
+@OptIn(ExperimentalScrollBarApi::class)
 @Composable
 fun ContainerFileBrowserScreen(
     containers: List<ContainerConfig>,
@@ -151,6 +180,11 @@ fun ContainerFileBrowserScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    val blurEnabled = LocalGlassBlurEnabled.current
+    val contentBackdrop = rememberGlassBackdrop()
+    val pageBackdrop = rememberGlassBackdrop()
+    val scrollBehavior = MiuixScrollBehavior()
 
     val extraMounts = remember(crossContainerShare) {
         listOfNotNull(
@@ -202,25 +236,42 @@ fun ContainerFileBrowserScreen(
         runCatching { FileSortOption.valueOf(sortOptionName) }.getOrDefault(FileSortOption.NAME_ASC)
     }
     var showHiddenFiles by rememberSaveable { mutableStateOf(true) }
-    var showSearchBar by rememberSaveable { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showSearchOverlay by remember { mutableStateOf(false) }
+    val searchBarAlpha = rememberGlassSearchBarAlpha(showSearchOverlay)
 
     // Multi-select & clipboard state
     var selectedGuestPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var clipboard by remember { mutableStateOf<FileClipboardState?>(null) }
 
-    // Dialog / overlay states
+    // Dialog / sheet / viewer states
     var showContainerPicker by remember { mutableStateOf(false) }
-    var showCreateMenuDialog by remember { mutableStateOf(false) }
-    var showViewOptionsDialog by remember { mutableStateOf(false) }
+    var showCreateMenuSheet by remember { mutableStateOf(false) }
+    var showViewOptionsSheet by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showCreateFileDialog by remember { mutableStateOf(false) }
+
     var selectedEntryForActions by remember { mutableStateOf<ContainerFileEntry?>(null) }
+    var lastSelectedEntryForActions by remember { mutableStateOf<ContainerFileEntry?>(null) }
+    if (selectedEntryForActions != null) lastSelectedEntryForActions = selectedEntryForActions
+
     var renameTarget by remember { mutableStateOf<ContainerFileEntry?>(null) }
+    var lastRenameTarget by remember { mutableStateOf<ContainerFileEntry?>(null) }
+    if (renameTarget != null) lastRenameTarget = renameTarget
+
     var deleteTargets by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
+    var lastDeleteTargets by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
+    if (deleteTargets.isNotEmpty()) lastDeleteTargets = deleteTargets
+
     var detailsInfo by remember { mutableStateOf<ContainerFileDetails?>(null) }
+    var lastDetailsInfo by remember { mutableStateOf<ContainerFileDetails?>(null) }
+    if (detailsInfo != null) lastDetailsInfo = detailsInfo
+
     var pendingExportEntry by remember { mutableStateOf<ContainerFileEntry?>(null) }
+
     var extensionlessPromptTarget by remember { mutableStateOf<Pair<ContainerConfig, ContainerFileEntry>?>(null) }
+    var lastExtensionlessTarget by remember { mutableStateOf<Pair<ContainerConfig, ContainerFileEntry>?>(null) }
+    if (extensionlessPromptTarget != null) lastExtensionlessTarget = extensionlessPromptTarget
+
     var activeEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
     var lastRenderedEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
     var activeHtmlViewer by remember { mutableStateOf<HtmlViewerSession?>(null) }
@@ -228,7 +279,17 @@ fun ContainerFileBrowserScreen(
     var activeImageViewer by remember { mutableStateOf<ImageViewerSession?>(null) }
     var lastRenderedImageViewer by remember { mutableStateOf<ImageViewerSession?>(null) }
 
-    // Per-directory scroll state preservation (containerId:path -> firstVisibleItemIndex, scrollOffset)
+    val anySheetOrDialogActive = showContainerPicker ||
+        showCreateMenuSheet ||
+        showViewOptionsSheet ||
+        showCreateFolderDialog ||
+        showCreateFileDialog ||
+        lastSelectedEntryForActions != null ||
+        lastRenameTarget != null ||
+        lastDeleteTargets.isNotEmpty() ||
+        lastDetailsInfo != null ||
+        lastExtensionlessTarget != null
+
     val listState = rememberLazyListState()
     val directoryScrollCache = remember { mutableMapOf<String, Pair<Int, Int>>() }
     var lastLoadedDirKey by remember { mutableStateOf<String?>(null) }
@@ -240,7 +301,6 @@ fun ContainerFileBrowserScreen(
             directoryScrollCache["$cid:$currentPath"] =
                 listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         }
-        searchQuery = ""
         currentPath = nextPath
     }
 
@@ -250,38 +310,27 @@ fun ContainerFileBrowserScreen(
             directoryScrollCache["$cid:$currentPath"] =
                 listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         }
-        searchQuery = ""
         selectedContainerId = nextContainerId
         currentPath = "/root"
     }
 
     LaunchedEffect(activeEditor) {
-        if (activeEditor != null) {
-            lastRenderedEditor = activeEditor
-        }
+        if (activeEditor != null) lastRenderedEditor = activeEditor
     }
     LaunchedEffect(activeHtmlViewer) {
-        if (activeHtmlViewer != null) {
-            lastRenderedHtmlViewer = activeHtmlViewer
-        }
+        if (activeHtmlViewer != null) lastRenderedHtmlViewer = activeHtmlViewer
     }
     LaunchedEffect(activeImageViewer) {
-        if (activeImageViewer != null) {
-            lastRenderedImageViewer = activeImageViewer
-        }
+        if (activeImageViewer != null) lastRenderedImageViewer = activeImageViewer
     }
-
-    // Clear selection when changing directory or container
     LaunchedEffect(currentContainer?.id, currentPath) {
         selectedGuestPaths = emptySet()
     }
 
-    val displayedEntries = remember(entries, showHiddenFiles, searchQuery, sortOption) {
-        val trimmedQuery = searchQuery.trim()
+    val displayedEntries = remember(entries, showHiddenFiles, sortOption) {
         entries
             .asSequence()
             .filter { showHiddenFiles || !it.name.startsWith(".") }
-            .filter { trimmedQuery.isEmpty() || it.name.contains(trimmedQuery, ignoreCase = true) }
             .sortedWith(
                 when (sortOption) {
                     FileSortOption.NAME_ASC -> compareBy<ContainerFileEntry>(
@@ -329,6 +378,16 @@ fun ContainerFileBrowserScreen(
         list
     }
 
+    val breadcrumbItems = remember(currentPath) {
+        val segs = if (currentPath == "/") emptyList() else currentPath.trim('/').split('/')
+        buildList {
+            add(BreadcrumbItem(path = "/", text = "/"))
+            segs.forEachIndexed { idx, seg ->
+                add(BreadcrumbItem(path = "/" + segs.take(idx + 1).joinToString("/"), text = seg))
+            }
+        }
+    }
+
     fun copyTextToClipboard(label: String, text: String, toastMessage: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -365,7 +424,6 @@ fun ContainerFileBrowserScreen(
                     context.startActivity(finalIntent)
                     true
                 }.getOrElse {
-                    // Fallback to generic chooser when direct MIME lookup finds no handler.
                     runCatching {
                         val generic = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(uri, "*/*")
@@ -592,14 +650,9 @@ fun ContainerFileBrowserScreen(
         onInsertPathsToTerminal(target.id, paths)
     }
 
-    // Back handling when in-app viewer/editor is NOT active
-    BackHandler(enabled = activeEditor == null && activeHtmlViewer == null && activeImageViewer == null) {
+    BackHandler(enabled = activeEditor == null && activeHtmlViewer == null && activeImageViewer == null && !showSearchOverlay) {
         when {
             selectedGuestPaths.isNotEmpty() -> selectedGuestPaths = emptySet()
-            showSearchBar -> {
-                showSearchBar = false
-                searchQuery = ""
-            }
             currentPath != "/" -> navigateToPath(ContainerFileManager.parentGuestPath(currentPath))
             else -> onClose()
         }
@@ -658,11 +711,7 @@ fun ContainerFileBrowserScreen(
                     displayName = name,
                     extraMounts = extraMounts,
                 )
-                if (res.isSuccess) {
-                    successCount++
-                } else {
-                    failMessage = res.exceptionOrNull()?.message
-                }
+                if (res.isSuccess) successCount++ else failMessage = res.exceptionOrNull()?.message
             }
             isBusyOperation = false
             refreshNonce++
@@ -706,320 +755,414 @@ fun ContainerFileBrowserScreen(
     }
 
     val inMultiSelect = selectedGuestPaths.isNotEmpty()
-    val accent = AgySemanticColors.accentColor()
+    val dateFormatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = searchBarAlpha.value }
+                .then(if (pageBackdrop != null && anySheetOrDialogActive) Modifier.layerBackdrop(pageBackdrop) else Modifier),
             topBar = {
-                if (inMultiSelect) {
-                    val allSelected = displayedEntries.isNotEmpty() &&
-                        displayedEntries.all { it.guestPath in selectedGuestPaths }
-                    SmallTopAppBar(
-                        title = "已选 ${selectedGuestPaths.size} 项",
-                        subtitle = currentPath,
-                        navigationIcon = {
-                            IconButton(onClick = { selectedGuestPaths = emptySet() }) {
-                                Icon(
-                                    imageVector = MiuixIcons.Back,
-                                    contentDescription = "退出多选",
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                        },
-                        actions = {
-                            Text(
-                                text = if (allSelected) "全不选" else "全选",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        selectedGuestPaths = if (allSelected) {
-                                            emptySet()
-                                        } else {
-                                            displayedEntries.map { it.guestPath }.toSet()
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        },
-                    )
-                } else {
-                    SmallTopAppBar(
-                        title = "容器文件",
-                        subtitle = currentContainer?.name ?: "未选择容器",
-                        navigationIcon = {
-                            IconButton(onClick = onClose) {
-                                Icon(
-                                    imageVector = MiuixIcons.Back,
-                                    contentDescription = "返回",
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { showCreateMenuDialog = true },
-                                enabled = currentContainer != null,
-                            ) {
-                                Icon(
-                                    imageVector = MiuixIcons.Add,
-                                    contentDescription = "新建或导入",
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                            IconButton(onClick = { showViewOptionsDialog = true }) {
-                                Icon(
-                                    imageVector = MiuixIcons.Tune,
-                                    contentDescription = "排序与显示选项",
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                            IconButton(onClick = { refreshNonce++ }) {
-                                Icon(
-                                    imageVector = MiuixIcons.Refresh,
-                                    contentDescription = "刷新",
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                        },
-                    )
-                }
-            },
-            containerColor = MiuixTheme.colorScheme.surface,
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding())
-                    .windowInsetsPadding(WindowInsets.navigationBars),
-            ) {
-                // Header toolbar: container selector + insert current path + breadcrumb + quick jumps
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
+                GlassTopAppBar(
+                    title = if (inMultiSelect) "已选 ${selectedGuestPaths.size} 项" else "容器文件",
+                    subtitle = if (inMultiSelect) currentPath else "${currentContainer?.name ?: "未选择容器"} · ${displayedEntries.size} 项",
+                    contentModifier = Modifier.glassSearchBarTransition(showSearchOverlay, blurEnabled) { 1f },
+                    isContentScrolled = listState.canScrollBackward,
+                    backdrop = contentBackdrop,
+                    progressiveBlur = contentBackdrop != null,
+                    scrollBehavior = scrollBehavior,
+                    navigationIcon = {
+                        GlassIconButton(
+                            onClick = {
+                                if (inMultiSelect) selectedGuestPaths = emptySet() else onClose()
+                            },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(MiuixTheme.colorScheme.surfaceContainer)
-                                    .clickable { showContainerPicker = true }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    text = "${currentContainer?.name ?: "无容器"} ▾",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Text(
-                                text = "${displayedEntries.size} 项",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 1,
+                            Icon(
+                                painter = rememberSymbolPainter(
+                                    if (inMultiSelect) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.ChevronBackward,
+                                ),
+                                contentDescription = if (inMultiSelect) "退出多选" else "返回",
+                                modifier = Modifier.size(28.dp),
+                                tint = MiuixTheme.colorScheme.onSurface,
                             )
                         }
-
-                        // Primary action: insert current directory path directly at active terminal cursor
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.16f))
-                                .border(0.75.dp, accent.copy(alpha = 0.4f), CircleShape)
-                                .clickable(enabled = currentContainer != null) {
-                                    insertPathsAndReturn(listOf(currentPath))
-                                }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                text = "填入当前路径",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-
-                    // Breadcrumb trail + inline filter toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PathBreadcrumbBar(
-                            currentPath = currentPath,
-                            onSelectPath = { navigateToPath(it) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (showSearchBar || searchQuery.isNotBlank()) {
-                                        MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    },
+                    actions = {
+                        if (inMultiSelect) {
+                            val allSelected = displayedEntries.isNotEmpty() &&
+                                displayedEntries.all { it.guestPath in selectedGuestPaths }
+                            GlassIconButton(
+                                onClick = {
+                                    selectedGuestPaths = if (allSelected) {
+                                        emptySet()
                                     } else {
-                                        MiuixTheme.colorScheme.surfaceContainer
+                                        displayedEntries.map { it.guestPath }.toSet()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.SelectAll),
+                                    contentDescription = if (allSelected) "全不选" else "全选",
+                                    modifier = Modifier.size(26.dp),
+                                    tint = if (allSelected) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurface
                                     },
                                 )
-                                .clickable {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) searchQuery = ""
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = if (showSearchBar) "收起" else "搜索",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (showSearchBar || searchQuery.isNotBlank()) {
-                                    MiuixTheme.colorScheme.primary
-                                } else {
-                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                },
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    if (showSearchBar) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MiuixTheme.colorScheme.surfaceContainer)
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        text = "筛选当前目录中的文件或文件夹...",
-                                        fontSize = 13.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                GlassIconButton(onClick = { showSearchOverlay = true }) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                                        contentDescription = "搜索",
+                                        modifier = Modifier.size(26.dp),
+                                        tint = MiuixTheme.colorScheme.onSurface,
                                     )
                                 }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontSize = 13.sp,
-                                        color = MiuixTheme.colorScheme.onSurface,
-                                    ),
-                                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                                if (currentContainer != null) {
+                                    GlassIconButton(onClick = { showCreateMenuSheet = true }) {
+                                        Icon(
+                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                                            contentDescription = "新建或导入",
+                                            modifier = Modifier.size(26.dp),
+                                            tint = MiuixTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                                GlassIconButton(onClick = { showViewOptionsSheet = true }) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Tune),
+                                        contentDescription = "排序与显示",
+                                        modifier = Modifier.size(26.dp),
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                GlassIconButton(onClick = { refreshNonce++ }) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
+                                        contentDescription = "刷新",
+                                        modifier = Modifier.size(26.dp),
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    bottomContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            BreadcrumbBar(
+                                items = breadcrumbItems,
+                                onItemClick = { idx ->
+                                    breadcrumbItems.getOrNull(idx)?.path?.let(::navigateToPath)
+                                },
+                                highlightIndex = breadcrumbItems.lastIndex,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (quickJumpChips.isNotEmpty()) {
+                                val selectedQuickIdx = quickJumpChips.indices
+                                    .filter { idx ->
+                                        val target = quickJumpChips[idx].second
+                                        currentPath == target ||
+                                            (target != "/" && currentPath.startsWith("$target/"))
+                                    }
+                                    .maxByOrNull { quickJumpChips[it].second.length }
+                                    ?: quickJumpChips.indexOfFirst { it.second == "/" }.coerceAtLeast(0)
+                                GlassScrollableTabRow(
+                                    tabs = quickJumpChips.map { it.first },
+                                    selectedIndex = selectedQuickIdx,
+                                    onSelect = { idx ->
+                                        quickJumpChips.getOrNull(idx)?.second?.let(::navigateToPath)
+                                    },
+                                    backdrop = contentBackdrop,
+                                    surfaceAlpha = if (listState.canScrollBackward) 1f else 0f,
+                                    height = GlassTabRowDefaults.NeutralHeight,
+                                    colors = GlassTabRowDefaults.neutralColors(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            if (searchQuery.isNotEmpty()) {
-                                Text(
-                                    text = "清空",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clickable { searchQuery = "" }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        }
+                    },
+                )
+            },
+            floatingToolbar = {
+                if (inMultiSelect && currentContainer != null) {
+                    val selectedEntries = remember(entries, selectedGuestPaths) {
+                        entries.filter { it.guestPath in selectedGuestPaths }
+                    }
+                    GlassFloatingToolbar(backdrop = contentBackdrop) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val paths = selectedEntries.map { it.guestPath }
+                                    selectedGuestPaths = emptySet()
+                                    insertPathsAndReturn(paths)
+                                },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Send),
+                                    contentDescription = "填入路径到终端",
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { shareMultipleFiles(currentContainer, selectedEntries) },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Share),
+                                    contentDescription = "分享",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboard = FileClipboardState(
+                                        op = ClipboardOp.COPY,
+                                        sourceContainer = currentContainer,
+                                        entries = selectedEntries,
+                                    )
+                                    selectedGuestPaths = emptySet()
+                                    Toast.makeText(
+                                        context,
+                                        "已复制 ${selectedEntries.size} 项，前往目标目录粘贴",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                                    contentDescription = "复制",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val movable = selectedEntries.filterNot { it.isMountPoint }
+                                    if (movable.isEmpty()) {
+                                        Toast.makeText(context, "活动挂载点根目录不可剪切移动", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        clipboard = FileClipboardState(
+                                            op = ClipboardOp.CUT,
+                                            sourceContainer = currentContainer,
+                                            entries = movable,
+                                        )
+                                        selectedGuestPaths = emptySet()
+                                        Toast.makeText(
+                                            context,
+                                            "已剪切 ${movable.size} 项，前往目标目录粘贴",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Cut),
+                                    contentDescription = "剪切",
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val deletable = selectedEntries.filterNot { it.isMountPoint }
+                                    if (deletable.isEmpty()) {
+                                        Toast.makeText(context, "活动挂载点根目录不可删除", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        deleteTargets = deletable
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                                    contentDescription = "删除",
+                                    tint = MiuixTheme.colorScheme.error,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (clipboard != null && currentContainer != null) {
+                    val clip = clipboard!!
+                    val opLabel = if (clip.op == ClipboardOp.COPY) "已复制" else "已剪切"
+                    GlassFloatingToolbar(backdrop = contentBackdrop) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "$opLabel ${clip.entries.size} 项",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            IconButton(
+                                onClick = { clipboard = null },
+                                enabled = !isBusyOperation,
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                    contentDescription = "取消剪贴板",
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                enabled = !isBusyOperation,
+                                onClick = {
+                                    scope.launch {
+                                        isBusyOperation = true
+                                        var ok = 0
+                                        var lastErr: String? = null
+                                        for (item in clip.entries) {
+                                            val res = if (clip.op == ClipboardOp.COPY) {
+                                                ContainerFileManager.copyEntry(
+                                                    context = context,
+                                                    sourceContainer = clip.sourceContainer,
+                                                    sourceGuestPath = item.guestPath,
+                                                    targetContainer = currentContainer,
+                                                    targetDirGuestPath = currentPath,
+                                                    sourceExtraMounts = extraMounts,
+                                                    targetExtraMounts = extraMounts,
+                                                )
+                                            } else {
+                                                ContainerFileManager.moveEntry(
+                                                    context = context,
+                                                    sourceContainer = clip.sourceContainer,
+                                                    sourceGuestPath = item.guestPath,
+                                                    targetContainer = currentContainer,
+                                                    targetDirGuestPath = currentPath,
+                                                    sourceExtraMounts = extraMounts,
+                                                    targetExtraMounts = extraMounts,
+                                                )
+                                            }
+                                            if (res.isSuccess) ok++ else lastErr = res.exceptionOrNull()?.message
+                                        }
+                                        isBusyOperation = false
+                                        if (clip.op == ClipboardOp.CUT && lastErr == null) {
+                                            clipboard = null
+                                        }
+                                        refreshNonce++
+                                        val opText = if (clip.op == ClipboardOp.COPY) "复制" else "移动"
+                                        val msg = if (lastErr == null) {
+                                            "已$opText $ok 项到 $currentPath"
+                                        } else {
+                                            "${opText}完成 $ok 项；部分失败：$lastErr"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Paste),
+                                    contentDescription = "粘贴到此目录",
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            floatingToolbarPosition = ToolbarPosition.BottomCenter,
+        ) { innerPadding ->
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val toolbarClearance = if (inMultiSelect || clipboard != null) 88.dp else 24.dp
+            val contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = maxOf(innerPadding.calculateBottomPadding(), navBottom) + toolbarClearance,
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    overscrollEffect = null,
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (isLoading || isBusyOperation) {
+                        item(key = "loading_indicator") {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+
+                    // Context & quick actions card
+                    item(key = "browser_controls_card") {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            ArrowPreference(
+                                title = "当前容器：${currentContainer?.name ?: "无容器"}",
+                                summary = "点击切换容器（支持跨容器复制与粘贴）",
+                                onClick = { showContainerPicker = true },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            ArrowPreference(
+                                title = "填入当前路径到终端",
+                                summary = currentPath,
+                                enabled = currentContainer != null,
+                                onClick = { insertPathsAndReturn(listOf(currentPath)) },
+                            )
+                            if (currentPath != "/") {
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                ArrowPreference(
+                                    title = "返回上级目录",
+                                    summary = ContainerFileManager.parentGuestPath(currentPath),
+                                    onClick = { navigateToPath(ContainerFileManager.parentGuestPath(currentPath)) },
                                 )
                             }
                         }
                     }
 
-                    // Quick-jump chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (currentPath != "/") {
-                            QuickJumpChip(
-                                label = "↑ 上级",
-                                selected = false,
-                                onClick = { navigateToPath(ContainerFileManager.parentGuestPath(currentPath)) },
-                            )
-                        }
-                        quickJumpChips.forEach { (label, targetPath) ->
-                            QuickJumpChip(
-                                label = label,
-                                selected = currentPath == targetPath,
-                                onClick = { navigateToPath(targetPath) },
-                            )
-                        }
-                    }
-                }
-
-                if (isLoading || isBusyOperation) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                    )
-                }
-
-                // Directory listing body
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
                     val err = errorMessage
                     if (err != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(20.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                insideMargin = PaddingValues(18.dp),
-                            ) {
-                                Text(
-                                    text = "无法打开 $currentPath",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AgySemanticColors.errorColor(),
+                        item(key = "error_card") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                BasicComponent(
+                                    title = "无法打开 $currentPath",
+                                    summary = err,
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = err,
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
                                     if (currentPath != "/") {
                                         TextButton(
                                             text = "返回上级",
                                             onClick = {
                                                 navigateToPath(ContainerFileManager.parentGuestPath(currentPath))
                                             },
+                                            modifier = Modifier.weight(1f),
                                         )
                                     }
                                     Button(
                                         onClick = { refreshNonce++ },
                                         colors = ButtonDefaults.buttonColorsPrimary(),
+                                        modifier = Modifier.weight(1f),
                                     ) {
                                         Text("重试", style = MiuixTheme.textStyles.button)
                                     }
@@ -1027,188 +1170,182 @@ fun ContainerFileBrowserScreen(
                             }
                         }
                     } else if (!isLoading && displayedEntries.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(20.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                insideMargin = PaddingValues(20.dp),
-                            ) {
-                                Text(
-                                    text = if (searchQuery.isNotBlank()) "未找到匹配项" else "目录为空",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (searchQuery.isNotBlank()) {
-                                        "当前目录中没有包含「$searchQuery」的文件或文件夹。"
-                                    } else {
-                                        "可点击右上角 + 新建文件、新建文件夹或从手机导入文件；长按列表项支持多选批量操作。"
-                                    },
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        item(key = "empty_card") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                BasicComponent(
+                                    title = "目录为空",
+                                    summary = "点击右上角 + 新建文件、新建文件夹或从手机导入；长按列表项可多选批量操作。",
                                 )
                             }
                         }
                     } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        ) {
-                            itemsIndexed(
-                                items = displayedEntries,
-                                key = { _, entry -> entry.guestPath },
-                            ) { index, entry ->
-                                val isFirst = index == 0
-                                val isLast = index == displayedEntries.lastIndex
-                                val isSelected = entry.guestPath in selectedGuestPaths
-                                FileEntryGroupedRow(
-                                    entry = entry,
-                                    isFirst = isFirst,
-                                    isLast = isLast,
-                                    inMultiSelect = inMultiSelect,
-                                    isSelected = isSelected,
-                                    onTap = {
-                                        if (inMultiSelect) {
-                                            selectedGuestPaths = if (isSelected) {
-                                                selectedGuestPaths - entry.guestPath
-                                            } else {
-                                                selectedGuestPaths + entry.guestPath
-                                            }
-                                        } else {
-                                            currentContainer?.let { openEntryDirectly(it, entry) }
-                                        }
-                                    },
-                                    onLongPress = {
+                        items(
+                            items = displayedEntries,
+                            key = { it.guestPath },
+                        ) { entry ->
+                            val isSelected = entry.guestPath in selectedGuestPaths
+                            val timeText = remember(entry.lastModifiedMs) {
+                                if (entry.lastModifiedMs > 0L) dateFormatter.format(Date(entry.lastModifiedMs)) else ""
+                            }
+                            val fileSymbol = remember(entry.name, entry.isDirectory) {
+                                symbolForFileEntry(entry)
+                            }
+                            val metaSummary = buildString {
+                                append(if (entry.isDirectory) "文件夹" else formatBytes(entry.sizeBytes))
+                                if (entry.isMountPoint) append(" · 挂载")
+                                if (entry.isSymlink) append(" · 链接")
+                                if (timeText.isNotEmpty()) append(" · $timeText")
+                                if (!entry.symlinkTarget.isNullOrBlank()) append(" → ${entry.symlinkTarget}")
+                            }
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                pressFeedbackType = PressFeedbackType.Sink,
+                                showIndication = true,
+                                onClick = {
+                                    if (inMultiSelect) {
                                         selectedGuestPaths = if (isSelected) {
                                             selectedGuestPaths - entry.guestPath
                                         } else {
                                             selectedGuestPaths + entry.guestPath
                                         }
+                                    } else {
+                                        currentContainer?.let { openEntryDirectly(it, entry) }
+                                    }
+                                },
+                                onLongPress = {
+                                    selectedGuestPaths = if (isSelected) {
+                                        selectedGuestPaths - entry.guestPath
+                                    } else {
+                                        selectedGuestPaths + entry.guestPath
+                                    }
+                                },
+                            ) {
+                                BasicComponent(
+                                    title = entry.name,
+                                    summary = metaSummary,
+                                    startAction = {
+                                        Icon(
+                                            painter = rememberSymbolPainter(fileSymbol),
+                                            contentDescription = null,
+                                            tint = if (entry.isDirectory || isSelected) {
+                                                MiuixTheme.colorScheme.primary
+                                            } else {
+                                                MiuixTheme.colorScheme.onSurfaceVariantActions
+                                            },
+                                            modifier = Modifier
+                                                .padding(end = 12.dp)
+                                                .size(24.dp),
+                                        )
                                     },
-                                    onMoreClick = { selectedEntryForActions = entry },
+                                    endActions = {
+                                        if (inMultiSelect) {
+                                            Checkbox(
+                                                state = ToggleableState(isSelected),
+                                                onClick = {
+                                                    selectedGuestPaths = if (isSelected) {
+                                                        selectedGuestPaths - entry.guestPath
+                                                    } else {
+                                                        selectedGuestPaths + entry.guestPath
+                                                    }
+                                                },
+                                            )
+                                        } else {
+                                            IconButton(onClick = { selectedEntryForActions = entry }) {
+                                                Icon(
+                                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                                                    contentDescription = "更多操作",
+                                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                    },
                                 )
                             }
-                            item { Spacer(modifier = Modifier.height(16.dp)) }
                         }
                     }
                 }
 
-                // Bottom sticky bar: multi-select actions OR clipboard paste banner
-                if (inMultiSelect && currentContainer != null) {
-                    val selectedEntries = remember(entries, selectedGuestPaths) {
-                        entries.filter { it.guestPath in selectedGuestPaths }
-                    }
-                    MultiSelectBottomBar(
-                        onInsertPaths = {
-                            val paths = selectedEntries.map { it.guestPath }
-                            selectedGuestPaths = emptySet()
-                            insertPathsAndReturn(paths)
-                        },
-                        onCopy = {
-                            clipboard = FileClipboardState(
-                                op = ClipboardOp.COPY,
-                                sourceContainer = currentContainer,
-                                entries = selectedEntries,
+                VerticalScrollBar(
+                    adapter = rememberScrollBarAdapter(listState),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight(),
+                    trackPadding = contentPadding,
+                    topAppBarScrollBehavior = scrollBehavior,
+                )
+            }
+        }
+
+        // Native HyperOS 4 GlassSearchOverlay for current directory
+        val searchListState = rememberLazyListState()
+        GlassSearchOverlay(
+            expanded = showSearchOverlay,
+            onDismissRequest = { showSearchOverlay = false },
+            label = "筛选当前目录中的文件或文件夹...",
+            blurEnabled = blurEnabled,
+            scrollOffset = {
+                if (searchListState.firstVisibleItemIndex > 0) {
+                    Float.MAX_VALUE
+                } else {
+                    searchListState.firstVisibleItemScrollOffset.toFloat()
+                }
+            },
+        ) { query ->
+            val trimmed = query.trim()
+            val results = remember(displayedEntries, trimmed) {
+                if (trimmed.isEmpty()) displayedEntries
+                else displayedEntries.filter { it.name.contains(trimmed, ignoreCase = true) }
+            }
+            LazyColumn(
+                state = searchListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 56.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (results.isEmpty()) {
+                    item(key = "search_empty") {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            BasicComponent(
+                                title = "未找到匹配项",
+                                summary = "当前目录中没有包含「$trimmed」的文件或文件夹",
                             )
-                            selectedGuestPaths = emptySet()
-                            Toast.makeText(
-                                context,
-                                "已复制 ${selectedEntries.size} 项，前往目标目录粘贴",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                        onCut = {
-                            val movable = selectedEntries.filterNot { it.isMountPoint }
-                            if (movable.isEmpty()) {
-                                Toast.makeText(context, "活动挂载点根目录不可剪切移动", Toast.LENGTH_SHORT).show()
-                            } else {
-                                clipboard = FileClipboardState(
-                                    op = ClipboardOp.CUT,
-                                    sourceContainer = currentContainer,
-                                    entries = movable,
-                                )
-                                selectedGuestPaths = emptySet()
-                                Toast.makeText(
-                                    context,
-                                    "已剪切 ${movable.size} 项，前往目标目录粘贴",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                        onDelete = {
-                            val deletable = selectedEntries.filterNot { it.isMountPoint }
-                            if (deletable.isEmpty()) {
-                                Toast.makeText(context, "活动挂载点根目录不可删除", Toast.LENGTH_SHORT).show()
-                            } else {
-                                deleteTargets = deletable
-                            }
-                        },
-                        onShare = {
-                            shareMultipleFiles(currentContainer, selectedEntries)
-                        },
-                    )
-                } else if (clipboard != null && currentContainer != null) {
-                    val clip = clipboard!!
-                    ClipboardPasteBar(
-                        clipboard = clip,
-                        busy = isBusyOperation,
-                        onPasteHere = {
-                            scope.launch {
-                                isBusyOperation = true
-                                var ok = 0
-                                var lastErr: String? = null
-                                for (item in clip.entries) {
-                                    val res = if (clip.op == ClipboardOp.COPY) {
-                                        ContainerFileManager.copyEntry(
-                                            context = context,
-                                            sourceContainer = clip.sourceContainer,
-                                            sourceGuestPath = item.guestPath,
-                                            targetContainer = currentContainer,
-                                            targetDirGuestPath = currentPath,
-                                            sourceExtraMounts = extraMounts,
-                                            targetExtraMounts = extraMounts,
-                                        )
-                                    } else {
-                                        ContainerFileManager.moveEntry(
-                                            context = context,
-                                            sourceContainer = clip.sourceContainer,
-                                            sourceGuestPath = item.guestPath,
-                                            targetContainer = currentContainer,
-                                            targetDirGuestPath = currentPath,
-                                            sourceExtraMounts = extraMounts,
-                                            targetExtraMounts = extraMounts,
-                                        )
-                                    }
-                                    if (res.isSuccess) ok++ else lastErr = res.exceptionOrNull()?.message
-                                }
-                                isBusyOperation = false
-                                if (clip.op == ClipboardOp.CUT && lastErr == null) {
-                                    clipboard = null
-                                }
-                                refreshNonce++
-                                val opText = if (clip.op == ClipboardOp.COPY) "复制" else "移动"
-                                val msg = if (lastErr == null) {
-                                    "已$opText $ok 项到 $currentPath"
-                                } else {
-                                    "${opText}完成 $ok 项；部分失败：$lastErr"
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onCancel = { clipboard = null },
-                    )
+                        }
+                    }
+                } else {
+                    items(results, key = { it.guestPath }) { entry ->
+                        val fileSymbol = remember(entry.name, entry.isDirectory) {
+                            symbolForFileEntry(entry)
+                        }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            BasicComponent(
+                                title = entry.name,
+                                summary = if (entry.isDirectory) "文件夹" else formatBytes(entry.sizeBytes),
+                                startAction = {
+                                    Icon(
+                                        painter = rememberSymbolPainter(fileSymbol),
+                                        contentDescription = null,
+                                        tint = if (entry.isDirectory) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurfaceVariantActions
+                                        },
+                                        modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                                    )
+                                },
+                                onClick = {
+                                    showSearchOverlay = false
+                                    currentContainer?.let { openEntryDirectly(it, entry) }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Full-screen MT-style code viewer & editor overlay with smooth HyperOS slide transition
+        // Full-screen Code / Markdown Editor Overlay
         val isDarkTheme = MiuixTheme.colorScheme.background.luminance() < 0.5f
         AnimatedVisibility(
             visible = activeEditor != null,
@@ -1228,9 +1365,7 @@ fun ContainerFileBrowserScreen(
                             content = updatedContent,
                             extraMounts = extraMounts,
                         )
-                        if (res.isSuccess) {
-                            refreshNonce++
-                        }
+                        if (res.isSuccess) refreshNonce++
                         res
                     },
                     onInsertPath = {
@@ -1240,9 +1375,7 @@ fun ContainerFileBrowserScreen(
                     onOpenExternal = {
                         openExternalWithChooser(session.container, session.entry, forceChooser = true)
                     },
-                    onShare = {
-                        shareFile(session.container, session.entry)
-                    },
+                    onShare = { shareFile(session.container, session.entry) },
                     onOpenHtmlPreview = if (ContainerFileManager.isHtmlFile(session.entry.name)) {
                         { openHtmlViewer(session.container, session.entry) }
                     } else {
@@ -1256,7 +1389,7 @@ fun ContainerFileBrowserScreen(
             }
         }
 
-        // Full-screen HTML viewer overlay
+        // Full-screen HTML Viewer Overlay
         AnimatedVisibility(
             visible = activeHtmlViewer != null,
             enter = slideInHorizontally(animationSpec = tween(240)) { it / 2 } + fadeIn(tween(200)),
@@ -1281,7 +1414,7 @@ fun ContainerFileBrowserScreen(
             }
         }
 
-        // Full-screen Image viewer overlay
+        // Full-screen Image Viewer Overlay
         AnimatedVisibility(
             visible = activeImageViewer != null,
             enter = fadeIn(tween(180)),
@@ -1305,25 +1438,41 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    // Extensionless file type chooser dialog (Text / Image / Video / Audio / More)
-    extensionlessPromptTarget?.let { (container, entry) ->
-        WindowDialog(
-            show = true,
-            title = "选择打开方式",
-            summary = "「${entry.name}」没有文件后缀，请选择文件类型",
-            onDismissRequest = { extensionlessPromptTarget = null },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+    // =============================================================================================
+    // GlassBottomSheet & GlassDialog Overlays (always composed for native HyperOS 4 motion)
+    // =============================================================================================
+
+    // 1. Extensionless file type chooser GlassBottomSheet
+    val extTarget = lastExtensionlessTarget
+    GlassBottomSheet(
+        show = extensionlessPromptTarget != null,
+        backdrop = pageBackdrop,
+        title = extTarget?.let { "选择打开方式 · ${it.second.name}" },
+        onDismissRequest = { extensionlessPromptTarget = null },
+        onDismissFinished = {
+            if (extensionlessPromptTarget == null) lastExtensionlessTarget = null
+        },
+    ) { innerPadding ->
+        if (extTarget != null) {
+            val (container, entry) = extTarget
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
                     ArrowPreference(
                         title = "文本",
                         summary = "使用内置文本 / 代码编辑器查看或编辑",
                         startAction = {
                             Icon(
-                                imageVector = MiuixIcons.Edit,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
                             )
                         },
                         onClick = {
@@ -1331,15 +1480,16 @@ fun ContainerFileBrowserScreen(
                             openTextEditor(container, entry)
                         },
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "图片",
                         summary = "使用内置图片查看器打开（支持缩放）",
                         startAction = {
                             Icon(
-                                imageVector = MiuixIcons.File,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Image),
                                 contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp),
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
                             )
                         },
                         onClick = {
@@ -1347,15 +1497,16 @@ fun ContainerFileBrowserScreen(
                             openImageViewer(container, entry)
                         },
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "视频",
                         summary = "调用系统视频播放器打开",
                         startAction = {
                             Icon(
-                                imageVector = MiuixIcons.Layers,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Video),
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
                             )
                         },
                         onClick = {
@@ -1363,15 +1514,16 @@ fun ContainerFileBrowserScreen(
                             openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "video/*")
                         },
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "音频",
                         summary = "调用系统音频播放器打开",
                         startAction = {
                             Icon(
-                                imageVector = MiuixIcons.Layers,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Audio),
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
                             )
                         },
                         onClick = {
@@ -1379,15 +1531,16 @@ fun ContainerFileBrowserScreen(
                             openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "audio/*")
                         },
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "更多",
                         summary = "通过系统应用选择器打开",
                         startAction = {
                             Icon(
-                                imageVector = MiuixIcons.More,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.OpenWithOtherApp),
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
                             )
                         },
                         onClick = {
@@ -1396,271 +1549,249 @@ fun ContainerFileBrowserScreen(
                         },
                     )
                 }
-                TextButton(
-                    text = "取消",
+                GlassDialogButton(
                     onClick = { extensionlessPromptTarget = null },
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-
-    // Create / Import Menu Dialog (clean divider-free layout)
-    if (showCreateMenuDialog && currentContainer != null) {
-        WindowDialog(
-            show = true,
-            title = "新建与导入",
-            summary = "目标目录：$currentPath",
-            onDismissRequest = { showCreateMenuDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    ArrowPreference(
-                        title = "新建文件",
-                        summary = "创建空白脚本、配置文件或文本并打开编辑",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.File,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        onClick = {
-                            showCreateMenuDialog = false
-                            showCreateFileDialog = true
-                        },
-                    )
-                    ArrowPreference(
-                        title = "新建文件夹",
-                        summary = "在当前目录创建子文件夹",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.AddFolder,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        onClick = {
-                            showCreateMenuDialog = false
-                            showCreateFolderDialog = true
-                        },
-                    )
-                    ArrowPreference(
-                        title = "从手机导入文件",
-                        summary = "选择手机里的图片、代码或文档导入到此目录",
-                        startAction = {
-                            Icon(
-                                imageVector = MiuixIcons.Import,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        onClick = {
-                            showCreateMenuDialog = false
-                            multiImportLauncher.launch(arrayOf("*/*"))
-                        },
-                    )
-                }
-                TextButton(
-                    text = "取消",
-                    onClick = { showCreateMenuDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-
-    // View & Sort Options Dialog (divider-free, full-row active highlight, native Miuix Switch)
-    if (showViewOptionsDialog) {
-        WindowDialog(
-            show = true,
-            title = "排序与显示选项",
-            summary = "文件夹始终优先显示在顶部",
-            onDismissRequest = { showViewOptionsDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    insideMargin = PaddingValues(6.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FileSortOption.entries.forEach { opt ->
-                            val active = opt == sortOption
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                        else Color.Transparent,
-                                    )
-                                    .clickable {
-                                        sortOptionName = opt.name
-                                        showViewOptionsDialog = false
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = opt.label,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
+                    Text("取消", style = MiuixTheme.textStyles.button)
                 }
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showHiddenFiles = !showHiddenFiles }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                        ) {
-                            Text(
-                                text = "显示隐藏文件 (点文件)",
-                                fontSize = 14.sp,
-                                color = MiuixTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "如 .gemini、.bashrc、.gitignore 等",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                        Switch(
-                            checked = showHiddenFiles,
-                            onCheckedChange = { showHiddenFiles = it },
-                        )
-                    }
-                }
-                TextButton(
-                    text = "关闭",
-                    onClick = { showViewOptionsDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         }
     }
 
-    // Container switcher dialog
-    if (showContainerPicker) {
-        WindowDialog(
-            show = true,
-            title = "选择要浏览的容器",
-            summary = "切换容器后支持跨容器复制与粘贴文件",
-            onDismissRequest = { showContainerPicker = false },
+    // 2. Create / Import Menu GlassBottomSheet
+    GlassBottomSheet(
+        show = showCreateMenuSheet && currentContainer != null,
+        backdrop = pageBackdrop,
+        title = "新建与导入",
+        onDismissRequest = { showCreateMenuSheet = false },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val list = if (installedContainers.isNotEmpty()) installedContainers else containers
-                list.forEach { container ->
-                    val isCurrent = container.id == currentContainer?.id
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        insideMargin = PaddingValues(12.dp),
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = "新建文件",
+                    summary = "在 $currentPath 创建空白脚本、配置文件或文本并打开编辑",
+                    startAction = {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.File),
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                        )
+                    },
+                    onClick = {
+                        showCreateMenuSheet = false
+                        showCreateFileDialog = true
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "新建文件夹",
+                    summary = "在 $currentPath 创建子文件夹",
+                    startAction = {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                        )
+                    },
+                    onClick = {
+                        showCreateMenuSheet = false
+                        showCreateFolderDialog = true
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "从手机导入文件",
+                    summary = "选择手机里的图片、代码或文档导入到此目录",
+                    startAction = {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Import),
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                        )
+                    },
+                    onClick = {
+                        showCreateMenuSheet = false
+                        multiImportLauncher.launch(arrayOf("*/*"))
+                    },
+                )
+            }
+            GlassDialogButton(
+                onClick = { showCreateMenuSheet = false },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("取消", style = MiuixTheme.textStyles.button)
+            }
+        }
+    }
+
+    // 3. View & Sort Options GlassBottomSheet
+    GlassBottomSheet(
+        show = showViewOptionsSheet,
+        backdrop = pageBackdrop,
+        title = "排序与显示选项",
+        onDismissRequest = { showViewOptionsSheet = false },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SmallTitle(text = "排序方式（文件夹始终置顶）")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                FileSortOption.entries.forEachIndexed { idx, opt ->
+                    if (idx > 0) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    RadioButtonPreference(
+                        title = opt.label,
+                        selected = opt == sortOption,
+                        onClick = {
+                            sortOptionName = opt.name
+                            showViewOptionsSheet = false
+                        },
+                    )
+                }
+            }
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    checked = showHiddenFiles,
+                    onCheckedChange = { showHiddenFiles = it },
+                    title = "显示隐藏文件 (点文件)",
+                    summary = "如 .gemini、.bashrc、.gitignore 等",
+                )
+            }
+            GlassDialogButton(
+                onClick = { showViewOptionsSheet = false },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("关闭", style = MiuixTheme.textStyles.button)
+            }
+        }
+    }
+
+    // 4. Container Switcher GlassBottomSheet
+    GlassBottomSheet(
+        show = showContainerPicker,
+        backdrop = pageBackdrop,
+        title = "选择要浏览的容器",
+        onDismissRequest = { showContainerPicker = false },
+    ) { innerPadding ->
+        val list = if (installedContainers.isNotEmpty()) installedContainers else containers
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                list.forEachIndexed { idx, container ->
+                    if (idx > 0) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    RadioButtonPreference(
+                        title = container.name,
+                        summary = container.installProfile.displayName,
+                        selected = container.id == currentContainer?.id,
                         onClick = {
                             switchToContainer(container.id)
                             showContainerPicker = false
                         },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = container.name,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isCurrent) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = container.installProfile.displayName,
-                                    fontSize = 11.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
-                            }
-                            if (isCurrent) {
-                                StatusPill(text = "当前", color = MiuixTheme.colorScheme.primary)
-                            }
-                        }
-                    }
+                    )
                 }
-                TextButton(
-                    text = "关闭",
-                    onClick = { showContainerPicker = false },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            }
+            GlassDialogButton(
+                onClick = { showContainerPicker = false },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("关闭", style = MiuixTheme.textStyles.button)
             }
         }
     }
 
-    // Create File Dialog
-    if (showCreateFileDialog && currentContainer != null) {
-        val fileNameState = rememberTextFieldState("")
-        var fileErr by remember { mutableStateOf<String?>(null) }
-        WindowDialog(
-            show = true,
-            title = "新建文件",
-            summary = "目标目录：$currentPath",
-            onDismissRequest = { showCreateFileDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextField(
-                    state = fileNameState,
+    // 5. Create File GlassDialog
+    val createFileNameState = rememberTextFieldState("")
+    var createFileErr by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showCreateFileDialog) {
+        if (showCreateFileDialog) {
+            createFileNameState.edit { replace(0, length, "") }
+            createFileErr = null
+        }
+    }
+    GlassDialog(
+        show = showCreateFileDialog && currentContainer != null,
+        backdrop = pageBackdrop,
+        title = "新建文件",
+        summary = "目标目录：$currentPath",
+        onDismissRequest = { showCreateFileDialog = false },
+    ) {
+        val targetContainer = currentContainer
+        if (targetContainer != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassTextField(
+                    state = createFileNameState,
                     label = "文件名称（例如 notes.md / test.sh）",
                     useLabelAsPlaceholder = true,
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                fileErr?.let { err ->
-                    Text(text = err, fontSize = 12.sp, color = AgySemanticColors.errorColor())
+                createFileErr?.let { err ->
+                    Text(
+                        text = err,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    TextButton(
-                        text = "取消",
+                    GlassDialogButton(
                         onClick = { showCreateFileDialog = false },
                         modifier = Modifier.weight(1f),
-                    )
-                    Button(
+                    ) {
+                        Text("取消", style = MiuixTheme.textStyles.button)
+                    }
+                    GlassDialogButton(
                         onClick = {
-                            val name = fileNameState.text.toString().trim()
+                            val name = createFileNameState.text.toString().trim()
                             if (name.isEmpty()) {
-                                fileErr = "请输入文件名称"
-                                return@Button
+                                createFileErr = "请输入文件名称"
+                                return@GlassDialogButton
                             }
                             scope.launch {
                                 ContainerFileManager.createFile(
                                     context = context,
-                                    container = currentContainer,
+                                    container = targetContainer,
                                     parentGuestPath = currentPath,
                                     fileName = name,
                                     extraMounts = extraMounts,
                                 ).onSuccess { created ->
                                     showCreateFileDialog = false
                                     refreshNonce++
-                                    openTextEditor(currentContainer, created)
+                                    openTextEditor(targetContainer, created)
                                 }.onFailure { err ->
-                                    fileErr = err.message ?: "创建失败"
+                                    createFileErr = err.message ?: "创建失败"
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("创建并编辑", style = MiuixTheme.textStyles.button)
@@ -1670,47 +1801,60 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    // Create Folder Dialog
-    if (showCreateFolderDialog && currentContainer != null) {
-        val folderState = rememberTextFieldState("")
-        var folderErr by remember { mutableStateOf<String?>(null) }
-        WindowDialog(
-            show = true,
-            title = "新建文件夹",
-            summary = "目标目录：$currentPath",
-            onDismissRequest = { showCreateFolderDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextField(
-                    state = folderState,
+    // 6. Create Folder GlassDialog
+    val createFolderState = rememberTextFieldState("")
+    var createFolderErr by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showCreateFolderDialog) {
+        if (showCreateFolderDialog) {
+            createFolderState.edit { replace(0, length, "") }
+            createFolderErr = null
+        }
+    }
+    GlassDialog(
+        show = showCreateFolderDialog && currentContainer != null,
+        backdrop = pageBackdrop,
+        title = "新建文件夹",
+        summary = "目标目录：$currentPath",
+        onDismissRequest = { showCreateFolderDialog = false },
+    ) {
+        val targetContainer = currentContainer
+        if (targetContainer != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassTextField(
+                    state = createFolderState,
                     label = "文件夹名称",
                     useLabelAsPlaceholder = true,
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                folderErr?.let { err ->
-                    Text(text = err, fontSize = 12.sp, color = AgySemanticColors.errorColor())
+                createFolderErr?.let { err ->
+                    Text(
+                        text = err,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    TextButton(
-                        text = "取消",
+                    GlassDialogButton(
                         onClick = { showCreateFolderDialog = false },
                         modifier = Modifier.weight(1f),
-                    )
-                    Button(
+                    ) {
+                        Text("取消", style = MiuixTheme.textStyles.button)
+                    }
+                    GlassDialogButton(
                         onClick = {
-                            val name = folderState.text.toString().trim()
+                            val name = createFolderState.text.toString().trim()
                             if (name.isEmpty()) {
-                                folderErr = "请输入文件夹名称"
-                                return@Button
+                                createFolderErr = "请输入文件夹名称"
+                                return@GlassDialogButton
                             }
                             scope.launch {
                                 ContainerFileManager.createDirectory(
                                     context = context,
-                                    container = currentContainer,
+                                    container = targetContainer,
                                     parentGuestPath = currentPath,
                                     folderName = name,
                                     extraMounts = extraMounts,
@@ -1718,11 +1862,11 @@ fun ContainerFileBrowserScreen(
                                     showCreateFolderDialog = false
                                     refreshNonce++
                                 }.onFailure { err ->
-                                    folderErr = err.message ?: "创建失败"
+                                    createFolderErr = err.message ?: "创建失败"
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("创建", style = MiuixTheme.textStyles.button)
@@ -1732,375 +1876,406 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    // File / Directory Action Sheet Dialog (divider-free, with HTML/Image/Share actions)
-    selectedEntryForActions?.let { entry ->
-        if (currentContainer != null) {
-            val openMode = remember(entry.name) { ContainerFileManager.classifyFileOpenMode(entry.name) }
-            WindowDialog(
-                show = true,
-                title = entry.name,
-                summary = "${entry.guestPath} · ${if (entry.isDirectory) "文件夹" else formatBytes(entry.sizeBytes)}",
-                onDismissRequest = { selectedEntryForActions = null },
+    // 7. File / Directory Actions GlassBottomSheet
+    val actionEntry = lastSelectedEntryForActions
+    GlassBottomSheet(
+        show = selectedEntryForActions != null && currentContainer != null,
+        backdrop = pageBackdrop,
+        title = actionEntry?.name,
+        onDismissRequest = { selectedEntryForActions = null },
+        onDismissFinished = {
+            if (selectedEntryForActions == null) lastSelectedEntryForActions = null
+        },
+    ) { innerPadding ->
+        val targetContainer = currentContainer
+        if (actionEntry != null && targetContainer != null) {
+            val openMode = remember(actionEntry.name) { ContainerFileManager.classifyFileOpenMode(actionEntry.name) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = "填入路径到终端",
+                        summary = actionEntry.guestPath,
+                        startAction = {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Send),
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                            )
+                        },
+                        onClick = {
+                            selectedEntryForActions = null
+                            insertPathsAndReturn(listOf(actionEntry.guestPath))
+                        },
+                    )
+
+                    if (!actionEntry.isDirectory) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        val (primaryTitle, primarySummary) = when (openMode) {
+                            FileOpenMode.IMAGE -> "内置图片查看器打开" to "支持双指缩放、双击放大与同目录切换"
+                            FileOpenMode.HTML -> "内置 HTML 查看器预览" to "在应用内直接渲染网页效果"
+                            FileOpenMode.TEXT -> "内置编辑器打开" to "查看并直接编辑保存文本内容"
+                            FileOpenMode.EXTENSIONLESS_UNKNOWN -> "选择打开方式" to "按文本、图片、视频/音频或更多方式打开"
+                            FileOpenMode.EXTERNAL -> "直接打开" to "使用系统默认应用打开此文件"
+                        }
                         ArrowPreference(
-                            title = "填入路径到终端",
-                            summary = "直接将 ${entry.guestPath} 填入当前终端光标位置",
+                            title = primaryTitle,
+                            summary = primarySummary,
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Edit,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.File),
                                     contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp),
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
                                 )
                             },
                             onClick = {
                                 selectedEntryForActions = null
-                                insertPathsAndReturn(listOf(entry.guestPath))
+                                openEntryDirectly(targetContainer, actionEntry)
                             },
                         )
-
-                        if (!entry.isDirectory) {
-                            val (primaryTitle, primarySummary) = when (openMode) {
-                                FileOpenMode.IMAGE -> "内置图片查看器打开" to "支持双指缩放、双击放大与同目录切换"
-                                FileOpenMode.HTML -> "内置 HTML 查看器预览" to "在应用内直接渲染网页效果"
-                                FileOpenMode.TEXT -> "内置编辑器打开" to "查看并直接编辑保存文本内容"
-                                FileOpenMode.EXTENSIONLESS_UNKNOWN -> "选择打开方式" to "按文本、图片、视频/音频或更多方式打开"
-                                FileOpenMode.EXTERNAL -> "直接打开" to "使用系统默认应用打开此文件"
-                            }
+                        if (openMode == FileOpenMode.HTML) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
-                                title = primaryTitle,
-                                summary = primarySummary,
+                                title = "编辑 HTML 源码",
+                                summary = "在内置代码编辑器中直接修改",
                                 startAction = {
                                     Icon(
-                                        imageVector = MiuixIcons.File,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    openEntryDirectly(currentContainer, entry)
-                                },
-                            )
-                            if (openMode == FileOpenMode.HTML) {
-                                ArrowPreference(
-                                    title = "编辑 HTML 源码",
-                                    summary = "在内置代码编辑器中直接修改",
-                                    startAction = {
-                                        Icon(
-                                            imageVector = MiuixIcons.Edit,
-                                            contentDescription = null,
-                                            tint = MiuixTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedEntryForActions = null
-                                        openTextEditor(currentContainer, entry)
-                                    },
-                                )
-                            } else if (openMode != FileOpenMode.TEXT) {
-                                ArrowPreference(
-                                    title = "以文本查看 / 编辑",
-                                    summary = "强制以 UTF-8 文本模式打开",
-                                    startAction = {
-                                        Icon(
-                                            imageVector = MiuixIcons.Edit,
-                                            contentDescription = null,
-                                            tint = MiuixTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedEntryForActions = null
-                                        openTextEditor(currentContainer, entry)
-                                    },
-                                )
-                            }
-                            ArrowPreference(
-                                title = "分享文件",
-                                summary = "通过系统分享面板发送给微信、QQ 或其他应用",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Import,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    shareFile(currentContainer, entry)
-                                },
-                            )
-                            ArrowPreference(
-                                title = "用其他应用打开",
-                                summary = "通过系统应用选择器打开（图片/PDF/文档/视频等）",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Layers,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
                                         contentDescription = null,
                                         tint = MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.padding(end = 12.dp).size(22.dp),
                                     )
                                 },
                                 onClick = {
                                     selectedEntryForActions = null
-                                    openExternalWithChooser(currentContainer, entry, forceChooser = true)
+                                    openTextEditor(targetContainer, actionEntry)
+                                },
+                            )
+                        } else if (openMode != FileOpenMode.TEXT) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            ArrowPreference(
+                                title = "以文本查看 / 编辑",
+                                summary = "强制以 UTF-8 文本模式打开",
+                                startAction = {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                                    )
+                                },
+                                onClick = {
+                                    selectedEntryForActions = null
+                                    openTextEditor(targetContainer, actionEntry)
                                 },
                             )
                         }
-
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
-                            title = "复制路径",
-                            summary = entry.guestPath,
+                            title = "分享文件",
+                            summary = "通过系统分享面板发送给其他应用",
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Copy,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Share),
                                     contentDescription = null,
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp),
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
                                 )
                             },
                             onClick = {
                                 selectedEntryForActions = null
-                                copyTextToClipboard("Container Path", entry.guestPath, "已复制路径：${entry.guestPath}")
+                                shareFile(targetContainer, actionEntry)
                             },
                         )
-
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
-                            title = "复制",
-                            summary = "复制到其他目录或其他容器",
+                            title = "用其他应用打开",
+                            summary = "通过系统应用选择器打开",
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Copy,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.OpenWithOtherApp),
                                     contentDescription = null,
-                                    tint = MiuixTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                                )
+                            },
+                            onClick = {
+                                selectedEntryForActions = null
+                                openExternalWithChooser(targetContainer, actionEntry, forceChooser = true)
+                            },
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "复制路径",
+                        summary = actionEntry.guestPath,
+                        startAction = {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                            )
+                        },
+                        onClick = {
+                            selectedEntryForActions = null
+                            copyTextToClipboard("Container Path", actionEntry.guestPath, "已复制路径：${actionEntry.guestPath}")
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "复制",
+                        summary = "复制到其他目录或其他容器",
+                        startAction = {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                            )
+                        },
+                        onClick = {
+                            selectedEntryForActions = null
+                            clipboard = FileClipboardState(
+                                op = ClipboardOp.COPY,
+                                sourceContainer = targetContainer,
+                                entries = listOf(actionEntry),
+                            )
+                            Toast.makeText(context, "已复制「${actionEntry.name}」，前往目标目录粘贴", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+
+                    if (!actionEntry.isMountPoint) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "剪切 / 移动",
+                            summary = "移动到其他目录或其他容器",
+                            startAction = {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.MoveFile),
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
                                 )
                             },
                             onClick = {
                                 selectedEntryForActions = null
                                 clipboard = FileClipboardState(
-                                    op = ClipboardOp.COPY,
-                                    sourceContainer = currentContainer,
-                                    entries = listOf(entry),
+                                    op = ClipboardOp.CUT,
+                                    sourceContainer = targetContainer,
+                                    entries = listOf(actionEntry),
                                 )
-                                Toast.makeText(context, "已复制「${entry.name}」，前往目标目录粘贴", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "已剪切「${actionEntry.name}」，前往目标目录粘贴", Toast.LENGTH_SHORT).show()
                             },
                         )
+                    }
 
-                        if (!entry.isMountPoint) {
-                            ArrowPreference(
-                                title = "剪切 / 移动",
-                                summary = "移动到其他目录或其他容器",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Folder,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    clipboard = FileClipboardState(
-                                        op = ClipboardOp.CUT,
-                                        sourceContainer = currentContainer,
-                                        entries = listOf(entry),
-                                    )
-                                    Toast.makeText(context, "已剪切「${entry.name}」，前往目标目录粘贴", Toast.LENGTH_SHORT).show()
-                                },
-                            )
-                        }
-
-                        if (!entry.isDirectory) {
-                            ArrowPreference(
-                                title = "导出到手机 (另存为)",
-                                summary = "通过系统文件选择器保存到手机任意目录",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Download,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    pendingExportEntry = entry
-                                    exportCreateLauncher.launch(entry.name)
-                                },
-                            )
-                            ArrowPreference(
-                                title = "快速导出到 agycli 共享目录",
-                                summary = "复制到手机 Download/agycli",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Folder,
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    scope.launch {
-                                        ContainerFileManager.quickExportToSharedDir(
-                                            context = context,
-                                            container = currentContainer,
-                                            sourceGuestPath = entry.guestPath,
-                                            extraMounts = extraMounts,
-                                        ).onSuccess { dest ->
-                                            Toast.makeText(
-                                                context,
-                                                "已导出到：${dest.absolutePath}",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        }.onFailure { err ->
-                                            Toast.makeText(
-                                                context,
-                                                "快速导出失败：${err.message}",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        }
-                                    }
-                                },
-                            )
-                        }
-
+                    if (!actionEntry.isDirectory) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
-                            title = "属性详情",
-                            summary = "查看权限、大小、宿主机路径与类型",
+                            title = "导出到手机 (另存为)",
+                            summary = "通过系统文件选择器保存到手机任意目录",
                             startAction = {
                                 Icon(
-                                    imageVector = MiuixIcons.Info,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Download),
                                     contentDescription = null,
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp),
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                                )
+                            },
+                            onClick = {
+                                selectedEntryForActions = null
+                                pendingExportEntry = actionEntry
+                                exportCreateLauncher.launch(actionEntry.name)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "快速导出到 agycli 共享目录",
+                            summary = "复制到手机 Download/agycli",
+                            startAction = {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
                                 )
                             },
                             onClick = {
                                 selectedEntryForActions = null
                                 scope.launch {
-                                    ContainerFileManager.getEntryDetails(
+                                    ContainerFileManager.quickExportToSharedDir(
                                         context = context,
-                                        container = currentContainer,
-                                        guestPath = entry.guestPath,
+                                        container = targetContainer,
+                                        sourceGuestPath = actionEntry.guestPath,
                                         extraMounts = extraMounts,
-                                    ).onSuccess { details ->
-                                        detailsInfo = details
+                                    ).onSuccess { dest ->
+                                        Toast.makeText(
+                                            context,
+                                            "已导出到：${dest.absolutePath}",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
                                     }.onFailure { err ->
-                                        Toast.makeText(context, "读取属性失败：${err.message}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            "快速导出失败：${err.message}",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
                                     }
                                 }
                             },
                         )
-
-                        if (!entry.isMountPoint) {
-                            ArrowPreference(
-                                title = "重命名",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Edit,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    renameTarget = entry
-                                },
-                            )
-                            ArrowPreference(
-                                title = "删除",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Delete,
-                                        contentDescription = null,
-                                        tint = AgySemanticColors.errorColor(),
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    deleteTargets = listOf(entry)
-                                },
-                            )
-                        }
                     }
-                    TextButton(
-                        text = "取消",
-                        onClick = { selectedEntryForActions = null },
-                        modifier = Modifier.fillMaxWidth(),
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    ArrowPreference(
+                        title = "属性详情",
+                        summary = "查看权限、大小、宿主机路径与类型",
+                        startAction = {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Info),
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                            )
+                        },
+                        onClick = {
+                            selectedEntryForActions = null
+                            scope.launch {
+                                ContainerFileManager.getEntryDetails(
+                                    context = context,
+                                    container = targetContainer,
+                                    guestPath = actionEntry.guestPath,
+                                    extraMounts = extraMounts,
+                                ).onSuccess { details ->
+                                    detailsInfo = details
+                                }.onFailure { err ->
+                                    Toast.makeText(context, "读取属性失败：${err.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
                     )
+
+                    if (!actionEntry.isMountPoint) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "重命名",
+                            startAction = {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                                )
+                            },
+                            onClick = {
+                                selectedEntryForActions = null
+                                renameTarget = actionEntry
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "删除",
+                            startAction = {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.error,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                                )
+                            },
+                            onClick = {
+                                selectedEntryForActions = null
+                                deleteTargets = listOf(actionEntry)
+                            },
+                        )
+                    }
+                }
+                GlassDialogButton(
+                    onClick = { selectedEntryForActions = null },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("取消", style = MiuixTheme.textStyles.button)
                 }
             }
         }
     }
 
-    // Properties Details Dialog
-    detailsInfo?.let { details ->
-        val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
-        val modTime = if (details.entry.lastModifiedMs > 0L) {
-            dateFormatter.format(Date(details.entry.lastModifiedMs))
-        } else {
-            "未知"
-        }
-        WindowDialog(
-            show = true,
-            title = "属性详情",
-            summary = details.entry.name,
-            onDismissRequest = { detailsInfo = null },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    insideMargin = PaddingValues(14.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DetailInfoRow("容器内路径", details.entry.guestPath, mono = true)
-                        DetailInfoRow("类型", if (details.entry.isDirectory) "文件夹" else details.mimeType)
-                        DetailInfoRow(
-                            "大小",
-                            if (details.entry.isDirectory) {
-                                details.childCount?.let { "$it 个直接子项" } ?: "目录"
-                            } else {
-                                "${formatBytes(details.entry.sizeBytes)} (${details.entry.sizeBytes} B)"
-                            },
-                        )
-                        DetailInfoRow("权限", details.permissions, mono = true)
-                        DetailInfoRow("修改时间", modTime)
-                        details.entry.symlinkTarget?.let { target ->
-                            DetailInfoRow("符号链接目标", target, mono = true)
-                        }
-                        DetailInfoRow("宿主机路径", details.hostPath, mono = true)
+    // 8. Properties Details GlassDialog
+    val details = lastDetailsInfo
+    GlassDialog(
+        show = detailsInfo != null,
+        backdrop = pageBackdrop,
+        title = "属性详情",
+        summary = details?.entry?.name,
+        onDismissRequest = { detailsInfo = null },
+        onDismissFinished = {
+            if (detailsInfo == null) lastDetailsInfo = null
+        },
+    ) {
+        if (details != null) {
+            val fullDateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+            val modTime = if (details.entry.lastModifiedMs > 0L) {
+                fullDateFormatter.format(Date(details.entry.lastModifiedMs))
+            } else {
+                "未知"
+            }
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    BasicComponent(title = "容器内路径", summary = details.entry.guestPath)
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    BasicComponent(
+                        title = "类型",
+                        summary = if (details.entry.isDirectory) "文件夹" else details.mimeType,
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    BasicComponent(
+                        title = "大小",
+                        summary = if (details.entry.isDirectory) {
+                            details.childCount?.let { "$it 个直接子项" } ?: "目录"
+                        } else {
+                            "${formatBytes(details.entry.sizeBytes)} (${details.entry.sizeBytes} B)"
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    BasicComponent(title = "权限", summary = details.permissions)
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    BasicComponent(title = "修改时间", summary = modTime)
+                    details.entry.symlinkTarget?.let { target ->
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(title = "符号链接目标", summary = target)
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    BasicComponent(title = "宿主机路径", summary = details.hostPath)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    TextButton(
-                        text = "复制路径",
+                    GlassDialogButton(
                         onClick = {
                             copyTextToClipboard("Container Path", details.entry.guestPath, "已复制容器路径")
                         },
                         modifier = Modifier.weight(1f),
-                    )
-                    Button(
+                    ) {
+                        Text("复制路径", style = MiuixTheme.textStyles.button)
+                    }
+                    GlassDialogButton(
                         onClick = { detailsInfo = null },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        role = GlassDialogButtonRole.Primary,
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("关闭", style = MiuixTheme.textStyles.button)
@@ -2110,104 +2285,124 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    // Rename dialog
-    renameTarget?.let { entry ->
-        if (currentContainer != null) {
-            val newNameState = rememberTextFieldState(entry.name)
-            var renameErr by remember { mutableStateOf<String?>(null) }
-            WindowDialog(
-                show = true,
-                title = "重命名「${entry.name}」",
-                onDismissRequest = { renameTarget = null },
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextField(
-                        state = newNameState,
-                        label = "新名称",
-                        useLabelAsPlaceholder = true,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        modifier = Modifier.fillMaxWidth(),
+    // 9. Rename GlassDialog
+    val renameEntry = lastRenameTarget
+    val renameState = rememberTextFieldState("")
+    var renameErr by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(renameTarget?.guestPath) {
+        val target = renameTarget ?: return@LaunchedEffect
+        renameState.edit { replace(0, length, target.name) }
+        renameErr = null
+    }
+    GlassDialog(
+        show = renameTarget != null && currentContainer != null,
+        backdrop = pageBackdrop,
+        title = renameEntry?.let { "重命名「${it.name}」" },
+        onDismissRequest = { renameTarget = null },
+        onDismissFinished = {
+            if (renameTarget == null) lastRenameTarget = null
+        },
+    ) {
+        val targetContainer = currentContainer
+        if (renameEntry != null && targetContainer != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassTextField(
+                    state = renameState,
+                    label = "新名称",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                renameErr?.let { err ->
+                    Text(
+                        text = err,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
                     )
-                    renameErr?.let { err ->
-                        Text(text = err, fontSize = 12.sp, color = AgySemanticColors.errorColor())
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GlassDialogButton(
+                        onClick = { renameTarget = null },
+                        modifier = Modifier.weight(1f),
                     ) {
-                        TextButton(
-                            text = "取消",
-                            onClick = { renameTarget = null },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(
-                            onClick = {
-                                val nextName = newNameState.text.toString().trim()
-                                if (nextName.isEmpty()) {
-                                    renameErr = "名称不能为空"
-                                    return@Button
+                        Text("取消", style = MiuixTheme.textStyles.button)
+                    }
+                    GlassDialogButton(
+                        onClick = {
+                            val nextName = renameState.text.toString().trim()
+                            if (nextName.isEmpty()) {
+                                renameErr = "名称不能为空"
+                                return@GlassDialogButton
+                            }
+                            scope.launch {
+                                ContainerFileManager.renameEntry(
+                                    context = context,
+                                    container = targetContainer,
+                                    guestPath = renameEntry.guestPath,
+                                    newName = nextName,
+                                    extraMounts = extraMounts,
+                                ).onSuccess {
+                                    renameTarget = null
+                                    refreshNonce++
+                                }.onFailure { err ->
+                                    renameErr = err.message ?: "重命名失败"
                                 }
-                                scope.launch {
-                                    ContainerFileManager.renameEntry(
-                                        context = context,
-                                        container = currentContainer,
-                                        guestPath = entry.guestPath,
-                                        newName = nextName,
-                                        extraMounts = extraMounts,
-                                    ).onSuccess {
-                                        renameTarget = null
-                                        refreshNonce++
-                                    }.onFailure { err ->
-                                        renameErr = err.message ?: "重命名失败"
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("保存", style = MiuixTheme.textStyles.button)
-                        }
+                            }
+                        },
+                        role = GlassDialogButtonRole.Primary,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("保存", style = MiuixTheme.textStyles.button)
                     }
                 }
             }
         }
     }
 
-    // Single or Batch Delete Confirmation Dialog
-    if (deleteTargets.isNotEmpty() && currentContainer != null) {
-        val targets = deleteTargets
-        val title = if (targets.size == 1) {
-            "确认删除「${targets.first().name}」？"
-        } else {
-            "确认批量删除 ${targets.size} 项？"
+    // 10. Single or Batch Delete Confirmation GlassDialog
+    val delList = lastDeleteTargets
+    val delTitle = when (delList.size) {
+        0 -> null
+        1 -> "确认删除「${delList.first().name}」？"
+        else -> "确认批量删除 ${delList.size} 项？"
+    }
+    val delSummary = when (delList.size) {
+        0 -> null
+        1 -> {
+            val single = delList.first()
+            if (single.isDirectory) "将递归删除该文件夹及内部全部内容：${single.guestPath}"
+            else "将永久删除文件：${single.guestPath}"
         }
-        val summary = if (targets.size == 1) {
-            val single = targets.first()
-            if (single.isDirectory) {
-                "将递归删除该文件夹及内部全部内容：${single.guestPath}"
-            } else {
-                "将永久删除文件：${single.guestPath}"
-            }
-        } else {
-            "将永久删除所选 ${targets.size} 个文件/文件夹（含子目录内容），操作不可撤销。"
-        }
-        WindowDialog(
-            show = true,
-            title = title,
-            summary = summary,
-            onDismissRequest = { deleteTargets = emptyList() },
-        ) {
+        else -> "将永久删除所选 ${delList.size} 个文件/文件夹（含子目录内容），操作不可撤销。"
+    }
+    GlassDialog(
+        show = deleteTargets.isNotEmpty() && currentContainer != null,
+        backdrop = pageBackdrop,
+        title = delTitle,
+        summary = delSummary,
+        onDismissRequest = { deleteTargets = emptyList() },
+        onDismissFinished = {
+            if (deleteTargets.isEmpty()) lastDeleteTargets = emptyList()
+        },
+    ) {
+        val targetContainer = currentContainer
+        if (delList.isNotEmpty() && targetContainer != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TextButton(
-                    text = "取消",
+                GlassDialogButton(
                     onClick = { deleteTargets = emptyList() },
                     modifier = Modifier.weight(1f),
-                )
-                Button(
+                ) {
+                    Text("取消", style = MiuixTheme.textStyles.button)
+                }
+                GlassDialogButton(
                     onClick = {
+                        val targets = delList.toList()
                         deleteTargets = emptyList()
                         scope.launch {
                             isBusyOperation = true
@@ -2216,7 +2411,7 @@ fun ContainerFileBrowserScreen(
                             for (item in targets) {
                                 val res = ContainerFileManager.deleteEntry(
                                     context = context,
-                                    container = currentContainer,
+                                    container = targetContainer,
                                     guestPath = item.guestPath,
                                     extraMounts = extraMounts,
                                 )
@@ -2236,10 +2431,7 @@ fun ContainerFileBrowserScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        color = AgySemanticColors.errorColor(),
-                        contentColor = Color.White,
-                    ),
+                    role = GlassDialogButtonRole.Destructive,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("确认删除", style = MiuixTheme.textStyles.button)
@@ -2249,466 +2441,18 @@ fun ContainerFileBrowserScreen(
     }
 }
 
-@Composable
-private fun MultiSelectBottomBar(
-    onInsertPaths: () -> Unit,
-    onCopy: () -> Unit,
-    onCut: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val accent = AgySemanticColors.accentColor()
-    val errorColor = AgySemanticColors.errorColor()
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MiuixTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.25f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BottomActionChip(
-                label = "填入",
-                bg = accent.copy(alpha = 0.16f),
-                fg = accent,
-                onClick = onInsertPaths,
-                modifier = Modifier.weight(1f),
-            )
-            BottomActionChip(
-                label = "分享",
-                bg = MiuixTheme.colorScheme.surface,
-                fg = MiuixTheme.colorScheme.primary,
-                onClick = onShare,
-                modifier = Modifier.weight(1f),
-            )
-            BottomActionChip(
-                label = "复制",
-                bg = MiuixTheme.colorScheme.surface,
-                fg = MiuixTheme.colorScheme.onSurface,
-                onClick = onCopy,
-                modifier = Modifier.weight(1f),
-            )
-            BottomActionChip(
-                label = "剪切",
-                bg = MiuixTheme.colorScheme.surface,
-                fg = MiuixTheme.colorScheme.onSurface,
-                onClick = onCut,
-                modifier = Modifier.weight(1f),
-            )
-            BottomActionChip(
-                label = "删除",
-                bg = errorColor.copy(alpha = 0.14f),
-                fg = errorColor,
-                onClick = onDelete,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ClipboardPasteBar(
-    clipboard: FileClipboardState,
-    busy: Boolean,
-    onPasteHere: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val accent = AgySemanticColors.accentColor()
-    val opLabel = if (clipboard.op == ClipboardOp.COPY) "已复制" else "已剪切"
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MiuixTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.5.dp, accent.copy(alpha = 0.35f)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "$opLabel ${clipboard.entries.size} 项",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = "来源容器：${clipboard.sourceContainer.name}",
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MiuixTheme.colorScheme.surface)
-                    .clickable(enabled = !busy, onClick = onCancel)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            ) {
-                Text(
-                    text = "取消",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (busy) accent.copy(alpha = 0.5f) else accent)
-                    .clickable(enabled = !busy, onClick = onPasteHere)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-            ) {
-                Text(
-                    text = if (busy) "处理中..." else "粘贴到此",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomActionChip(
-    label: String,
-    bg: Color,
-    fg: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
-
-@Composable
-private fun DetailInfoRow(
-    label: String,
-    value: String,
-    mono: Boolean = false,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        Text(
-            text = value,
-            fontSize = 13.sp,
-            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-@Composable
-private fun PathBreadcrumbBar(
-    currentPath: String,
-    onSelectPath: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val segments = remember(currentPath) {
-        if (currentPath == "/") emptyList() else currentPath.trim('/').split('/')
-    }
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "/",
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.primary,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onSelectPath("/") }
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        )
-        segments.forEachIndexed { idx, seg ->
-            val targetPath = "/" + segments.take(idx + 1).joinToString("/")
-            val isLast = idx == segments.lastIndex
-            Text(
-                text = "›",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-            Text(
-                text = seg,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isLast) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onSelectPath(targetPath) }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickJumpChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(
-                if (selected) {
-                    MiuixTheme.colorScheme.primary.copy(alpha = 0.18f)
-                } else {
-                    MiuixTheme.colorScheme.surfaceContainer
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontFamily = if (label.startsWith("/")) FontFamily.Monospace else FontFamily.Default,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            maxLines = 1,
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun FileEntryGroupedRow(
-    entry: ContainerFileEntry,
-    isFirst: Boolean,
-    isLast: Boolean,
-    inMultiSelect: Boolean,
-    isSelected: Boolean,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-    onMoreClick: () -> Unit,
-) {
-    val dateFormatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
-    val timeText = remember(entry.lastModifiedMs) {
-        if (entry.lastModifiedMs > 0L) dateFormatter.format(Date(entry.lastModifiedMs)) else ""
-    }
-    val visual = rememberFileVisualStyle(entry)
-    val accent = AgySemanticColors.accentColor()
-
-    val rowShape = RoundedCornerShape(
-        topStart = if (isFirst) 16.dp else 0.dp,
-        topEnd = if (isFirst) 16.dp else 0.dp,
-        bottomStart = if (isLast) 16.dp else 0.dp,
-        bottomEnd = if (isLast) 16.dp else 0.dp,
-    )
-    val rowBg = if (isSelected) {
-        accent.copy(alpha = 0.12f)
-    } else {
-        MiuixTheme.colorScheme.surfaceContainer
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(rowShape)
-            .background(rowBg),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .combinedClickable(
-                    onClick = onTap,
-                    onLongClick = onLongPress,
-                )
-                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            // File-type tinted rounded icon badge
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(visual.tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = visual.icon,
-                    contentDescription = null,
-                    tint = visual.tint,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = entry.name,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (entry.isMountPoint) {
-                        StatusPill(text = "挂载", color = accent)
-                    } else if (entry.isSymlink) {
-                        StatusPill(text = "链接", color = AgySemanticColors.warningColor())
-                    } else if (visual.extTag != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(visual.tint.copy(alpha = 0.14f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                text = visual.extTag,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = visual.tint,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                val meta = buildString {
-                    append(if (entry.isDirectory) "文件夹" else formatBytes(entry.sizeBytes))
-                    if (timeText.isNotEmpty()) append(" · $timeText")
-                    if (!entry.symlinkTarget.isNullOrBlank()) append(" → ${entry.symlinkTarget}")
-                }
-                Text(
-                    text = meta,
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (inMultiSelect) {
-                Box(
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(if (isSelected) accent else Color.Transparent)
-                        .border(
-                            width = 1.5.dp,
-                            color = if (isSelected) accent else MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),
-                            shape = CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isSelected) {
-                        Text(
-                            text = "✓",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                    }
-                }
-            } else {
-                IconButton(onClick = onMoreClick) {
-                    Icon(
-                        imageVector = MiuixIcons.More,
-                        contentDescription = "更多操作",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        if (!isLast) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 61.dp, end = 14.dp),
-                color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.65f),
-            )
-        }
-    }
-}
-
-private data class FileVisualStyle(
-    val icon: ImageVector,
-    val tint: Color,
-    val extTag: String? = null,
-)
-
-@Composable
-private fun rememberFileVisualStyle(entry: ContainerFileEntry): FileVisualStyle {
-    val primary = MiuixTheme.colorScheme.primary
-    val accent = AgySemanticColors.accentColor()
-    val running = AgySemanticColors.runningColor()
-    val warning = AgySemanticColors.warningColor()
-    val neutral = MiuixTheme.colorScheme.onSurfaceVariantSummary
-
-    return remember(entry.name, entry.isDirectory, entry.isSymlink, primary, accent, running, warning, neutral) {
-        when {
-            entry.isDirectory -> FileVisualStyle(MiuixIcons.Folder, primary)
-            else -> {
-                val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                when (ext) {
-                    "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg" ->
-                        FileVisualStyle(MiuixIcons.File, running, ext.uppercase(Locale.ROOT))
-                    "mp4", "mkv", "webm", "mov", "mp3", "wav", "flac", "ogg", "m4a" ->
-                        FileVisualStyle(MiuixIcons.File, Color(0xFFE06C75), ext.uppercase(Locale.ROOT))
-                    "zip", "tar", "gz", "xz", "bz2", "7z", "rar", "apk" ->
-                        FileVisualStyle(MiuixIcons.Layers, warning, ext.uppercase(Locale.ROOT))
-                    "pdf" ->
-                        FileVisualStyle(MiuixIcons.File, Color(0xFFE55353), "PDF")
-                    "json", "yaml", "yml", "toml", "xml", "ini", "conf", "env", "properties" ->
-                        FileVisualStyle(MiuixIcons.Tune, accent, ext.uppercase(Locale.ROOT))
-                    "sh", "bash", "zsh", "py", "kt", "kts", "java", "js", "ts", "tsx", "jsx", "go", "rs", "c", "cpp", "h" ->
-                        FileVisualStyle(MiuixIcons.Edit, Color(0xFF7C6CF6), ext.uppercase(Locale.ROOT))
-                    "md", "txt", "log", "csv" ->
-                        FileVisualStyle(MiuixIcons.File, primary, ext.uppercase(Locale.ROOT))
-                    else -> {
-                        val tag = if (ext.length in 1..4 && ext.all { it.isLetterOrDigit() }) {
-                            ext.uppercase(Locale.ROOT)
-                        } else {
-                            null
-                        }
-                        FileVisualStyle(MiuixIcons.File, neutral, tag)
-                    }
-                }
-            }
-        }
+private fun symbolForFileEntry(entry: ContainerFileEntry): VariableSymbol {
+    if (entry.isDirectory) return MiuixIcons.Symbol.Folder
+    val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return when (ext) {
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg" -> MiuixIcons.Symbol.Image
+        "mp4", "mkv", "webm", "mov" -> MiuixIcons.Symbol.Video
+        "mp3", "wav", "flac", "ogg", "m4a" -> MiuixIcons.Symbol.Audio
+        "html", "htm" -> MiuixIcons.Symbol.HtmlViewer
+        "zip", "tar", "gz", "xz", "bz2", "7z", "rar", "apk" -> MiuixIcons.Symbol.Layers
+        "json", "yaml", "yml", "toml", "xml", "ini", "conf", "env", "properties" -> MiuixIcons.Symbol.Tune
+        "sh", "bash", "zsh", "py", "kt", "kts", "java", "js", "ts", "tsx", "jsx", "go", "rs", "c", "cpp", "h" -> MiuixIcons.Symbol.Edit
+        "md", "txt", "log", "csv", "pdf" -> MiuixIcons.Symbol.Document
+        else -> MiuixIcons.Symbol.File
     }
 }

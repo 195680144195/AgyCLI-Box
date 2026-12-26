@@ -84,6 +84,7 @@ import com.msls1441.agyclibox.webui.WebUiTabScreen
 import com.msls1441.agyclibox.webui.WebUiWebViewPool
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
@@ -216,6 +217,10 @@ private fun AgyCliBoxRoot(
 
     // Update check states (shared across startup auto-check, Settings, and About)
     var pendingUpdateDialog by remember { mutableStateOf<UpdateCheckOutcome.UpdateAvailable?>(null) }
+    var lastRenderedUpdateDialog by remember { mutableStateOf<UpdateCheckOutcome.UpdateAvailable?>(null) }
+    if (pendingUpdateDialog != null) {
+        lastRenderedUpdateDialog = pendingUpdateDialog
+    }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var startupUpdateChecked by rememberSaveable { mutableStateOf(false) }
 
@@ -375,7 +380,10 @@ private fun AgyCliBoxRoot(
         }
     }
 
-    AgyCliBoxTheme(themeMode = activeThemeMode) {
+    AgyCliBoxTheme(
+        themeMode = activeThemeMode,
+        glassBlurEnabled = loadedSettings?.liquidGlassEnabled ?: true,
+    ) {
         val settings = loadedSettings
         if (settings == null) {
             // Avoid flashing OnboardingScreen during the initial DataStore read
@@ -387,90 +395,117 @@ private fun AgyCliBoxRoot(
             return@AgyCliBoxTheme
         }
         val showOnboarding = !settings.onboardingCompleted || manualOnboardingStep != null
-        if (showOnboarding) {
-            BackHandler(enabled = manualOnboardingStep != null) {
-                manualOnboardingStep = null
-            }
-            OnboardingScreen(
-                settings = settings,
-                containerRepository = viewModel.containerRepository,
-                settingsRepository = viewModel.settingsRepository,
-                containerManager = viewModel.containerManager,
-                initialStep = manualOnboardingStep ?: 0,
-                onCompleted = { manualOnboardingStep = null },
-            )
+        val surfaceColor = MiuixTheme.colorScheme.surface
+        val useBackdropCapture = settings.liquidGlassEnabled && isRuntimeShaderSupported()
+        val rootOverlayBackdrop = if (useBackdropCapture) {
+            rememberLayerBackdrop(backgroundColor = surfaceColor)
         } else {
-            val atTopLevelScreen = !showAboutScreen &&
-                !isContainerSettingsOpen &&
-                !isAgentConfigEditorOpen &&
-                !isCreateContainerOpen &&
-                !isFileBrowserOpen &&
-                pendingBrowserUrl == null &&
-                !(effectiveTab == MainTab.GUI && (isWebUiFullscreen || isWebUiDrawerOpen)) &&
-                !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
-            // Move task to background instead of finishing MainActivity so active PRoot terminals
-            // and keep-alive service stay alive when pressing system Back to return to Home.
-            BackHandler(enabled = atTopLevelScreen) {
-                activity.moveTaskToBack(true)
-            }
+            null
+        }
+        val guiSurfaceBackdrop = if (useBackdropCapture) {
+            rememberLayerBackdrop(backgroundColor = surfaceColor)
+        } else {
+            null
+        }
 
-            val density = LocalDensity.current
-            val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-            val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-            val hasOverlayOpen = showAboutScreen ||
-                isContainerSettingsOpen ||
-                isAgentConfigEditorOpen ||
-                isCreateContainerOpen ||
-                isFileBrowserOpen
-            // Keep bottom overlay padding stable even while subpage overlays slide over the main layer,
-            // so underlying pages (GUI / Settings / Containers / Terminal) never jump or re-layout.
-            val reserveBottomBarPadding = !inAnyTabFullscreen
-            val showBottomBar = reserveBottomBarPadding &&
-                !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen)) &&
-                !(effectiveTab == MainTab.GUI && (isImeVisible || isWebUiDrawerOpen))
-
-            // Reserve clearance above the floating capsule Liquid Glass bar
-            val bottomOverlayPadding = if (reserveBottomBarPadding) {
-                GlassNavigationBarDefaults.Height + navBarBottomDp + 24.dp
-            } else {
-                0.dp
-            }
-
-            val surfaceColor = MiuixTheme.colorScheme.surface
-            val useBackdropCapture = settings.liquidGlassEnabled && isRuntimeShaderSupported()
-            val backdrop = if (useBackdropCapture) {
-                rememberLayerBackdrop {
-                    drawRect(surfaceColor)
-                    drawContent()
+        // Root Scaffold hosts global Miuix Glass overlays (GlassDialog, GlassBottomSheet, GlassDropdownPreference)
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0),
+        ) {
+            if (showOnboarding) {
+                BackHandler(enabled = manualOnboardingStep != null) {
+                    manualOnboardingStep = null
                 }
-            } else {
-                null
-            }
-            // Dedicated static surface backdrop for the GUI tab: Chromium WebView's async
-            // DrawWebViewFunctor flickers if wrapped directly in Modifier.layerBackdrop(),
-            // whereas sampling a sibling flat surface Box lets Miuix GlassNavigationBar render
-            // the EXACT same AGSL Liquid Glass capsule & indicator pill as all other tabs.
-            val guiSurfaceBackdrop = if (useBackdropCapture) {
-                rememberLayerBackdrop {
-                    drawRect(surfaceColor)
-                    drawContent()
-                }
-            } else {
-                null
-            }
-            val backdropForActiveTab = if (effectiveTab == MainTab.GUI) guiSurfaceBackdrop else backdrop
-
-            val activeUpdateChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
-
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (effectiveTab == MainTab.GUI && guiSurfaceBackdrop != null && showBottomBar && !hasOverlayOpen) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(surfaceColor)
-                            .layerBackdrop(guiSurfaceBackdrop),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (rootOverlayBackdrop != null && (!pendingBrowserUrl.isNullOrBlank() || lastRenderedUpdateDialog != null)) {
+                                Modifier.layerBackdrop(rootOverlayBackdrop)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    OnboardingScreen(
+                        settings = settings,
+                        containerRepository = viewModel.containerRepository,
+                        settingsRepository = viewModel.settingsRepository,
+                        containerManager = viewModel.containerManager,
+                        initialStep = manualOnboardingStep ?: 0,
+                        onCompleted = { manualOnboardingStep = null },
                     )
                 }
+            } else {
+                val atTopLevelScreen = !showAboutScreen &&
+                    !isContainerSettingsOpen &&
+                    !isAgentConfigEditorOpen &&
+                    !isCreateContainerOpen &&
+                    !isFileBrowserOpen &&
+                    pendingBrowserUrl == null &&
+                    !(effectiveTab == MainTab.GUI && (isWebUiFullscreen || isWebUiDrawerOpen)) &&
+                    !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
+                // Move task to background instead of finishing MainActivity so active PRoot terminals
+                // and keep-alive service stay alive when pressing system Back to return to Home.
+                BackHandler(enabled = atTopLevelScreen) {
+                    activity.moveTaskToBack(true)
+                }
+
+                val density = LocalDensity.current
+                val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+                val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+                val hasOverlayOpen = showAboutScreen ||
+                    isContainerSettingsOpen ||
+                    isAgentConfigEditorOpen ||
+                    isCreateContainerOpen ||
+                    isFileBrowserOpen
+                // Keep bottom overlay padding stable even while subpage overlays slide over the main layer,
+                // so underlying pages (GUI / Settings / Containers / Terminal) never jump or re-layout.
+                val reserveBottomBarPadding = !inAnyTabFullscreen
+                val showBottomBar = reserveBottomBarPadding &&
+                    !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen)) &&
+                    !(effectiveTab == MainTab.GUI && (isImeVisible || isWebUiDrawerOpen))
+
+                // Reserve clearance above the floating capsule Liquid Glass bar
+                val bottomOverlayPadding = if (reserveBottomBarPadding) {
+                    GlassNavigationBarDefaults.Height + navBarBottomDp + 24.dp
+                } else {
+                    0.dp
+                }
+
+                val backdrop = if (useBackdropCapture) {
+                    rememberLayerBackdrop(backgroundColor = surfaceColor)
+                } else {
+                    null
+                }
+                val backdropForActiveTab = if (effectiveTab == MainTab.GUI) guiSurfaceBackdrop else backdrop
+                val globalOverlayActive = !pendingBrowserUrl.isNullOrBlank() || lastRenderedUpdateDialog != null
+                val captureRootForGlobalOverlay = rootOverlayBackdrop != null &&
+                    globalOverlayActive &&
+                    !(effectiveTab == MainTab.GUI && !hasOverlayOpen)
+
+                val activeUpdateChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (captureRootForGlobalOverlay) {
+                                Modifier.layerBackdrop(rootOverlayBackdrop!!)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (effectiveTab == MainTab.GUI && guiSurfaceBackdrop != null && ((showBottomBar && !hasOverlayOpen) || globalOverlayActive)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(surfaceColor)
+                                .layerBackdrop(guiSurfaceBackdrop),
+                        )
+                    }
 
                 // Base Main Tabs Layer — stays mounted when subpages slide in on top, preserving
                 // exact scroll positions and active TerminalView without flicker or reset-to-top.
@@ -913,27 +948,47 @@ private fun AgyCliBoxRoot(
                     )
                 }
 
-                // Global bottom-up sheet before jumping to an external browser (Copy / Open)
-                BrowserUrlActionSheet(
-                    url = pendingBrowserUrl,
-                    onDismiss = { viewModel.browserUrlPrompts.dismissCurrent() },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                }
             }
 
-            pendingUpdateDialog?.let { update ->
-                UpdateAvailableDialog(
-                    update = update,
-                    onDismiss = { pendingUpdateDialog = null },
-                    onIgnoreVersion = { ignoredTag ->
-                        scope.launch {
-                            viewModel.settingsRepository.setIgnoredUpdateTag(ignoredTag)
-                        }
-                        Toast.makeText(context, "已忽略版本 $ignoredTag", Toast.LENGTH_SHORT).show()
-                    },
-                    onOpenUrl = { url -> viewModel.browserUrlPrompts.enqueue(url) },
-                )
+            // Global Miuix GlassBottomSheet & GlassDialog hosted in root Scaffold
+            val globalBackdrop = if (!showOnboarding &&
+                effectiveTab == MainTab.GUI &&
+                !showAboutScreen &&
+                !isContainerSettingsOpen &&
+                !isAgentConfigEditorOpen &&
+                !isCreateContainerOpen &&
+                !isFileBrowserOpen
+            ) {
+                guiSurfaceBackdrop
+            } else {
+                rootOverlayBackdrop
             }
+
+            BrowserUrlActionSheet(
+                url = pendingBrowserUrl,
+                backdrop = globalBackdrop,
+                onDismiss = { viewModel.browserUrlPrompts.dismissCurrent() },
+            )
+
+            UpdateAvailableDialog(
+                show = pendingUpdateDialog != null,
+                update = lastRenderedUpdateDialog,
+                backdrop = globalBackdrop,
+                onDismiss = { pendingUpdateDialog = null },
+                onDismissFinished = {
+                    if (pendingUpdateDialog == null) {
+                        lastRenderedUpdateDialog = null
+                    }
+                },
+                onIgnoreVersion = { ignoredTag ->
+                    scope.launch {
+                        viewModel.settingsRepository.setIgnoredUpdateTag(ignoredTag)
+                    }
+                    Toast.makeText(context, "已忽略版本 $ignoredTag", Toast.LENGTH_SHORT).show()
+                },
+                onOpenUrl = { url -> viewModel.browserUrlPrompts.enqueue(url) },
+            )
         }
     }
 }

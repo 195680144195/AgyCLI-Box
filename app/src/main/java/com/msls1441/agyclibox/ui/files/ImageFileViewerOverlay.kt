@@ -4,31 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,35 +24,49 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.ContainerFileEntry
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.formatBytes
+import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.ToolbarPosition
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
 data class ImageViewerItem(
@@ -81,16 +80,6 @@ data class ImageViewerSession(
     val initialIndex: Int,
 )
 
-private val ImageShareIcon: ImageVector by lazy {
-    ImageVector.Builder("ImageShareIcon", 20.dp, 20.dp, 24f, 24f).apply {
-        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(12f, 3f); lineTo(12f, 15f)
-            moveTo(7.5f, 7.5f); lineTo(12f, 3f); lineTo(16.5f, 7.5f)
-            moveTo(5f, 13f); lineTo(5f, 19f); quadTo(5f, 21f, 7f, 21f); lineTo(17f, 21f); quadTo(19f, 21f, 19f, 19f); lineTo(19f, 13f)
-        }
-    }.build()
-}
-
 private data class DecodedImageResult(
     val bitmap: Bitmap,
     val originalWidth: Int,
@@ -98,8 +87,8 @@ private data class DecodedImageResult(
 )
 
 /**
- * Built-in full-screen image viewer supporting pinch-to-zoom, double-tap zoom, pan,
- * directory prev/next navigation, sharing, and OOM-safe downsampled bitmap decoding.
+ * Pure Miuix HyperOS 4 full-screen image viewer supporting pinch-to-zoom, double-tap zoom,
+ * pan, gallery prev/next navigation via [GlassFloatingToolbar], and [GlassIconDropdownMenu].
  */
 @Composable
 fun ImageFileViewerOverlay(
@@ -117,6 +106,10 @@ fun ImageFileViewerOverlay(
         return
     }
 
+    val contentBackdrop = rememberGlassBackdrop()
+    val pageBackdrop = rememberGlassBackdrop()
+    val moreAnchor = rememberGlassPopupAnchor()
+
     var decoded by remember(currentItem.hostFile.absolutePath) { mutableStateOf<DecodedImageResult?>(null) }
     var isLoading by remember(currentItem.hostFile.absolutePath) { mutableStateOf(true) }
     var decodeError by remember(currentItem.hostFile.absolutePath) { mutableStateOf<String?>(null) }
@@ -127,11 +120,13 @@ fun ImageFileViewerOverlay(
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
     BackHandler(enabled = true) {
-        if (scale > 1.05f) {
-            scale = 1f
-            offset = Offset.Zero
-        } else {
-            onClose()
+        when {
+            showOverflowMenu -> showOverflowMenu = false
+            scale > 1.05f -> {
+                scale = 1f
+                offset = Offset.Zero
+            }
+            else -> onClose()
         }
     }
 
@@ -151,276 +146,227 @@ fun ImageFileViewerOverlay(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0D1016))
-            .windowInsetsPadding(WindowInsets.navigationBars),
-    ) {
-        // Dark translucent top bar
-        Row(
+    val resolutionText = decoded?.let { "${it.originalWidth} × ${it.originalHeight} · " }.orEmpty()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF151922))
-                .statusBarsPadding()
-                .height(50.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+                .fillMaxSize()
+                .then(if (pageBackdrop != null && showOverflowMenu) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+            topBar = {
+                GlassTopAppBar(
+                    title = currentItem.entry.name,
+                    subtitle = "$resolutionText${formatBytes(currentItem.entry.sizeBytes)}",
+                    expandable = false,
+                    backdrop = contentBackdrop,
+                    progressiveBlur = contentBackdrop != null,
+                    navigationIcon = {
+                        GlassIconButton(onClick = onClose) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
+                                contentDescription = "返回",
+                                modifier = Modifier.size(28.dp),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                    actions = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GlassIconButton(onClick = { onShare(currentItem.entry) }) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Share),
+                                    contentDescription = "分享图片",
+                                    modifier = Modifier.size(26.dp),
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                )
+                            }
+                            GlassIconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier.glassPopupAnchor(
+                                    anchor = moreAnchor,
+                                    cornerRadius = GlassTopAppBarDefaults.ButtonSize / 2,
+                                    floating = true,
+                                ),
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                                    contentDescription = "更多",
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .glassPopupAnchorContent(moreAnchor),
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    },
+                )
+            },
+            floatingToolbar = {
+                if (session.items.size > 1) {
+                    val hasPrev = currentIndex > 0
+                    val hasNext = currentIndex < session.items.lastIndex
+                    GlassFloatingToolbar(backdrop = contentBackdrop) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IconButton(
+                                onClick = { if (hasPrev) currentIndex -= 1 },
+                                enabled = hasPrev,
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
+                                    contentDescription = "上一张",
+                                    tint = if (hasPrev) {
+                                        MiuixTheme.colorScheme.onSurface
+                                    } else {
+                                        MiuixTheme.colorScheme.disabledOnSurface
+                                    },
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Text(
+                                text = "${currentIndex + 1} / ${session.items.size}",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            IconButton(
+                                onClick = { if (hasNext) currentIndex += 1 },
+                                enabled = hasNext,
+                            ) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                                    contentDescription = "下一张",
+                                    tint = if (hasNext) {
+                                        MiuixTheme.colorScheme.onSurface
+                                    } else {
+                                        MiuixTheme.colorScheme.disabledOnSurface
+                                    },
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            floatingToolbarPosition = ToolbarPosition.BottomCenter,
+        ) { innerPadding ->
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Back,
-                    contentDescription = "返回",
-                    tint = Color(0xFFE6EDF3),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp),
-            ) {
-                BasicText(
-                    text = currentItem.entry.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE6EDF3),
-                    ),
-                )
-                val resolutionText = decoded?.let { "${it.originalWidth} × ${it.originalHeight} · " }.orEmpty()
-                BasicText(
-                    text = "$resolutionText${formatBytes(currentItem.entry.sizeBytes)}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = Color(0xFF94A3B8),
-                    ),
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable { onShare(currentItem.entry) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = ImageShareIcon,
-                    contentDescription = "分享图片",
-                    tint = Color(0xFFE6EDF3),
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable { showOverflowMenu = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.More,
-                        contentDescription = "更多",
-                        tint = Color(0xFFE6EDF3),
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                DropdownMenu(
-                    expanded = showOverflowMenu,
-                    onDismissRequest = { showOverflowMenu = false },
-                    containerColor = Color(0xFF222730),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("分享图片", fontSize = 13.sp, color = Color(0xFFE6EDF3)) },
-                        onClick = {
-                            showOverflowMenu = false
-                            onShare(currentItem.entry)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("用其他应用打开", fontSize = 13.sp, color = Color(0xFFE6EDF3)) },
-                        onClick = {
-                            showOverflowMenu = false
-                            onOpenExternal(currentItem.entry)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("填入路径到终端", fontSize = 13.sp, color = Color(0xFF58A6FF)) },
-                        onClick = {
-                            showOverflowMenu = false
-                            onInsertPath(currentItem.entry)
-                        },
-                    )
-                }
-            }
-        }
-
-        // Interactive zoom/pan canvas
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds()
-                .onSizeChanged { viewportSize = it }
-                .pointerInput(currentIndex) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (scale > 1.2f) {
+                    .fillMaxSize()
+                    .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier)
+                    .padding(innerPadding)
+                    .clipToBounds()
+                    .onSizeChanged { viewportSize = it }
+                    .pointerInput(currentIndex) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.2f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                    offset = Offset.Zero
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(currentIndex) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                            if (nextScale <= 1.01f) {
                                 scale = 1f
                                 offset = Offset.Zero
                             } else {
-                                scale = 2.5f
-                                offset = Offset.Zero
+                                val maxX = ((viewportSize.width * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                val maxY = ((viewportSize.height * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                scale = nextScale
+                                offset = Offset(
+                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                )
                             }
-                        },
-                    )
-                }
-                .pointerInput(currentIndex) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 5f)
-                        if (nextScale <= 1.01f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            val maxX = ((viewportSize.width * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
-                            val maxY = ((viewportSize.height * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
-                            scale = nextScale
-                            offset = Offset(
-                                x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                            )
                         }
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                isLoading -> {
-                    CircularProgressIndicator(
-                        color = Color(0xFF58A6FF),
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
-                decodeError != null -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(24.dp),
-                    ) {
-                        BasicText(
-                            text = decodeError ?: "无法显示图片",
-                            style = TextStyle(fontSize = 14.sp, color = Color(0xFF94A3B8)),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF58A6FF).copy(alpha = 0.18f))
-                                .clickable { onOpenExternal(currentItem.entry) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            BasicText(
-                                text = "用其他应用打开",
-                                style = TextStyle(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF58A6FF),
-                                ),
-                            )
-                        }
-                    }
-                }
-                decoded != null -> {
-                    val imgBitmap = remember(decoded) { decoded!!.bitmap.asImageBitmap() }
-                    Image(
-                        bitmap = imgBitmap,
-                        contentDescription = currentItem.entry.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = offset.x
-                                translationY = offset.y
-                            },
-                    )
-                }
-            }
-        }
-
-        // Gallery navigation strip when multiple images exist in the directory
-        if (session.items.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF151922))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                val hasPrev = currentIndex > 0
-                val hasNext = currentIndex < session.items.lastIndex
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = if (hasPrev) 0.12f else 0.04f))
-                        .clickable(enabled = hasPrev) { currentIndex -= 1 }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                ) {
-                    BasicText(
-                        text = "‹ 上一张",
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = if (hasPrev) 0.92f else 0.35f),
-                        ),
-                    )
-                }
-
-                BasicText(
-                    text = "${currentIndex + 1} / ${session.items.size}",
-                    style = TextStyle(
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = Color(0xFF94A3B8),
-                    ),
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = if (hasNext) 0.12f else 0.04f))
-                        .clickable(enabled = hasNext) { currentIndex += 1 }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                ) {
-                    BasicText(
-                        text = "下一张 ›",
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = if (hasNext) 0.92f else 0.35f),
-                        ),
-                    )
+                when {
+                    isLoading -> {
+                        InfiniteProgressIndicator(
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                    decodeError != null -> {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                BasicComponent(
+                                    title = "无法显示图片",
+                                    summary = decodeError,
+                                )
+                                Button(
+                                    onClick = { onOpenExternal(currentItem.entry) },
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                ) {
+                                    Text("用其他应用打开", style = MiuixTheme.textStyles.button)
+                                }
+                            }
+                        }
+                    }
+                    decoded != null -> {
+                        val imgBitmap = remember(decoded) { decoded!!.bitmap.asImageBitmap() }
+                        Image(
+                            bitmap = imgBitmap,
+                            contentDescription = currentItem.entry.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                },
+                        )
+                    }
                 }
             }
         }
+
+        GlassIconDropdownMenu(
+            show = showOverflowMenu,
+            onDismissRequest = { showOverflowMenu = false },
+            anchor = moreAnchor,
+            anchorContent = {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            },
+            entries = listOf(
+                DropdownEntry(
+                    items = listOf(
+                        DropdownItem(text = "分享图片", onClick = { onShare(currentItem.entry) }),
+                        DropdownItem(text = "用其他应用打开", onClick = { onOpenExternal(currentItem.entry) }),
+                        DropdownItem(text = "填入路径到终端", onClick = { onInsertPath(currentItem.entry) }),
+                    ),
+                ),
+            ),
+            backdrop = pageBackdrop,
+            collapseOnSelection = true,
+        )
     }
 }
 

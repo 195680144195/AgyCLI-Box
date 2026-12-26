@@ -1,41 +1,31 @@
 package com.msls1441.agyclibox.ui.onboarding
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -49,13 +39,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -64,18 +50,15 @@ import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.AppSettings
-import com.msls1441.agyclibox.model.InstallProfile
-import com.msls1441.agyclibox.model.MirrorSource
 import com.msls1441.agyclibox.model.OfflinePackageSourceType
 import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.SetupPhase
 import com.msls1441.agyclibox.model.SetupProgress
 import com.msls1441.agyclibox.ui.components.ContainerSetupForm
-import com.msls1441.agyclibox.ui.components.StatusPill
-import com.msls1441.agyclibox.ui.components.TerminalTabIcon
 import com.msls1441.agyclibox.ui.components.formatBytes
-import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -86,15 +69,18 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Layers
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -110,6 +96,7 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val contentBackdrop = rememberGlassBackdrop()
     var step by remember(initialStep) { mutableIntStateOf(initialStep.coerceIn(0, 4)) }
     var hasStorage by remember { mutableStateOf(PermissionHelpers.hasStoragePermission(context)) }
     var hasNotification by remember { mutableStateOf(PermissionHelpers.hasNotificationPermission(context)) }
@@ -136,113 +123,29 @@ fun OnboardingScreen(
     )
 
     Scaffold(
-        containerColor = MiuixTheme.colorScheme.surface,
-    ) { _ ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
-                .windowInsetsPadding(WindowInsets.navigationBars),
-        ) {
-            // HyperOS-styled top step indicator
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "步骤 ${step + 1} / ${stepTitles.size}",
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
+        topBar = {
+            GlassTopAppBar(
+                title = stepTitles[step],
+                subtitle = "步骤 ${step + 1} / ${stepTitles.size}",
+                expandable = false,
+                backdrop = contentBackdrop,
+                progressiveBlur = contentBackdrop != null,
+                bottomContent = {
+                    LinearProgressIndicator(
+                        progress = { (step + 1f) / stepTitles.size.toFloat() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                     )
-                    Text(
-                        text = stepTitles[step],
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    repeat(stepTitles.size) { idx ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (idx <= step) {
-                                        MiuixTheme.colorScheme.primary
-                                    } else {
-                                        MiuixTheme.colorScheme.dividerLine
-                                    },
-                                ),
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                AnimatedContent(
-                    targetState = step,
-                    label = "onboardingStepTransition",
-                ) { currentStep ->
-                    when (currentStep) {
-                        0 -> WelcomeStep()
-                        1 -> StoragePermissionStep(
-                            hasStorage = hasStorage,
-                            onRefresh = {
-                                hasStorage = PermissionHelpers.hasStoragePermission(context)
-                            },
-                        )
-                        2 -> KeepAlivePermissionStep(
-                            hasNotification = hasNotification,
-                            ignoringBattery = ignoringBattery,
-                            onNotificationResult = { granted ->
-                                hasNotification = granted || PermissionHelpers.hasNotificationPermission(context)
-                            },
-                        )
-                        3 -> PhantomProcessKillerStep(
-                            acknowledged = settings.phantomProcessGuideAcked,
-                            onAcknowledgeChange = { ack ->
-                                scope.launch {
-                                    settingsRepository.setPhantomProcessGuideAcked(ack)
-                                }
-                            },
-                        )
-                        else -> InitialContainerSetupStep(
-                            settings = settings,
-                            containerRepository = containerRepository,
-                            settingsRepository = settingsRepository,
-                            containerManager = containerManager,
-                            onFinish = {
-                                scope.launch {
-                                    settingsRepository.setOnboardingCompleted(true)
-                                    onCompleted()
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
-            // Bottom wizard controls
+                },
+            )
+        },
+        bottomBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -287,128 +190,155 @@ fun OnboardingScreen(
                     )
                 }
             }
-        }
-    }
-}
+        },
+    ) { innerPadding ->
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val pagePadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = innerPadding.calculateTopPadding() + 8.dp,
+            bottom = maxOf(innerPadding.calculateBottomPadding(), navBottom) + 16.dp,
+        )
 
-@Composable
-private fun WelcomeStep() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            insideMargin = PaddingValues(22.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MiuixTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = TerminalTabIcon,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(32.dp),
+            AnimatedContent(
+                targetState = step,
+                label = "onboardingStepTransition",
+            ) { currentStep ->
+                when (currentStep) {
+                    0 -> WelcomeStep(contentPadding = pagePadding)
+                    1 -> StoragePermissionStep(
+                        hasStorage = hasStorage,
+                        onRefresh = {
+                            hasStorage = PermissionHelpers.hasStoragePermission(context)
+                        },
+                        contentPadding = pagePadding,
                     )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "AgyCLI Box",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MiuixTheme.colorScheme.onSurface,
+                    2 -> KeepAlivePermissionStep(
+                        hasNotification = hasNotification,
+                        ignoringBattery = ignoringBattery,
+                        onNotificationResult = { granted ->
+                            hasNotification = granted || PermissionHelpers.hasNotificationPermission(context)
+                        },
+                        contentPadding = pagePadding,
                     )
-                    Text(
-                        text = "Ubuntu 24.04 arm64 · Google Antigravity CLI",
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    3 -> PhantomProcessKillerStep(
+                        acknowledged = settings.phantomProcessGuideAcked,
+                        onAcknowledgeChange = { ack ->
+                            scope.launch {
+                                settingsRepository.setPhantomProcessGuideAcked(ack)
+                            }
+                        },
+                        contentPadding = pagePadding,
                     )
-                    Text(
-                        text = "Author: Gemini&msls1441",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.primary,
+                    else -> InitialContainerSetupStep(
+                        settings = settings,
+                        containerRepository = containerRepository,
+                        settingsRepository = settingsRepository,
+                        containerManager = containerManager,
+                        backdrop = contentBackdrop,
+                        contentPadding = pagePadding,
+                        onFinish = {
+                            scope.launch {
+                                settingsRepository.setOnboardingCompleted(true)
+                                onCompleted()
+                            }
+                        },
                     )
                 }
             }
         }
-
-        SmallTitle(text = "核心特性", insideMargin = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            FeatureItemRow(
-                icon = MiuixIcons.Layers,
-                title = "多容器隔离运行",
-                summary = "基于 PRoot 的独立 Ubuntu 24.04 LTS arm64 根文件系统，支持精简/完整环境预设与多标签终端。",
-            )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            FeatureItemRow(
-                icon = MiuixIcons.Folder,
-                title = "多共享目录双向互通",
-                summary = "默认映射 /storage/emulated/0/Download/agycli 到容器 /root/agycli，支持自定义多个目录挂载。",
-            )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            FeatureItemRow(
-                icon = MiuixIcons.Download,
-                title = "国内镜像加速与离线兜底",
-                summary = "支持清华 TUNA、中科大、阿里云、华为云双向 APT 同步，网络受限时可导入离线组件包。",
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun FeatureItemRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    summary: String,
+private fun WelcomeStep(
+    contentPadding: PaddingValues,
 ) {
-    Row(
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.Top,
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center,
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            insideMargin = PaddingValues(vertical = 24.dp, horizontal = 16.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Desktop),
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(56.dp),
+                )
+                Text(
+                    text = "AgyCLI Box",
+                    style = MiuixTheme.textStyles.title2,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer,
+                )
+                Text(
+                    text = "Ubuntu 24.04 arm64 · 多 AI CLI Agent 容器平台",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Text(
+                    text = "Author: Gemini&msls1441",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.primary,
+                )
+            }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
+
+        SmallTitle(text = "核心特性")
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "多容器隔离运行",
+                summary = "基于 PRoot 的独立 Ubuntu 24.04 LTS arm64 根文件系统，支持精简/普通环境预设与多标签终端。",
+                startAction = {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Layers),
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                    )
+                },
             )
-            Text(
-                text = summary,
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                lineHeight = 18.sp,
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            BasicComponent(
+                title = "多共享目录双向互通",
+                summary = "默认映射 /storage/emulated/0/Download/agycli 到容器 /root/agycli，支持自定义多个目录挂载。",
+                startAction = {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                    )
+                },
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            BasicComponent(
+                title = "国内镜像加速与离线兜底",
+                summary = "支持清华 TUNA、中科大、阿里云、华为云双向 APT 同步，网络受限时可导入离线组件包。",
+                startAction = {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Download),
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 12.dp).size(24.dp),
+                    )
+                },
             )
         }
     }
@@ -418,6 +348,7 @@ private fun FeatureItemRow(
 private fun StoragePermissionStep(
     hasStorage: Boolean,
     onRefresh: () -> Unit,
+    contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
     val legacyPermissionLauncher = rememberLauncherForActivityResult(
@@ -430,30 +361,29 @@ private fun StoragePermissionStep(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "存储权限与共享目录",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = "PRoot 容器需要所有文件访问权限，才能将手机中的 Download/agycli 以及自定义目录实时挂载进 /root/agycli 进行代码读写。",
-            fontSize = 14.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            lineHeight = 20.sp,
-        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "存储权限与共享目录",
+                summary = "PRoot 容器需要所有文件访问权限，才能将手机中的 Download/agycli 以及自定义目录实时挂载进 /root/agycli 进行代码读写。",
+            )
+        }
 
         Card(modifier = Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = "所有文件访问权限 (MANAGE_EXTERNAL_STORAGE)",
                 summary = "挂载 /storage/emulated/0/Download/agycli 与自定义共享目录所需",
                 endActions = {
-                    StatusPill(
+                    Text(
                         text = if (hasStorage) "已授权" else "未授权",
-                        color = if (hasStorage) AgySemanticColors.runningColor() else AgySemanticColors.warningColor(),
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (hasStorage) {
+                            MiuixTheme.colorScheme.primary
+                        } else {
+                            MiuixTheme.colorScheme.error
+                        },
                     )
                 },
                 onClick = {
@@ -471,22 +401,16 @@ private fun StoragePermissionStep(
             )
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            insideMargin = PaddingValues(16.dp),
-        ) {
-            Text(
-                text = "默认共享路径映射",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
+        SmallTitle(text = "默认共享路径映射")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "宿主机路径",
+                summary = "/storage/emulated/0/Download/agycli",
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "宿主机：/storage/emulated/0/Download/agycli\n容器内：/root/agycli",
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            BasicComponent(
+                title = "容器内路径",
+                summary = "/root/agycli",
             )
         }
     }
@@ -497,6 +421,7 @@ private fun KeepAlivePermissionStep(
     hasNotification: Boolean,
     ignoringBattery: Boolean,
     onNotificationResult: (Boolean) -> Unit,
+    contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -509,30 +434,29 @@ private fun KeepAlivePermissionStep(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "后台保活与省电策略",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = "防止在后台运行 agy CLI 或安装依赖时被 HyperOS / Android 系统强杀，建议授予通知、电池白名单与自启动权限。",
-            fontSize = 14.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            lineHeight = 20.sp,
-        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "后台保活与省电策略",
+                summary = "防止在后台运行 agy CLI 或安装依赖时被 HyperOS / Android 系统强杀，建议授予通知、电池白名单与自启动权限。",
+            )
+        }
 
         Card(modifier = Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = "通知权限 (POST_NOTIFICATIONS)",
                 summary = "展示前台保活服务状态与一键停止入口",
                 endActions = {
-                    StatusPill(
+                    Text(
                         text = if (hasNotification) "已开启" else "点击授权",
-                        color = if (hasNotification) AgySemanticColors.runningColor() else AgySemanticColors.warningColor(),
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (hasNotification) {
+                            MiuixTheme.colorScheme.primary
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantActions
+                        },
                     )
                 },
                 onClick = {
@@ -548,17 +472,21 @@ private fun KeepAlivePermissionStep(
                 title = "忽略电池优化 (白名单)",
                 summary = "允许 PRoot 与终端会话在熄屏或切后台后继续运行",
                 endActions = {
-                    StatusPill(
+                    Text(
                         text = if (ignoringBattery) "已加入" else "去设置",
-                        color = if (ignoringBattery) AgySemanticColors.runningColor() else AgySemanticColors.warningColor(),
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (ignoringBattery) {
+                            MiuixTheme.colorScheme.primary
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantActions
+                        },
                     )
                 },
                 onClick = { PermissionHelpers.requestIgnoreBatteryOptimizations(context) },
             )
         }
 
-        SmallTitle(text = "小米 HyperOS / MIUI 专项快捷入口", insideMargin = PaddingValues(horizontal = 8.dp, vertical = 2.dp))
-
+        SmallTitle(text = "小米 HyperOS / MIUI 专项快捷入口")
         Card(modifier = Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = "开启自启动权限 (AutoStart)",
@@ -579,6 +507,7 @@ private fun KeepAlivePermissionStep(
 private fun PhantomProcessKillerStep(
     acknowledged: Boolean,
     onAcknowledgeChange: (Boolean) -> Unit,
+    contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
     val needsGuide = PermissionHelpers.isPhantomProcessRestrictionPossible()
@@ -588,32 +517,28 @@ private fun PhantomProcessKillerStep(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "关闭子进程限制",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            StatusPill(
-                text = if (needsGuide) "Android ${Build.VERSION.RELEASE} 需要处理" else "当前系统无需处理",
-                color = if (needsGuide) AgySemanticColors.warningColor() else AgySemanticColors.runningColor(),
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "Android ${Build.VERSION.RELEASE} 子进程限制说明",
+                summary = "Android 12+ 的 Phantom Process Killer 会在应用子进程超过 32 个或后台占用较高时直接发送 Signal 9 杀掉 PRoot/agy 进程（表现为终端突然退出 [Process completed (signal 9)]）。",
+                endActions = {
+                    Text(
+                        text = if (needsGuide) "需要处理" else "无需处理",
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (needsGuide) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.primary
+                        },
+                    )
+                },
             )
         }
 
-        Text(
-            text = "Android 12+ 的 Phantom Process Killer 会在应用子进程超过 32 个或后台占用较高时直接发送 Signal 9 杀掉 PRoot/agy 进程（表现为终端突然退出 [Process completed (signal 9)]）。",
-            fontSize = 14.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            lineHeight = 20.sp,
-        )
-
+        SmallTitle(text = "解除方法")
         Card(modifier = Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = "方法一：开发者选项开关（推荐）",
@@ -626,70 +551,60 @@ private fun PhantomProcessKillerStep(
             modifier = Modifier.fillMaxWidth(),
             insideMargin = PaddingValues(16.dp),
         ) {
-            Text(
-                text = "方法二：ADB / Shizuku 命令行解除",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MiuixTheme.colorScheme.surface)
-                    .padding(12.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "方法二：ADB / Shizuku 命令行解除",
+                    style = MiuixTheme.textStyles.headline2,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer,
+                )
                 Text(
                     text = PermissionHelpers.PHANTOM_DISABLE_ADB_CMD,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    lineHeight = 16.sp,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    onClick = {
-                        PermissionHelpers.copyToClipboard(
-                            context,
-                            "ADB Phantom Disable",
-                            PermissionHelpers.PHANTOM_DISABLE_ADB_CMD,
-                        )
-                        copiedMessage = "已复制 ADB 命令"
-                    },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(
-                        imageVector = MiuixIcons.Copy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("复制 ADB 命令", style = MiuixTheme.textStyles.button)
-                }
-                TextButton(
-                    text = "复制 Root/Shizuku 命令",
-                    onClick = {
-                        PermissionHelpers.copyToClipboard(
-                            context,
-                            "Root Phantom Disable",
-                            PermissionHelpers.PHANTOM_DISABLE_SHIZUKU_CMD,
+                    Button(
+                        onClick = {
+                            PermissionHelpers.copyToClipboard(
+                                context,
+                                "ADB Phantom Disable",
+                                PermissionHelpers.PHANTOM_DISABLE_ADB_CMD,
+                            )
+                            copiedMessage = "已复制 ADB 命令"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
-                        copiedMessage = "已复制 Root/Shizuku 命令"
-                    },
-                )
-            }
-            copiedMessage?.let { msg ->
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = msg,
-                    fontSize = 12.sp,
-                    color = AgySemanticColors.runningColor(),
-                )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("复制 ADB", style = MiuixTheme.textStyles.button)
+                    }
+                    TextButton(
+                        text = "复制 Shizuku/Root",
+                        onClick = {
+                            PermissionHelpers.copyToClipboard(
+                                context,
+                                "Root Phantom Disable",
+                                PermissionHelpers.PHANTOM_DISABLE_SHIZUKU_CMD,
+                            )
+                            copiedMessage = "已复制 Root/Shizuku 命令"
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                copiedMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
             }
         }
 
@@ -698,19 +613,20 @@ private fun PhantomProcessKillerStep(
                 checked = acknowledged,
                 onCheckedChange = onAcknowledgeChange,
                 title = "我已了解并完成子进程限制设置",
-                summary = "可随时在「设置 -> 后台保活与权限」中重新查看此指南",
+                summary = "可随时在「设置 -> 后台保活与系统权限」中重新查看此指南",
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InitialContainerSetupStep(
     settings: AppSettings,
     containerRepository: ContainerRepository,
     settingsRepository: SettingsRepository,
     containerManager: ContainerManager,
+    backdrop: Backdrop?,
+    contentPadding: PaddingValues,
     onFinish: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -737,7 +653,7 @@ private fun InitialContainerSetupStep(
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
             var displayName = "offline-rootfs.tar.gz"
@@ -763,16 +679,9 @@ private fun InitialContainerSetupStep(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "初始容器部署向导",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-
         ContainerSetupForm(
             nameState = nameState,
             customMirrorState = customUrlState,
@@ -784,6 +693,7 @@ private fun InitialContainerSetupStep(
             onSelectMirror = { selectedMirror = it },
             cachedRootfs = cachedRootfs,
             enabled = !isRunning,
+            backdrop = backdrop,
             showOfflineOption = true,
             useOfflinePackage = useOfflinePackage,
             onUseOfflineChange = { useOfflinePackage = it },
@@ -805,71 +715,64 @@ private fun InitialContainerSetupStep(
 
         // Progress & expandable log output
         if (progressState.phase != SetupPhase.IDLE || setupLogs.isNotEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                insideMargin = PaddingValues(16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = progressState.message.ifBlank { "准备中..." },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (progressState.phase == SetupPhase.FAILED) {
-                            AgySemanticColors.errorColor()
-                        } else {
-                            MiuixTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "${(progressState.progressFraction * 100).toInt()}%",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.primary,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { progressState.progressFraction.coerceIn(0f, 1f) },
-                )
-                if (progressState.totalBytes > 0L) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "${formatBytes(progressState.bytesDownloaded)} / ${formatBytes(progressState.totalBytes)}",
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (logsExpanded) "收起详细日志 ▲" else "展开详细日志 (${setupLogs.size} 行) ▼",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { logsExpanded = !logsExpanded },
-                )
-                AnimatedVisibility(visible = logsExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 8.dp)
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MiuixTheme.colorScheme.surface)
-                            .verticalScroll(rememberScrollState())
-                            .padding(10.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = setupLogs.joinToString("\n").ifBlank { "等待日志输出..." },
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            lineHeight = 15.sp,
+                            text = progressState.message.ifBlank { "准备中..." },
+                            style = MiuixTheme.textStyles.body1,
+                            color = if (progressState.phase == SetupPhase.FAILED) {
+                                MiuixTheme.colorScheme.error
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceContainer
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${(progressState.progressFraction * 100).toInt()}%",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.primary,
                         )
                     }
+                    LinearProgressIndicator(
+                        progress = { progressState.progressFraction.coerceIn(0f, 1f) },
+                    )
+                    if (progressState.totalBytes > 0L) {
+                        Text(
+                            text = "${formatBytes(progressState.bytesDownloaded)} / ${formatBytes(progressState.totalBytes)}",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    checked = logsExpanded,
+                    onCheckedChange = { logsExpanded = it },
+                    title = "展开详细日志",
+                    summary = "共 ${setupLogs.size} 行输出",
+                )
+                if (logsExpanded) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    Text(
+                        text = setupLogs.joinToString("\n").ifBlank { "等待日志输出..." },
+                        style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                    )
                 }
             }
         }
@@ -940,6 +843,6 @@ private fun InitialContainerSetupStep(
                 style = MiuixTheme.textStyles.button,
             )
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }

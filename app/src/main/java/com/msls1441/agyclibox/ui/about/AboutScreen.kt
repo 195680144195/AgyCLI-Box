@@ -11,60 +11,61 @@ import android.provider.Settings
 import android.system.Os
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.BuildConfig
 import com.msls1441.agyclibox.engine.AppUpdateChecker
 import com.msls1441.agyclibox.model.UpdateChannel
-import com.msls1441.agyclibox.ui.components.TerminalTabIcon
+import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.VerticalScrollBar
+import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 /**
- * HyperCeiler-inspired full-screen About page with atmospheric gradient hero,
- * device diagnostics card, and AgyCLI Box credits.
+ * Pure Miuix HyperOS 4 About page with device diagnostics, links, and update trigger.
  * Author: Gemini&msls1441
  */
+@OptIn(ExperimentalScrollBarApi::class)
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
@@ -77,6 +78,10 @@ fun AboutScreen(
     BackHandler(enabled = true) { onBack() }
 
     val context = LocalContext.current
+    val contentBackdrop = rememberGlassBackdrop()
+    val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
+
     fun openUrl(url: String) {
         if (onOpenUrl != null) {
             onOpenUrl(url)
@@ -92,222 +97,176 @@ fun AboutScreen(
             Toast.makeText(context, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
         }
     }
-    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val surfaceColor = MiuixTheme.colorScheme.surface
-
-    val heroBrush = remember(isDark, surfaceColor) {
-        if (isDark) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF0A1638),
-                    Color(0xFF13295E),
-                    surfaceColor,
-                ),
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFD5E3FF),
-                    Color(0xFFE9F0FF),
-                    surfaceColor,
-                ),
-            )
-        }
-    }
 
     val deviceInfo = remember(context) { collectDeviceDiagnostics(context) }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(surfaceColor),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.navigationBars),
-        ) {
-            // Atmospheric gradient hero extending seamlessly behind status bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(heroBrush)
-                    .statusBarsPadding()
-                    .padding(bottom = 28.dp),
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.Back,
-                        contentDescription = "返回",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 48.dp, start = 24.dp, end = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(84.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        Color(0xFF2563EB),
-                                        Color(0xFF1D4ED8),
-                                    ),
-                                ),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            GlassTopAppBar(
+                title = "关于",
+                subtitle = "AgyCLI Box v${BuildConfig.VERSION_NAME}",
+                isContentScrolled = listState.canScrollBackward,
+                backdrop = contentBackdrop,
+                progressiveBlur = contentBackdrop != null,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    GlassIconButton(onClick = onBack) {
                         Icon(
-                            imageVector = TerminalTabIcon,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(44.dp),
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
+                            contentDescription = "返回",
+                            modifier = Modifier.size(28.dp),
+                            tint = MiuixTheme.colorScheme.onSurface,
                         )
                     }
+                },
+            )
+        },
+    ) { innerPadding ->
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = innerPadding.calculateTopPadding() + 8.dp,
+            bottom = maxOf(innerPadding.calculateBottomPadding(), navBottom) + 24.dp,
+        )
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = "AgyCLI Box",
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "${BuildConfig.VERSION_NAME} | ${BuildConfig.BUILD_TYPE}",
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Author: Gemini&msls1441",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.primary,
-                    )
-                }
-            }
-
-            Column(
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (contentBackdrop != null) Modifier.layerBackdrop(contentBackdrop) else Modifier),
+        ) {
+            LazyColumn(
+                state = listState,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .fillMaxSize()
+                    .overScrollVertical(onOffsetChanged = { scrollBehavior.state.overscrollOffset = it })
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                overscrollEffect = null,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Device Info Card (HyperOS stacked label-under-value rows)
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.dp,
-                    insideMargin = PaddingValues(18.dp),
-                ) {
-                    Row(
+                item(key = "about_header") {
+                    Card(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        insideMargin = PaddingValues(vertical = 24.dp, horizontal = 16.dp),
                     ) {
-                        Text(
-                            text = deviceInfo.deviceName,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Desktop),
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.size(56.dp),
+                            )
                             Text(
-                                text = "本机信息",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
+                                text = "AgyCLI Box",
+                                style = MiuixTheme.textStyles.title2,
+                                color = MiuixTheme.colorScheme.onSurfaceContainer,
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.BUILD_TYPE}",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Text(
+                                text = "Author: Gemini&msls1441",
+                                style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.primary,
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HyperOsStackedRow(value = deviceInfo.model, label = "设备型号")
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    HyperOsStackedRow(value = deviceInfo.androidVersion, label = "Android 版本")
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    HyperOsStackedRow(value = deviceInfo.osVersion, label = "OS 版本")
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    HyperOsStackedRow(value = deviceInfo.kernelVersion, label = "内核版本")
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    HyperOsStackedRow(value = deviceInfo.cpuAbi, label = "CPU 架构")
                 }
 
-                // GitHub & Update Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.dp,
-                ) {
-                    ArrowPreference(
-                        title = "GitHub 项目主页",
-                        summary = AppUpdateChecker.GITHUB_REPO_URL,
-                        onClick = { openUrl(AppUpdateChecker.GITHUB_REPO_URL) },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    ArrowPreference(
-                        title = "版本发布页 (Releases)",
-                        summary = "查看正式版与测试版历史更新记录",
-                        onClick = { openUrl(AppUpdateChecker.GITHUB_RELEASES_URL) },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    ArrowPreference(
-                        title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
-                        summary = "当前更新通道：${currentChannel.displayName} · 当前版本 v${BuildConfig.VERSION_NAME}",
-                        onClick = {
-                            if (!isCheckingUpdate) {
-                                onCheckUpdate()
-                            }
-                        },
-                    )
+                item(key = "device_title") {
+                    SmallTitle(text = "本机信息 · ${deviceInfo.deviceName}")
+                }
+                item(key = "device_card") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        BasicComponent(
+                            title = "设备型号",
+                            summary = deviceInfo.model,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(
+                            title = "Android 版本",
+                            summary = deviceInfo.androidVersion,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(
+                            title = "OS 版本",
+                            summary = deviceInfo.osVersion,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(
+                            title = "内核版本",
+                            summary = deviceInfo.kernelVersion,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(
+                            title = "CPU 架构",
+                            summary = deviceInfo.cpuAbi,
+                        )
+                    }
                 }
 
-                // App & Credits Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.dp,
-                    insideMargin = PaddingValues(18.dp),
-                ) {
-                    Text(
-                        text = "应用与致谢",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HyperOsStackedRow(value = "Gemini&msls1441", label = "作者")
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    HyperOsStackedRow(value = BuildConfig.APPLICATION_ID, label = "应用包名")
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    HyperOsStackedRow(
-                        value = "PRoot · Ubuntu 24.04 LTS arm64 · Termux TerminalView · Miuix HyperOS",
-                        label = "核心技术栈",
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                            .clickable {
+                item(key = "links_title") { SmallTitle(text = "项目与更新") }
+                item(key = "links_card") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        ArrowPreference(
+                            title = "GitHub 项目主页",
+                            summary = AppUpdateChecker.GITHUB_REPO_URL,
+                            onClick = { openUrl(AppUpdateChecker.GITHUB_REPO_URL) },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "版本发布页 (Releases)",
+                            summary = "查看正式版与测试版历史更新记录",
+                            onClick = { openUrl(AppUpdateChecker.GITHUB_RELEASES_URL) },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
+                            summary = "当前更新通道：${currentChannel.displayName} · 当前版本 v${BuildConfig.VERSION_NAME}",
+                            enabled = !isCheckingUpdate,
+                            onClick = onCheckUpdate,
+                        )
+                    }
+                }
+
+                item(key = "credits_title") { SmallTitle(text = "应用与致谢") }
+                item(key = "credits_card") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        BasicComponent(
+                            title = "作者",
+                            summary = "Gemini&msls1441",
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(
+                            title = "应用包名",
+                            summary = BuildConfig.APPLICATION_ID,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        BasicComponent(
+                            title = "核心技术栈",
+                            summary = "PRoot · Ubuntu 24.04 LTS arm64 · Termux TerminalView · Miuix HyperOS 4",
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "复制设备与应用诊断信息",
+                            summary = "将版本号、系统与内核信息复制到剪贴板",
+                            startAction = {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(end = 12.dp).size(22.dp),
+                                )
+                            },
+                            onClick = {
                                 val text = buildString {
                                     appendLine("App: AgyCLI Box ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}")
                                     appendLine("Package: ${BuildConfig.APPLICATION_ID}")
@@ -321,50 +280,23 @@ fun AboutScreen(
                                 val cm = context.getSystemService(ClipboardManager::class.java)
                                 cm?.setPrimaryClip(ClipData.newPlainText("AgyCLI Box Diagnostics", text))
                                 Toast.makeText(context, "已复制诊断信息", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Copy,
-                            contentDescription = null,
-                            tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(
-                            text = "一键复制设备与应用诊断信息",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.primary,
+                            },
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
             }
-        }
-    }
-}
 
-@Composable
-private fun HyperOsStackedRow(
-    value: String,
-    label: String,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = value,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
+            VerticalScrollBar(
+                adapter = rememberScrollBarAdapter(listState),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight(),
+                trackPadding = contentPadding,
+                topAppBarScrollBehavior = scrollBehavior,
+            )
+        }
     }
 }
 

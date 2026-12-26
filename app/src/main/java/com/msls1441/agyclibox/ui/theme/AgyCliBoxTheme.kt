@@ -5,19 +5,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.msls1441.agyclibox.model.ThemeMode
-import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
-import top.yukonga.miuix.kmp.theme.LocalDisplayCutoutFixEnabled
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
-import top.yukonga.miuix.kmp.theme.darkColorScheme
-import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 /**
- * Semantic status & HyperOS accent tokens used across AgyCLI Box screens.
+ * Controls whether HyperOS 4 glass backdrop blur effects are enabled across Miuix Glass screens.
+ */
+val LocalGlassBlurEnabled = staticCompositionLocalOf { true }
+
+/**
+ * Creates a page-scoped [LayerBackdrop] using Miuix 0.9.5-rc06's `backgroundColor` API when
+ * glass blur is enabled and RuntimeShader is supported on the device, or `null` for Miuix's
+ * native opaque fallback.
+ */
+@Composable
+fun rememberGlassBackdrop(
+    backgroundColor: Color = MiuixTheme.colorScheme.surface,
+): LayerBackdrop? {
+    val blurEnabled = LocalGlassBlurEnabled.current && isRuntimeShaderSupported()
+    return if (blurEnabled) {
+        rememberLayerBackdrop(backgroundColor = backgroundColor)
+    } else {
+        null
+    }
+}
+
+/**
+ * Semantic accent tokens retained exclusively for the preserved Terminal & GUI pages.
+ * Miuix-refactored screens use [MiuixTheme.colorScheme] strictly without custom color overrides.
  */
 object AgySemanticColors {
     val RunningGreenLight = Color(0xFF1E9E5A)
@@ -67,27 +90,19 @@ fun isDarkThemeActive(themeMode: ThemeMode): Boolean {
 @Composable
 fun AgyCliBoxTheme(
     themeMode: ThemeMode,
+    glassBlurEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val systemDark = isSystemInDarkTheme()
     val colorSchemeMode = when (themeMode) {
         ThemeMode.SYSTEM -> ColorSchemeMode.System
         ThemeMode.LIGHT -> ColorSchemeMode.Light
         ThemeMode.DARK -> ColorSchemeMode.Dark
     }
-    val controller = remember(colorSchemeMode, systemDark) {
-        ThemeController(
-            colorSchemeMode = colorSchemeMode,
-            lightColors = lightColorScheme(),
-            darkColors = darkColorScheme(),
-            isDark = systemDark,
-        )
+    val controller = remember(colorSchemeMode) {
+        ThemeController(colorSchemeMode = colorSchemeMode)
     }
     CompositionLocalProvider(
-        // Disable Miuix shader-backed squircle & window cutout hook to prevent Vulkan/GraphicsLayer
-        // and OnApplyWindowInsetsListener crashes on HyperOS / Android 15 devices.
-        LocalSquircleEnabled provides false,
-        LocalDisplayCutoutFixEnabled provides false,
+        LocalGlassBlurEnabled provides (glassBlurEnabled && isRuntimeShaderSupported()),
     ) {
         MiuixTheme(
             controller = controller,
