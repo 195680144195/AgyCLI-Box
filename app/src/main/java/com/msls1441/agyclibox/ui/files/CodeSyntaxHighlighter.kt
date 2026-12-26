@@ -173,7 +173,7 @@ object CodeSyntaxHighlighter {
     fun tokenize(
         text: String,
         language: CodeLanguage,
-        maxLength: Int = 140_000,
+        maxLength: Int = 48_000,
     ): List<SyntaxToken> {
         if (text.isEmpty() || language == CodeLanguage.PLAIN || text.length > maxLength) {
             return emptyList()

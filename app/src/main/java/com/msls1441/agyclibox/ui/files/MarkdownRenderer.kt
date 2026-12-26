@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed class MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock()
@@ -189,12 +193,61 @@ object MarkdownParser {
                 i++
             }
             if (paraLines.isNotEmpty()) {
-                blocks += MarkdownBlock.Paragraph(paraLines.joinToString(" "))
+                val cleaned = normalizeInlineHtml(paraLines.joinToString(" ")).trim()
+                if (cleaned.isNotEmpty()) {
+                    blocks += MarkdownBlock.Paragraph(cleaned)
+                }
             } else {
                 i++
             }
         }
         return blocks
+    }
+
+    /**
+     * Converts common inline HTML snippets in GitHub READMEs (`<p align="center">`,
+     * `<a href="..."><img alt="简体中文" .../></a>`, `&nbsp;`, `<br/>`, `<b>`, `<code>`)
+     * into clean Markdown links/formatting so readers never see raw HTML soup.
+     */
+    fun normalizeInlineHtml(input: String): String {
+        if (!input.contains('<') && !input.contains('&')) return input
+        var out = input
+        // <a href="url"><img ... alt="Label" ... /></a> -> [Label](url)
+        out = HTML_LINKED_IMG_REGEX.replace(out) { m ->
+            val href = m.groupValues[1].trim()
+            val imgAttrs = m.groupValues[2]
+            val alt = HTML_ALT_ATTR_REGEX.find(imgAttrs)?.groupValues?.get(1)?.trim()
+                ?.ifBlank { null }
+                ?: href.substringAfterLast('/').ifBlank { "链接" }
+            "[$alt]($href)"
+        }
+        // <a href="url">Text</a> -> [Text](url)
+        out = HTML_ANCHOR_REGEX.replace(out) { m ->
+            val href = m.groupValues[1].trim()
+            val inner = HTML_ANY_TAG_REGEX.replace(m.groupValues[2], "").trim().ifBlank { href }
+            "[$inner]($href)"
+        }
+        // Standalone <img ... alt="Label" ... /> -> [Label]
+        out = HTML_IMG_REGEX.replace(out) { m ->
+            val alt = HTML_ALT_ATTR_REGEX.find(m.groupValues[1])?.groupValues?.get(1)?.trim()
+            if (!alt.isNullOrBlank()) "`$alt`" else ""
+        }
+        // Basic inline emphasis & line breaks
+        out = HTML_STRONG_REGEX.replace(out) { "**${it.groupValues[1].trim()}**" }
+        out = HTML_EM_REGEX.replace(out) { "*${it.groupValues[1].trim()}*" }
+        out = HTML_CODE_REGEX.replace(out) { "`${it.groupValues[1]}`" }
+        out = HTML_BR_REGEX.replace(out, "\n")
+        // Strip remaining container tags (<p ...>, </div>, <center>, <picture>, <source>, etc.)
+        out = HTML_CONTAINER_TAG_REGEX.replace(out, "")
+        // Decode common HTML entities
+        out = out
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+        return MULTI_SPACE_REGEX.replace(out, " ")
     }
 
     private fun startsNewBlock(trimmed: String, lines: List<String>, index: Int): Boolean {
@@ -236,6 +289,25 @@ object MarkdownParser {
 
     private val TASK_REGEX = Regex("""^[-*+]\s+\[([ xX])]\s+(.*)$""")
     private val ORDERED_REGEX = Regex("""^(\d+)[.)]\s+(.*)$""")
+    private val HTML_LINKED_IMG_REGEX =
+        Regex("""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>\s*<img\b([^>]*)/?>\s*</a>""", RegexOption.IGNORE_CASE)
+    private val HTML_ANCHOR_REGEX =
+        Regex("""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HTML_IMG_REGEX =
+        Regex("""<img\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
+    private val HTML_ALT_ATTR_REGEX =
+        Regex("""\balt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val HTML_STRONG_REGEX =
+        Regex("""<(?:b|strong)\b[^>]*>(.*?)</(?:b|strong)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HTML_EM_REGEX =
+        Regex("""<(?:i|em)\b[^>]*>(.*?)</(?:i|em)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HTML_CODE_REGEX =
+        Regex("""<code\b[^>]*>(.*?)</code>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HTML_BR_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val HTML_CONTAINER_TAG_REGEX =
+        Regex("""</?(?:p|div|center|span|picture|source|details|summary|kbd|sub|sup|mark|small|table|tr|td|th|thead|tbody)\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val HTML_ANY_TAG_REGEX = Regex("""<[^>]+>""")
+    private val MULTI_SPACE_REGEX = Regex("""[ \t]{2,}""")
 }
 
 /**
@@ -359,7 +431,16 @@ fun MarkdownReaderView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val blocks = remember(markdown) { MarkdownParser.parseBlocks(markdown) }
+    val blocks by produceState<List<MarkdownBlock>?>(
+        initialValue = if (markdown.length <= 24_000) MarkdownParser.parseBlocks(markdown) else null,
+        key1 = markdown,
+    ) {
+        if (markdown.length > 24_000) {
+            value = withContext(Dispatchers.Default) {
+                MarkdownParser.parseBlocks(markdown)
+            }
+        }
+    }
 
     val pageBg = if (isDark) Color(0xFF181C22) else Color(0xFFFFFFFF)
     val textColor = if (isDark) Color(0xFFE2E7F0) else Color(0xFF1F2328)
@@ -379,7 +460,24 @@ fun MarkdownReaderView(
         color = textColor,
     )
 
-    if (blocks.isEmpty()) {
+    val parsedBlocks = blocks
+    if (parsedBlocks == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(pageBg)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            BasicText(
+                text = "正在解析 Markdown 文档...",
+                style = TextStyle(fontSize = 14.sp, color = mutedColor),
+            )
+        }
+        return
+    }
+
+    if (parsedBlocks.isEmpty()) {
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -405,7 +503,7 @@ fun MarkdownReaderView(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            itemsIndexed(blocks) { _, block ->
+            itemsIndexed(parsedBlocks) { _, block ->
                 when (block) {
                     is MarkdownBlock.Heading -> {
                         val sizeSp = when (block.level) {
@@ -539,25 +637,58 @@ fun MarkdownReaderView(
                     }
 
                     is MarkdownBlock.BlockQuote -> {
+                        val alertMeta = remember(block.text) { parseGithubAlertMeta(block.text) }
+                        val barColor = when (alertMeta?.kind) {
+                            "TIP" -> checkGreen
+                            "IMPORTANT" -> if (isDark) Color(0xFFA371F7) else Color(0xFF8250DF)
+                            "WARNING" -> if (isDark) Color(0xFFD29922) else Color(0xFF9A6700)
+                            "CAUTION" -> if (isDark) Color(0xFFF85149) else Color(0xFFCF222E)
+                            else -> accentColor
+                        }
+                        val cardBg = if (alertMeta != null) barColor.copy(alpha = if (isDark) 0.12f else 0.08f) else quoteBg
+                        val displayBody = MarkdownParser.normalizeInlineHtml(alertMeta?.body ?: block.text)
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(quoteBg)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cardBg)
+                                .border(
+                                    width = if (alertMeta != null) 0.75.dp else 0.dp,
+                                    color = if (alertMeta != null) barColor.copy(alpha = 0.35f) else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(20.dp)
-                                    .background(accentColor),
+                                    .height(22.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(barColor),
                             )
-                            BasicText(
-                                text = buildMarkdownInlineText(block.text, accentColor, inlineCodeBg, inlineCodeFg),
-                                style = baseBodyStyle.copy(color = mutedColor),
+                            Column(
                                 modifier = Modifier.weight(1f),
-                            )
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (alertMeta != null) {
+                                    BasicText(
+                                        text = alertMeta.label,
+                                        style = TextStyle(
+                                            fontSize = (fontSizeSp - 1).coerceAtLeast(11).sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = barColor,
+                                        ),
+                                    )
+                                }
+                                BasicText(
+                                    text = buildMarkdownInlineText(displayBody, accentColor, inlineCodeBg, inlineCodeFg),
+                                    style = baseBodyStyle.copy(
+                                        color = if (alertMeta != null) textColor else mutedColor,
+                                    ),
+                                )
+                            }
                         }
                     }
 
@@ -707,4 +838,30 @@ fun MarkdownReaderView(
             item { Spacer(modifier = Modifier.height(20.dp)) }
         }
     }
+}
+
+private data class GithubAlertMeta(
+    val kind: String,
+    val label: String,
+    val body: String,
+)
+
+private val GITHUB_ALERT_REGEX = Regex("""^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)]\s*(.*)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+private fun parseGithubAlertMeta(rawQuoteText: String): GithubAlertMeta? {
+    val trimmed = rawQuoteText.trimStart()
+    val match = GITHUB_ALERT_REGEX.matchEntire(trimmed) ?: return null
+    val kind = match.groupValues[1].uppercase()
+    val label = when (kind) {
+        "TIP" -> "提示 · TIP"
+        "IMPORTANT" -> "重要 · IMPORTANT"
+        "WARNING" -> "警告 · WARNING"
+        "CAUTION" -> "注意 · CAUTION"
+        else -> "说明 · NOTE"
+    }
+    return GithubAlertMeta(
+        kind = kind,
+        label = label,
+        body = match.groupValues[2].trimStart('\n', ' '),
+    )
 }

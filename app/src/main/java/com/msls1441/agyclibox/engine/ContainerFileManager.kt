@@ -47,6 +47,14 @@ data class ContainerFileDetails(
     val childCount: Int? = null,
 )
 
+enum class FileOpenMode {
+    IMAGE,
+    HTML,
+    TEXT,
+    EXTENSIONLESS_UNKNOWN,
+    EXTERNAL,
+}
+
 /**
  * Host-side container file browser & transfer operations mapping guest paths across
  * container rootfs and active [MountBinding] host directories with path-traversal protection.
@@ -759,6 +767,34 @@ object ContainerFileManager {
         return false
     }
 
+    fun isImageFile(name: String): Boolean {
+        val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
+        return ext.isNotEmpty() && ext in IMAGE_EXTENSIONS
+    }
+
+    fun isHtmlFile(name: String): Boolean {
+        val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
+        return ext.isNotEmpty() && ext in HTML_EXTENSIONS
+    }
+
+    /**
+     * Determines how tapping a file in the file browser should open it:
+     * - Known image formats -> built-in zoomable Image viewer
+     * - `.html`/`.htm`/`.xhtml` -> built-in HTML WebView viewer (with 1-tap switch to source editor)
+     * - Known text extensions & known extensionless dotfiles/config names -> built-in text editor
+     * - Other files with NO extension -> prompt the user to choose file type (Text / Image / Video / Audio / More)
+     * - Other known binary extensions -> external app
+     */
+    fun classifyFileOpenMode(name: String): FileOpenMode {
+        if (isImageFile(name)) return FileOpenMode.IMAGE
+        if (isHtmlFile(name)) return FileOpenMode.HTML
+        if (isLikelyTextFile(name)) return FileOpenMode.TEXT
+        val trimmed = name.trim()
+        val lastDot = trimmed.lastIndexOf('.')
+        val hasExtension = lastDot > 0 && lastDot < trimmed.lastIndex
+        return if (!hasExtension) FileOpenMode.EXTENSIONLESS_UNKNOWN else FileOpenMode.EXTERNAL
+    }
+
     fun guessMimeType(name: String): String {
         val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
         if (ext.isNotEmpty()) {
@@ -1203,6 +1239,14 @@ object ContainerFileManager {
         }
         return trimmed
     }
+
+    private val IMAGE_EXTENSIONS = setOf(
+        "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif",
+    )
+
+    private val HTML_EXTENSIONS = setOf(
+        "html", "htm", "xhtml",
+    )
 
     private val TEXT_EXTENSIONS = setOf(
         "txt", "md", "markdown", "json", "jsonc", "yaml", "yml", "toml",

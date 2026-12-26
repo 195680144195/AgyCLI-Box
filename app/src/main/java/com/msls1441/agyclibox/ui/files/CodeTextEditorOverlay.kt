@@ -26,20 +26,26 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -58,8 +65,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,10 +88,73 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.msls1441.agyclibox.engine.ContainerFileEntry
+import com.msls1441.agyclibox.engine.ContainerFileManager
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.formatBytes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+private const val LARGE_FILE_FAST_VIEW_CHARS = 48_000
+private const val LARGE_FILE_FAST_VIEW_LINES = 1_200
+private const val MAX_EDITABLE_TEXT_CHARS = 262_144
+
+private val EditorBackIcon: ImageVector by lazy {
+    ImageVector.Builder("EditorBackIcon", 20.dp, 20.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2.0f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(19f, 12f); lineTo(5f, 12f)
+            moveTo(12f, 19f); lineTo(5f, 12f); lineTo(12f, 5f)
+        }
+    }.build()
+}
+
+private val EditorUndoIcon: ImageVector by lazy {
+    ImageVector.Builder("EditorUndoIcon", 20.dp, 20.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(9f, 14f); lineTo(4f, 9f); lineTo(9f, 4f)
+            moveTo(20f, 20f); curveTo(20f, 13.5f, 16.5f, 9f, 10f, 9f); lineTo(4.5f, 9f)
+        }
+    }.build()
+}
+
+private val EditorRedoIcon: ImageVector by lazy {
+    ImageVector.Builder("EditorRedoIcon", 20.dp, 20.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(15f, 14f); lineTo(20f, 9f); lineTo(15f, 4f)
+            moveTo(4f, 20f); curveTo(4f, 13.5f, 7.5f, 9f, 14f, 9f); lineTo(19.5f, 9f)
+        }
+    }.build()
+}
+
+private val EditorSaveIcon: ImageVector by lazy {
+    ImageVector.Builder("EditorSaveIcon", 20.dp, 20.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(19f, 21f); lineTo(5f, 21f); quadTo(3f, 21f, 3f, 19f); lineTo(3f, 5f); quadTo(3f, 3f, 5f, 3f); lineTo(16f, 3f); lineTo(21f, 8f); lineTo(21f, 19f); quadTo(21f, 21f, 19f, 21f); close()
+            moveTo(17f, 21f); lineTo(17f, 13f); lineTo(7f, 13f); lineTo(7f, 21f)
+            moveTo(7f, 3f); lineTo(7f, 8f); lineTo(15f, 8f)
+        }
+    }.build()
+}
+
+private val EditorSearchIcon: ImageVector by lazy {
+    ImageVector.Builder("EditorSearchIcon", 20.dp, 20.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(11f, 4f); curveTo(14.87f, 4f, 18f, 7.13f, 18f, 11f); curveTo(18f, 14.87f, 14.87f, 18f, 11f, 18f); curveTo(7.13f, 18f, 4f, 14.87f, 4f, 11f); curveTo(4f, 7.13f, 7.13f, 4f, 11f, 4f); close()
+            moveTo(20.5f, 20.5f); lineTo(16.2f, 16.2f)
+        }
+    }.build()
+}
+
+private val EditorMoreIcon: ImageVector by lazy {
+    ImageVector.Builder("EditorMoreIcon", 20.dp, 20.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 6.5f); curveTo(12.83f, 6.5f, 13.5f, 5.83f, 13.5f, 5f); curveTo(13.5f, 4.17f, 12.83f, 3.5f, 12f, 3.5f); curveTo(11.17f, 3.5f, 10.5f, 4.17f, 10.5f, 5f); curveTo(10.5f, 5.83f, 11.17f, 6.5f, 12f, 6.5f); close()
+            moveTo(12f, 13.5f); curveTo(12.83f, 13.5f, 13.5f, 12.83f, 13.5f, 12f); curveTo(13.5f, 11.17f, 12.83f, 10.5f, 12f, 10.5f); curveTo(11.17f, 10.5f, 10.5f, 11.17f, 10.5f, 12f); curveTo(10.5f, 12.83f, 11.17f, 13.5f, 12f, 13.5f); close()
+            moveTo(12f, 20.5f); curveTo(12.83f, 20.5f, 13.5f, 19.83f, 13.5f, 19f); curveTo(13.5f, 18.17f, 12.83f, 17.5f, 12f, 17.5f); curveTo(11.17f, 17.5f, 10.5f, 18.17f, 10.5f, 19f); curveTo(10.5f, 19.83f, 11.17f, 20.5f, 12f, 20.5f); close()
+        }
+    }.build()
+}
 
 data class CodeEditorSession(
     val container: ContainerConfig,
@@ -192,6 +266,8 @@ fun CodeTextEditorOverlay(
     onSave: suspend (String) -> Result<ContainerFileEntry>,
     onInsertPath: () -> Unit,
     onOpenExternal: () -> Unit,
+    onShare: () -> Unit = {},
+    onOpenHtmlPreview: (() -> Unit)? = null,
     onCopyAll: (String) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -202,6 +278,9 @@ fun CodeTextEditorOverlay(
 
     val isMarkdownFile = remember(session.entry.name) {
         CodeSyntaxHighlighter.isMarkdownFile(session.entry.name)
+    }
+    val isHtmlFile = remember(session.entry.name) {
+        ContainerFileManager.isHtmlFile(session.entry.name)
     }
 
     // Markdown opens in rendered reading view by default; Edit mode turns off MD rendering.
@@ -214,6 +293,30 @@ fun CodeTextEditorOverlay(
     }
     var savedBaseline by remember(session.entry.guestPath, session.initialContent) {
         mutableStateOf(session.initialContent)
+    }
+
+    val initialLineStarts = remember(session.initialContent) {
+        CodeSyntaxHighlighter.computeLineStartOffsets(session.initialContent)
+    }
+    // Large files open in a virtualized LazyColumn viewer so they NEVER freeze the UI thread.
+    var isFastLargeViewMode by remember(session.entry.guestPath, session.initialContent) {
+        mutableStateOf(
+            session.truncated ||
+                session.initialContent.length > LARGE_FILE_FAST_VIEW_CHARS ||
+                initialLineStarts.size > LARGE_FILE_FAST_VIEW_LINES,
+        )
+    }
+    val fastViewListState = rememberLazyListState()
+    val fastViewLines by produceState<List<String>>(
+        initialValue = emptyList(),
+        key1 = isFastLargeViewMode,
+        key2 = fieldValue.text,
+    ) {
+        if (isFastLargeViewMode) {
+            value = withContext(Dispatchers.Default) {
+                fieldValue.text.replace("\r\n", "\n").split('\n')
+            }
+        }
     }
 
     // Undo / Redo stacks
@@ -330,7 +433,13 @@ fun CodeTextEditorOverlay(
         val lineIdx = (oneBasedLine - 1).coerceIn(0, lineStarts.lastIndex)
         val offset = lineStarts[lineIdx].coerceIn(0, fieldValue.text.length)
         fieldValue = fieldValue.copy(selection = TextRange(offset))
-        scrollToOffset(offset)
+        if (isFastLargeViewMode) {
+            scope.launch {
+                fastViewListState.animateScrollToItem(lineIdx)
+            }
+        } else {
+            scrollToOffset(offset)
+        }
     }
 
     fun jumpToMatch(index: Int) {
@@ -341,7 +450,14 @@ fun CodeTextEditorOverlay(
         val start = range.first.coerceIn(0, fieldValue.text.length)
         val end = (range.last + 1).coerceIn(start, fieldValue.text.length)
         fieldValue = fieldValue.copy(selection = TextRange(start, end))
-        scrollToOffset(start)
+        if (isFastLargeViewMode) {
+            val (targetLine, _) = CodeSyntaxHighlighter.offsetToLineCol(lineStarts, start)
+            scope.launch {
+                fastViewListState.animateScrollToItem((targetLine - 1).coerceAtLeast(0))
+            }
+        } else {
+            scrollToOffset(start)
+        }
     }
 
     fun insertAtCursor(snippet: String) {
@@ -373,26 +489,37 @@ fun CodeTextEditorOverlay(
         }
     }
 
+    // Skip synchronous syntax highlighting in fast-view mode or above 48 KB to prevent jank.
+    val allowSyntaxHighlight = !isFastLargeViewMode && fieldValue.text.length <= LARGE_FILE_FAST_VIEW_CHARS
     val highlightedText = remember(
         fieldValue.text,
         effectiveLanguage,
         isDark,
         searchMatches,
         activeMatchIndex,
+        allowSyntaxHighlight,
     ) {
-        CodeSyntaxHighlighter.buildHighlightedAnnotatedString(
-            text = fieldValue.text,
-            language = effectiveLanguage,
-            isDark = isDark,
-            searchMatches = searchMatches,
-            activeMatchIndex = activeMatchIndex,
-        )
+        if (!allowSyntaxHighlight) {
+            null
+        } else {
+            CodeSyntaxHighlighter.buildHighlightedAnnotatedString(
+                text = fieldValue.text,
+                language = effectiveLanguage,
+                isDark = isDark,
+                searchMatches = searchMatches,
+                activeMatchIndex = activeMatchIndex,
+            )
+        }
     }
 
     val syntaxVisualTransformation = remember(highlightedText) {
-        VisualTransformation { original ->
-            val styled = if (original.text == highlightedText.text) highlightedText else original
-            TransformedText(styled, OffsetMapping.Identity)
+        if (highlightedText == null) {
+            VisualTransformation.None
+        } else {
+            VisualTransformation { original ->
+                val styled = if (original.text == highlightedText.text) highlightedText else original
+                TransformedText(styled, OffsetMapping.Identity)
+            }
         }
     }
 
@@ -403,20 +530,21 @@ fun CodeTextEditorOverlay(
             .windowInsetsPadding(WindowInsets.navigationBars)
             .windowInsetsPadding(WindowInsets.ime),
     ) {
-        // Compact MT Manager-style Top Toolbar
+        // Compact MT Manager-style Top Toolbar with crisp vector icons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.toolbarBg)
                 .statusBarsPadding()
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
+                .height(50.dp)
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            ToolbarIconBtn(
-                label = "←",
-                textColor = palette.toolbarText,
+            ToolbarVectorIconBtn(
+                icon = EditorBackIcon,
+                contentDescription = "返回",
+                tint = palette.toolbarText,
                 onClick = ::requestClose,
             )
 
@@ -441,6 +569,8 @@ fun CodeTextEditorOverlay(
                             "Markdown · ${formatBytes(session.totalBytes)}"
                         session.truncated ->
                             "${effectiveLanguage.displayName} · 只读 (${formatBytes(session.totalBytes)})"
+                        isFastLargeViewMode ->
+                            "${effectiveLanguage.displayName} · 高速只读 ($lineCount 行)"
                         else ->
                             "${effectiveLanguage.displayName} · $lineCount 行"
                     },
@@ -464,43 +594,56 @@ fun CodeTextEditorOverlay(
                         if (isMarkdownPreviewMode) showFindBar = false
                     },
                 )
+            } else if (isHtmlFile && onOpenHtmlPreview != null) {
+                ToolbarTextBtn(
+                    label = "预览",
+                    color = palette.accent,
+                    bg = palette.accent.copy(alpha = 0.14f),
+                    onClick = onOpenHtmlPreview,
+                )
             }
 
-            if (!isMarkdownPreviewMode && !session.truncated) {
-                ToolbarIconBtn(
-                    label = "↶",
-                    textColor = if (undoStack.isNotEmpty()) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.35f),
+            if (!isMarkdownPreviewMode && !isFastLargeViewMode && !session.truncated) {
+                ToolbarVectorIconBtn(
+                    icon = EditorUndoIcon,
+                    contentDescription = "撤销",
+                    tint = if (undoStack.isNotEmpty()) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.30f),
                     enabled = undoStack.isNotEmpty(),
                     onClick = ::performUndo,
                 )
-                ToolbarIconBtn(
-                    label = "↷",
-                    textColor = if (redoStack.isNotEmpty()) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.35f),
+                ToolbarVectorIconBtn(
+                    icon = EditorRedoIcon,
+                    contentDescription = "重做",
+                    tint = if (redoStack.isNotEmpty()) palette.toolbarText else palette.toolbarSubtext.copy(alpha = 0.30f),
                     enabled = redoStack.isNotEmpty(),
                     onClick = ::performRedo,
                 )
-                ToolbarTextBtn(
-                    label = if (isSaving) "..." else "保存",
-                    color = if (dirty) Color.White else palette.toolbarSubtext.copy(alpha = 0.55f),
-                    bg = if (dirty) palette.accent else Color.Transparent,
+                ToolbarVectorIconBtn(
+                    icon = EditorSaveIcon,
+                    contentDescription = "保存",
+                    tint = if (dirty) palette.accent else palette.toolbarSubtext.copy(alpha = 0.35f),
+                    bg = if (dirty) palette.accent.copy(alpha = 0.15f) else Color.Transparent,
                     enabled = dirty && !isSaving,
                     onClick = { saveDocument(closeAfter = false) },
                 )
             }
 
             if (!isMarkdownPreviewMode) {
-                ToolbarIconBtn(
-                    label = "查",
-                    textColor = if (showFindBar) palette.accent else palette.toolbarText,
+                ToolbarVectorIconBtn(
+                    icon = EditorSearchIcon,
+                    contentDescription = "查找",
+                    tint = if (showFindBar) palette.accent else palette.toolbarText,
+                    bg = if (showFindBar) palette.accent.copy(alpha = 0.15f) else Color.Transparent,
                     onClick = { showFindBar = !showFindBar },
                 )
             }
 
             // Overflow menu anchored cleanly to top-right ⋮
             Box {
-                ToolbarIconBtn(
-                    label = "⋮",
-                    textColor = palette.toolbarText,
+                ToolbarVectorIconBtn(
+                    icon = EditorMoreIcon,
+                    contentDescription = "更多",
+                    tint = palette.toolbarText,
                     onClick = { showOverflowMenu = true },
                 )
                 DropdownMenu(
@@ -606,6 +749,13 @@ fun CodeTextEditorOverlay(
                         },
                     )
                     DropdownMenuItem(
+                        text = { Text("分享文件", fontSize = 13.sp, color = palette.toolbarText) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onShare()
+                        },
+                    )
+                    DropdownMenuItem(
                         text = { Text("用其他应用打开", fontSize = 13.sp, color = palette.toolbarText) },
                         onClick = {
                             showOverflowMenu = false
@@ -623,17 +773,41 @@ fun CodeTextEditorOverlay(
                 .background(palette.divider),
         )
 
-        if (session.truncated) {
-            Box(
+        if (session.truncated || isFastLargeViewMode) {
+            val canSwitchToEdit = !session.truncated && fieldValue.text.length <= MAX_EDITABLE_TEXT_CHARS
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.warningBg)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 BasicText(
-                    text = "文件超过 512 KB（共 ${formatBytes(session.totalBytes)}），当前为只读预览；可在右上角菜单用其他应用打开。",
+                    text = if (session.truncated) {
+                        "大文件已启用高速查看（共 ${formatBytes(session.totalBytes)}，仅预览前 1 MB）"
+                    } else {
+                        "大文件高速虚拟化查看（${formatBytes(session.totalBytes)} · $lineCount 行，流畅不卡顿）"
+                    },
                     style = TextStyle(fontSize = 11.sp, color = palette.warningText),
+                    modifier = Modifier.weight(1f),
                 )
+                if (canSwitchToEdit && isFastLargeViewMode) {
+                    BasicText(
+                        text = "切换编辑",
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accent,
+                        ),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(palette.accent.copy(alpha = 0.14f))
+                            .clickable { isFastLargeViewMode = false }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
 
@@ -653,7 +827,7 @@ fun CodeTextEditorOverlay(
                 onToggleIgnoreCase = { findIgnoreCase = !findIgnoreCase },
                 matchCount = searchMatches.size,
                 activeIndex = activeMatchIndex,
-                readOnly = session.truncated,
+                readOnly = session.truncated || isFastLargeViewMode,
                 onPrev = { jumpToMatch(activeMatchIndex - 1) },
                 onNext = { jumpToMatch(activeMatchIndex + 1) },
                 onReplaceOne = {
@@ -688,7 +862,7 @@ fun CodeTextEditorOverlay(
             )
         }
 
-        // Main Content Viewport (Full-bleed Markdown Viewer OR MT Code Editor)
+        // Main Content Viewport (Full-bleed Markdown Viewer OR Virtualized Fast Large Viewer OR MT Code Editor)
         if (isMarkdownFile && isMarkdownPreviewMode) {
             MarkdownReaderView(
                 markdown = fieldValue.text,
@@ -698,6 +872,113 @@ fun CodeTextEditorOverlay(
                     .weight(1f)
                     .fillMaxWidth(),
             )
+        } else if (isFastLargeViewMode) {
+            val lineHeightSp = (fontSizeSp * 1.46f).sp
+            val gutterChars = maxOf(3, lineCount.toString().length)
+            val gutterWidthDp = (gutterChars * 8 + 12).dp
+            val activeMatchLine = if (activeMatchIndex in searchMatches.indices) {
+                CodeSyntaxHighlighter.offsetToLineCol(lineStarts, searchMatches[activeMatchIndex].first).first
+            } else {
+                -1
+            }
+
+            SelectionContainer(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(palette.editorBg),
+            ) {
+                LazyColumn(
+                    state = fastViewListState,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(fastViewLines) { idx, lineText ->
+                        val oneBased = idx + 1
+                        val isHighlighted = oneBased == activeMatchLine || oneBased == cursorLine
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isHighlighted) palette.currentLineBg else Color.Transparent),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            if (showLineNumbers) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(gutterWidthDp)
+                                        .background(palette.gutterBg)
+                                        .padding(end = 6.dp, top = 1.dp, bottom = 1.dp),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    BasicText(
+                                        text = oneBased.toString(),
+                                        style = TextStyle(
+                                            fontSize = (fontSizeSp - 2).coerceAtLeast(9).sp,
+                                            lineHeight = lineHeightSp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (isHighlighted) palette.gutterNumActive else palette.gutterNumNormal,
+                                        ),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(with(density) { lineHeightSp.toDp() })
+                                        .background(palette.gutterSeparator),
+                                )
+                            }
+                            BasicText(
+                                text = lineText.ifEmpty { " " },
+                                softWrap = wordWrap,
+                                maxLines = if (wordWrap) Int.MAX_VALUE else 1,
+                                overflow = if (wordWrap) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontSize = fontSizeSp.sp,
+                                    lineHeight = lineHeightSp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = palette.editorText,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(24.dp)) }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.75.dp)
+                    .background(palette.divider),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.toolbarBg)
+                    .clickable { showGoToLineDialog = true }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(
+                    text = "高速查看 · 共 $lineCount 行 · 点此跳行",
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.toolbarSubtext,
+                    ),
+                )
+                BasicText(
+                    text = "UTF-8 · $lineEndingLabel · ${formatBytes(session.totalBytes)}",
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.accent,
+                    ),
+                )
+            }
         } else {
             val topPadDp = 8.dp
             val topPadPx = with(density) { topPadDp.toPx() }
@@ -1096,28 +1377,27 @@ fun CodeTextEditorOverlay(
 }
 
 @Composable
-private fun ToolbarIconBtn(
-    label: String,
-    textColor: Color,
+private fun ToolbarVectorIconBtn(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    bg: Color = Color.Transparent,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .height(34.dp)
-            .widthIn(min = 32.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(
-            text = label,
-            style = TextStyle(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = textColor,
-            ),
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(19.dp),
         )
     }
 }

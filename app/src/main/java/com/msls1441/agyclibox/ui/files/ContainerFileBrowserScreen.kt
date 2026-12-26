@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.ContainerFileDetails
 import com.msls1441.agyclibox.engine.ContainerFileEntry
 import com.msls1441.agyclibox.engine.ContainerFileManager
+import com.msls1441.agyclibox.engine.FileOpenMode
 import com.msls1441.agyclibox.engine.ProotCommandBuilder
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
@@ -81,7 +82,9 @@ import com.msls1441.agyclibox.model.CrossContainerShareConfig
 import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -92,6 +95,7 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Surface
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -216,8 +220,13 @@ fun ContainerFileBrowserScreen(
     var deleteTargets by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
     var detailsInfo by remember { mutableStateOf<ContainerFileDetails?>(null) }
     var pendingExportEntry by remember { mutableStateOf<ContainerFileEntry?>(null) }
+    var extensionlessPromptTarget by remember { mutableStateOf<Pair<ContainerConfig, ContainerFileEntry>?>(null) }
     var activeEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
     var lastRenderedEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
+    var activeHtmlViewer by remember { mutableStateOf<HtmlViewerSession?>(null) }
+    var lastRenderedHtmlViewer by remember { mutableStateOf<HtmlViewerSession?>(null) }
+    var activeImageViewer by remember { mutableStateOf<ImageViewerSession?>(null) }
+    var lastRenderedImageViewer by remember { mutableStateOf<ImageViewerSession?>(null) }
 
     // Per-directory scroll state preservation (containerId:path -> firstVisibleItemIndex, scrollOffset)
     val listState = rememberLazyListState()
@@ -249,6 +258,16 @@ fun ContainerFileBrowserScreen(
     LaunchedEffect(activeEditor) {
         if (activeEditor != null) {
             lastRenderedEditor = activeEditor
+        }
+    }
+    LaunchedEffect(activeHtmlViewer) {
+        if (activeHtmlViewer != null) {
+            lastRenderedHtmlViewer = activeHtmlViewer
+        }
+    }
+    LaunchedEffect(activeImageViewer) {
+        if (activeImageViewer != null) {
+            lastRenderedImageViewer = activeImageViewer
         }
     }
 
@@ -316,16 +335,22 @@ fun ContainerFileBrowserScreen(
         Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
     }
 
-    fun openExternalWithChooser(container: ContainerConfig, entry: ContainerFileEntry, forceChooser: Boolean) {
+    fun openExternalWithChooser(
+        container: ContainerConfig,
+        entry: ContainerFileEntry,
+        forceChooser: Boolean,
+        mimeTypeOverride: String? = null,
+    ) {
         scope.launch {
             ContainerFileManager.prepareFileForExternalOpen(
                 context = context,
                 container = container,
                 guestPath = entry.guestPath,
                 extraMounts = extraMounts,
-            ).onSuccess { (uri, mimeType) ->
+            ).onSuccess { (uri, detectedMime) ->
+                val effectiveMime = mimeTypeOverride?.takeIf { it.isNotBlank() } ?: detectedMime
                 val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, mimeType)
+                    setDataAndType(uri, effectiveMime)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -364,14 +389,105 @@ fun ContainerFileBrowserScreen(
         }
     }
 
+    fun shareFile(container: ContainerConfig, entry: ContainerFileEntry) {
+        if (entry.isDirectory) {
+            Toast.makeText(context, "暂不支持直接分享文件夹", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            ContainerFileManager.prepareFileForExternalOpen(
+                context = context,
+                container = container,
+                guestPath = entry.guestPath,
+                extraMounts = extraMounts,
+            ).onSuccess { (uri, mimeType) ->
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, entry.name)
+                    clipData = ClipData.newRawUri(entry.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(sendIntent, "分享 ${entry.name}").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching {
+                    context.startActivity(chooser)
+                }.onFailure {
+                    Toast.makeText(context, "未找到可用的分享目标应用", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(context, "准备分享失败：${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun shareMultipleFiles(container: ContainerConfig, targets: List<ContainerFileEntry>) {
+        val filesOnly = targets.filterNot { it.isDirectory }
+        if (filesOnly.isEmpty()) {
+            Toast.makeText(context, "请选择至少一个文件进行分享（不支持直接分享文件夹）", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (filesOnly.size == 1) {
+            shareFile(container, filesOnly.first())
+            return
+        }
+        scope.launch {
+            isBusyOperation = true
+            val uris = ArrayList<Uri>()
+            val mimeTypes = HashSet<String>()
+            var lastErr: String? = null
+            for (item in filesOnly) {
+                ContainerFileManager.prepareFileForExternalOpen(
+                    context = context,
+                    container = container,
+                    guestPath = item.guestPath,
+                    extraMounts = extraMounts,
+                ).onSuccess { (uri, mime) ->
+                    uris.add(uri)
+                    mimeTypes.add(mime)
+                }.onFailure { err ->
+                    lastErr = err.message
+                }
+            }
+            isBusyOperation = false
+            if (uris.isEmpty()) {
+                Toast.makeText(context, "准备分享失败：${lastErr ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val sharedMime = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
+            val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = sharedMime
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val firstClip = ClipData.newRawUri("Share Files", uris.first())
+                for (i in 1 until uris.size) {
+                    firstClip.addItem(ClipData.Item(uris[i]))
+                }
+                clipData = firstClip
+            }
+            val chooser = Intent.createChooser(sendIntent, "分享 ${uris.size} 个文件").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(chooser)
+            }.onFailure {
+                Toast.makeText(context, "未找到可用的分享目标应用", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun openTextEditor(container: ContainerConfig, entry: ContainerFileEntry) {
         scope.launch {
             ContainerFileManager.readTextForEdit(
                 context = context,
                 container = container,
                 guestPath = entry.guestPath,
+                maxBytes = 1024 * 1024,
                 extraMounts = extraMounts,
             ).onSuccess { loaded ->
+                activeHtmlViewer = null
+                activeImageViewer = null
                 activeEditor = CodeEditorSession(
                     container = container,
                     entry = entry,
@@ -385,15 +501,88 @@ fun ContainerFileBrowserScreen(
         }
     }
 
+    fun openHtmlViewer(container: ContainerConfig, entry: ContainerFileEntry) {
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    ContainerFileManager.resolveGuestPathToHostFile(
+                        filesDir = context.filesDir,
+                        container = container,
+                        guestPath = entry.guestPath,
+                        followLeafSymlink = true,
+                        extraMounts = extraMounts,
+                    )
+                }
+            }
+            resolved.onSuccess { hostFile ->
+                if (!hostFile.exists() || !hostFile.isFile) {
+                    Toast.makeText(context, "HTML 文件不存在或不可访问", Toast.LENGTH_SHORT).show()
+                } else {
+                    activeEditor = null
+                    activeImageViewer = null
+                    activeHtmlViewer = HtmlViewerSession(
+                        container = container,
+                        entry = entry,
+                        hostFile = hostFile,
+                    )
+                }
+            }.onFailure { err ->
+                Toast.makeText(context, "无法打开 HTML：${err.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun openImageViewer(container: ContainerConfig, entry: ContainerFileEntry) {
+        scope.launch {
+            val siblingImages = displayedEntries.filter {
+                !it.isDirectory && (it.guestPath == entry.guestPath || ContainerFileManager.isImageFile(it.name))
+            }.ifEmpty { listOf(entry) }
+
+            val resolvedItems = withContext(Dispatchers.IO) {
+                siblingImages.mapNotNull { item ->
+                    val file = runCatching {
+                        ContainerFileManager.resolveGuestPathToHostFile(
+                            filesDir = context.filesDir,
+                            container = container,
+                            guestPath = item.guestPath,
+                            followLeafSymlink = true,
+                            extraMounts = extraMounts,
+                        )
+                    }.getOrNull()
+                    if (file != null && file.exists() && file.isFile) {
+                        ImageViewerItem(entry = item, hostFile = file)
+                    } else {
+                        null
+                    }
+                }
+            }
+            if (resolvedItems.isEmpty()) {
+                Toast.makeText(context, "图片文件不存在或不可访问", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val startIdx = resolvedItems.indexOfFirst { it.entry.guestPath == entry.guestPath }
+                .coerceAtLeast(0)
+            activeEditor = null
+            activeHtmlViewer = null
+            activeImageViewer = ImageViewerSession(
+                container = container,
+                items = resolvedItems,
+                initialIndex = startIdx,
+            )
+        }
+    }
+
     fun openEntryDirectly(container: ContainerConfig, entry: ContainerFileEntry) {
         if (entry.isDirectory) {
             navigateToPath(entry.guestPath)
             return
         }
-        if (ContainerFileManager.isLikelyTextFile(entry.name)) {
-            openTextEditor(container, entry)
-        } else {
-            openExternalWithChooser(container, entry, forceChooser = false)
+        when (ContainerFileManager.classifyFileOpenMode(entry.name)) {
+            FileOpenMode.IMAGE -> openImageViewer(container, entry)
+            FileOpenMode.HTML -> openHtmlViewer(container, entry)
+            FileOpenMode.TEXT -> openTextEditor(container, entry)
+            FileOpenMode.EXTENSIONLESS_UNKNOWN -> extensionlessPromptTarget = container to entry
+            FileOpenMode.EXTERNAL -> openExternalWithChooser(container, entry, forceChooser = false)
         }
     }
 
@@ -403,8 +592,8 @@ fun ContainerFileBrowserScreen(
         onInsertPathsToTerminal(target.id, paths)
     }
 
-    // Back handling when in-app editor is NOT active
-    BackHandler(enabled = activeEditor == null) {
+    // Back handling when in-app viewer/editor is NOT active
+    BackHandler(enabled = activeEditor == null && activeHtmlViewer == null && activeImageViewer == null) {
         when {
             selectedGuestPaths.isNotEmpty() -> selectedGuestPaths = emptySet()
             showSearchBar -> {
@@ -961,6 +1150,9 @@ fun ContainerFileBrowserScreen(
                                 deleteTargets = deletable
                             }
                         },
+                        onShare = {
+                            shareMultipleFiles(currentContainer, selectedEntries)
+                        },
                     )
                 } else if (clipboard != null && currentContainer != null) {
                     val clip = clipboard!!
@@ -1048,6 +1240,14 @@ fun ContainerFileBrowserScreen(
                     onOpenExternal = {
                         openExternalWithChooser(session.container, session.entry, forceChooser = true)
                     },
+                    onShare = {
+                        shareFile(session.container, session.entry)
+                    },
+                    onOpenHtmlPreview = if (ContainerFileManager.isHtmlFile(session.entry.name)) {
+                        { openHtmlViewer(session.container, session.entry) }
+                    } else {
+                        null
+                    },
                     onCopyAll = { text ->
                         copyTextToClipboard(session.entry.name, text, "已复制全部文本")
                     },
@@ -1055,9 +1255,157 @@ fun ContainerFileBrowserScreen(
                 )
             }
         }
+
+        // Full-screen HTML viewer overlay
+        AnimatedVisibility(
+            visible = activeHtmlViewer != null,
+            enter = slideInHorizontally(animationSpec = tween(240)) { it / 2 } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(animationSpec = tween(210)) { it / 2 } + fadeOut(tween(170)),
+        ) {
+            val htmlSession = activeHtmlViewer ?: lastRenderedHtmlViewer
+            if (htmlSession != null) {
+                HtmlFileViewerOverlay(
+                    session = htmlSession,
+                    isDark = isDarkTheme,
+                    onEditSource = { openTextEditor(htmlSession.container, htmlSession.entry) },
+                    onShare = { shareFile(htmlSession.container, htmlSession.entry) },
+                    onOpenExternal = {
+                        openExternalWithChooser(htmlSession.container, htmlSession.entry, forceChooser = true)
+                    },
+                    onInsertPath = {
+                        activeHtmlViewer = null
+                        onInsertPathsToTerminal(htmlSession.container.id, listOf(htmlSession.entry.guestPath))
+                    },
+                    onClose = { activeHtmlViewer = null },
+                )
+            }
+        }
+
+        // Full-screen Image viewer overlay
+        AnimatedVisibility(
+            visible = activeImageViewer != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+        ) {
+            val imgSession = activeImageViewer ?: lastRenderedImageViewer
+            if (imgSession != null) {
+                ImageFileViewerOverlay(
+                    session = imgSession,
+                    onShare = { itemEntry -> shareFile(imgSession.container, itemEntry) },
+                    onOpenExternal = { itemEntry ->
+                        openExternalWithChooser(imgSession.container, itemEntry, forceChooser = true)
+                    },
+                    onInsertPath = { itemEntry ->
+                        activeImageViewer = null
+                        onInsertPathsToTerminal(imgSession.container.id, listOf(itemEntry.guestPath))
+                    },
+                    onClose = { activeImageViewer = null },
+                )
+            }
+        }
     }
 
-    // Create / Import Menu Dialog
+    // Extensionless file type chooser dialog (Text / Image / Video / Audio / More)
+    extensionlessPromptTarget?.let { (container, entry) ->
+        WindowDialog(
+            show = true,
+            title = "选择打开方式",
+            summary = "「${entry.name}」没有文件后缀，请选择文件类型",
+            onDismissRequest = { extensionlessPromptTarget = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = "文本",
+                        summary = "使用内置文本 / 代码编辑器查看或编辑",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.Edit,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            extensionlessPromptTarget = null
+                            openTextEditor(container, entry)
+                        },
+                    )
+                    ArrowPreference(
+                        title = "图片",
+                        summary = "使用内置图片查看器打开（支持缩放）",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.File,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            extensionlessPromptTarget = null
+                            openImageViewer(container, entry)
+                        },
+                    )
+                    ArrowPreference(
+                        title = "视频",
+                        summary = "调用系统视频播放器打开",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.Layers,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            extensionlessPromptTarget = null
+                            openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "video/*")
+                        },
+                    )
+                    ArrowPreference(
+                        title = "音频",
+                        summary = "调用系统音频播放器打开",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.Layers,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            extensionlessPromptTarget = null
+                            openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "audio/*")
+                        },
+                    )
+                    ArrowPreference(
+                        title = "更多",
+                        summary = "通过系统应用选择器打开",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.More,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        onClick = {
+                            extensionlessPromptTarget = null
+                            openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "*/*")
+                        },
+                    )
+                }
+                TextButton(
+                    text = "取消",
+                    onClick = { extensionlessPromptTarget = null },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+
+    // Create / Import Menu Dialog (clean divider-free layout)
     if (showCreateMenuDialog && currentContainer != null) {
         WindowDialog(
             show = true,
@@ -1083,7 +1431,6 @@ fun ContainerFileBrowserScreen(
                             showCreateFileDialog = true
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                     ArrowPreference(
                         title = "新建文件夹",
                         summary = "在当前目录创建子文件夹",
@@ -1100,7 +1447,6 @@ fun ContainerFileBrowserScreen(
                             showCreateFolderDialog = true
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                     ArrowPreference(
                         title = "从手机导入文件",
                         summary = "选择手机里的图片、代码或文档导入到此目录",
@@ -1127,7 +1473,7 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    // View & Sort Options Dialog
+    // View & Sort Options Dialog (divider-free, full-row active highlight, native Miuix Switch)
     if (showViewOptionsDialog) {
         WindowDialog(
             show = true,
@@ -1136,32 +1482,35 @@ fun ContainerFileBrowserScreen(
             onDismissRequest = { showViewOptionsDialog = false },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    FileSortOption.entries.forEachIndexed { idx, opt ->
-                        val active = opt == sortOption
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    sortOptionName = opt.name
-                                    showViewOptionsDialog = false
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = opt.label,
-                                fontSize = 14.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                            )
-                            if (active) {
-                                StatusPill(text = "当前", color = MiuixTheme.colorScheme.primary)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    insideMargin = PaddingValues(6.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FileSortOption.entries.forEach { opt ->
+                            val active = opt == sortOption
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (active) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                        else Color.Transparent,
+                                    )
+                                    .clickable {
+                                        sortOptionName = opt.name
+                                        showViewOptionsDialog = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = opt.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                )
                             }
-                        }
-                        if (idx < FileSortOption.entries.lastIndex) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                         }
                     }
                 }
@@ -1169,15 +1518,16 @@ fun ContainerFileBrowserScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                showHiddenFiles = !showHiddenFiles
-                                showViewOptionsDialog = false
-                            }
+                            .clickable { showHiddenFiles = !showHiddenFiles }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                        ) {
                             Text(
                                 text = "显示隐藏文件 (点文件)",
                                 fontSize = 14.sp,
@@ -1189,9 +1539,9 @@ fun ContainerFileBrowserScreen(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
-                        StatusPill(
-                            text = if (showHiddenFiles) "已开启" else "已隐藏",
-                            color = if (showHiddenFiles) AgySemanticColors.runningColor() else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        Switch(
+                            checked = showHiddenFiles,
+                            onCheckedChange = { showHiddenFiles = it },
                         )
                     }
                 }
@@ -1382,9 +1732,10 @@ fun ContainerFileBrowserScreen(
         }
     }
 
-    // File / Directory Action Sheet Dialog
+    // File / Directory Action Sheet Dialog (divider-free, with HTML/Image/Share actions)
     selectedEntryForActions?.let { entry ->
         if (currentContainer != null) {
+            val openMode = remember(entry.name) { ContainerFileManager.classifyFileOpenMode(entry.name) }
             WindowDialog(
                 show = true,
                 title = entry.name,
@@ -1415,20 +1766,18 @@ fun ContainerFileBrowserScreen(
                                 insertPathsAndReturn(listOf(entry.guestPath))
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
 
                         if (!entry.isDirectory) {
+                            val (primaryTitle, primarySummary) = when (openMode) {
+                                FileOpenMode.IMAGE -> "内置图片查看器打开" to "支持双指缩放、双击放大与同目录切换"
+                                FileOpenMode.HTML -> "内置 HTML 查看器预览" to "在应用内直接渲染网页效果"
+                                FileOpenMode.TEXT -> "内置编辑器打开" to "查看并直接编辑保存文本内容"
+                                FileOpenMode.EXTENSIONLESS_UNKNOWN -> "选择打开方式" to "按文本、图片、视频/音频或更多方式打开"
+                                FileOpenMode.EXTERNAL -> "直接打开" to "使用系统默认应用打开此文件"
+                            }
                             ArrowPreference(
-                                title = if (ContainerFileManager.isLikelyTextFile(entry.name)) {
-                                    "内置编辑器打开"
-                                } else {
-                                    "直接打开"
-                                },
-                                summary = if (ContainerFileManager.isLikelyTextFile(entry.name)) {
-                                    "查看并直接编辑保存文本内容"
-                                } else {
-                                    "使用系统默认应用打开此文件"
-                                },
+                                title = primaryTitle,
+                                summary = primarySummary,
                                 startAction = {
                                     Icon(
                                         imageVector = MiuixIcons.File,
@@ -1442,25 +1791,24 @@ fun ContainerFileBrowserScreen(
                                     openEntryDirectly(currentContainer, entry)
                                 },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                            ArrowPreference(
-                                title = "用其他应用打开",
-                                summary = "通过系统应用选择器打开（图片/PDF/文档/视频等）",
-                                startAction = {
-                                    Icon(
-                                        imageVector = MiuixIcons.Layers,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                onClick = {
-                                    selectedEntryForActions = null
-                                    openExternalWithChooser(currentContainer, entry, forceChooser = true)
-                                },
-                            )
-                            if (!ContainerFileManager.isLikelyTextFile(entry.name)) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                            if (openMode == FileOpenMode.HTML) {
+                                ArrowPreference(
+                                    title = "编辑 HTML 源码",
+                                    summary = "在内置代码编辑器中直接修改",
+                                    startAction = {
+                                        Icon(
+                                            imageVector = MiuixIcons.Edit,
+                                            contentDescription = null,
+                                            tint = MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedEntryForActions = null
+                                        openTextEditor(currentContainer, entry)
+                                    },
+                                )
+                            } else if (openMode != FileOpenMode.TEXT) {
                                 ArrowPreference(
                                     title = "以文本查看 / 编辑",
                                     summary = "强制以 UTF-8 文本模式打开",
@@ -1478,7 +1826,38 @@ fun ContainerFileBrowserScreen(
                                     },
                                 )
                             }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                            ArrowPreference(
+                                title = "分享文件",
+                                summary = "通过系统分享面板发送给微信、QQ 或其他应用",
+                                startAction = {
+                                    Icon(
+                                        imageVector = MiuixIcons.Import,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                onClick = {
+                                    selectedEntryForActions = null
+                                    shareFile(currentContainer, entry)
+                                },
+                            )
+                            ArrowPreference(
+                                title = "用其他应用打开",
+                                summary = "通过系统应用选择器打开（图片/PDF/文档/视频等）",
+                                startAction = {
+                                    Icon(
+                                        imageVector = MiuixIcons.Layers,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                onClick = {
+                                    selectedEntryForActions = null
+                                    openExternalWithChooser(currentContainer, entry, forceChooser = true)
+                                },
+                            )
                         }
 
                         ArrowPreference(
@@ -1497,7 +1876,6 @@ fun ContainerFileBrowserScreen(
                                 copyTextToClipboard("Container Path", entry.guestPath, "已复制路径：${entry.guestPath}")
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
 
                         ArrowPreference(
                             title = "复制",
@@ -1522,7 +1900,6 @@ fun ContainerFileBrowserScreen(
                         )
 
                         if (!entry.isMountPoint) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                             ArrowPreference(
                                 title = "剪切 / 移动",
                                 summary = "移动到其他目录或其他容器",
@@ -1547,7 +1924,6 @@ fun ContainerFileBrowserScreen(
                         }
 
                         if (!entry.isDirectory) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                             ArrowPreference(
                                 title = "导出到手机 (另存为)",
                                 summary = "通过系统文件选择器保存到手机任意目录",
@@ -1565,7 +1941,6 @@ fun ContainerFileBrowserScreen(
                                     exportCreateLauncher.launch(entry.name)
                                 },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                             ArrowPreference(
                                 title = "快速导出到 agycli 共享目录",
                                 summary = "复制到手机 Download/agycli",
@@ -1603,7 +1978,6 @@ fun ContainerFileBrowserScreen(
                             )
                         }
 
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                         ArrowPreference(
                             title = "属性详情",
                             summary = "查看权限、大小、宿主机路径与类型",
@@ -1633,7 +2007,6 @@ fun ContainerFileBrowserScreen(
                         )
 
                         if (!entry.isMountPoint) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                             ArrowPreference(
                                 title = "重命名",
                                 startAction = {
@@ -1649,7 +2022,6 @@ fun ContainerFileBrowserScreen(
                                     renameTarget = entry
                                 },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                             ArrowPreference(
                                 title = "删除",
                                 startAction = {
@@ -1882,6 +2254,7 @@ private fun MultiSelectBottomBar(
     onInsertPaths: () -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val accent = AgySemanticColors.accentColor()
@@ -1894,16 +2267,23 @@ private fun MultiSelectBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BottomActionChip(
-                label = "填入路径",
+                label = "填入",
                 bg = accent.copy(alpha = 0.16f),
                 fg = accent,
                 onClick = onInsertPaths,
-                modifier = Modifier.weight(1.3f),
+                modifier = Modifier.weight(1f),
+            )
+            BottomActionChip(
+                label = "分享",
+                bg = MiuixTheme.colorScheme.surface,
+                fg = MiuixTheme.colorScheme.primary,
+                onClick = onShare,
+                modifier = Modifier.weight(1f),
             )
             BottomActionChip(
                 label = "复制",

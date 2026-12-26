@@ -98,4 +98,63 @@ class CodeEditorEngineTest {
         assertEquals(listOf("Name", "Status"), table.headers)
         assertEquals(listOf(listOf("Agy", "Ready")), table.rows)
     }
+
+    @Test
+    fun `MarkdownParser normalizes GitHub HTML badge paragraphs cleanly`() {
+        val raw = """
+            <p align="center">
+              <a href="README.zh-CN.md"><img src="assets/badges/lang-zh.svg" alt="简体中文" height="32" /></a>&nbsp;
+              <a href="https://example.com/app.exe"><img src="assets/download.svg" alt="Download .EXE" height="48" /></a>
+            </p>
+        """.trimIndent()
+
+        val blocks = MarkdownParser.parseBlocks(raw)
+        assertEquals(1, blocks.size)
+        val para = blocks[0] as MarkdownBlock.Paragraph
+        assertTrue(para.text.contains("[简体中文](README.zh-CN.md)"))
+        assertTrue(para.text.contains("[Download .EXE](https://example.com/app.exe)"))
+        assertFalse(para.text.contains("<p"))
+        assertFalse(para.text.contains("<img"))
+        assertFalse(para.text.contains("&nbsp;"))
+    }
+
+    @Test
+    fun `classifyFileOpenMode distinguishes images html known extensionless text and unknown extensionless files`() {
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.IMAGE,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("photo.jpg"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.IMAGE,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("screen.PNG"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.HTML,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("aurora_os.html"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.TEXT,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode(".bashrc"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.TEXT,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("Dockerfile"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.TEXT,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("README"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.EXTENSIONLESS_UNKNOWN,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("custom_blob"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.EXTENSIONLESS_UNKNOWN,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode(".unknown_dotfile"),
+        )
+        assertEquals(
+            com.msls1441.agyclibox.engine.FileOpenMode.EXTERNAL,
+            com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("release.apk"),
+        )
+    }
 }
