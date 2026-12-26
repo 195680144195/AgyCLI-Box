@@ -11,6 +11,7 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -48,6 +49,8 @@ class WebUiWebViewPool {
 
         var onOpenExternalUrl: ((String) -> Unit)? = null
         var onRequestFileChooser: ((Intent, ValueCallback<Array<Uri>>) -> Unit)? = null
+        var onRequestWebPermission: ((PermissionRequest, Int?) -> Unit)? = null
+        var onCancelWebPermission: ((PermissionRequest) -> Unit)? = null
     }
 
     private val entries = LinkedHashMap<String, Entry>()
@@ -59,11 +62,15 @@ class WebUiWebViewPool {
         backgroundColorArgb: Int,
         onOpenExternalUrl: (String) -> Unit,
         onRequestFileChooser: (Intent, ValueCallback<Array<Uri>>) -> Unit,
+        onRequestWebPermission: (PermissionRequest, Int?) -> Unit,
+        onCancelWebPermission: (PermissionRequest) -> Unit,
     ): Entry {
         val existing = entries[containerId]
         if (existing != null) {
             existing.onOpenExternalUrl = onOpenExternalUrl
             existing.onRequestFileChooser = onRequestFileChooser
+            existing.onRequestWebPermission = onRequestWebPermission
+            existing.onCancelWebPermission = onCancelWebPermission
             if (existing.lastBackgroundColorArgb != backgroundColorArgb) {
                 existing.lastBackgroundColorArgb = backgroundColorArgb
                 existing.webView.setBackgroundColor(backgroundColorArgb)
@@ -114,6 +121,8 @@ class WebUiWebViewPool {
             this.lastBackgroundColorArgb = backgroundColorArgb
             this.onOpenExternalUrl = onOpenExternalUrl
             this.onRequestFileChooser = onRequestFileChooser
+            this.onRequestWebPermission = onRequestWebPermission
+            this.onCancelWebPermission = onCancelWebPermission
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -202,6 +211,21 @@ class WebUiWebViewPool {
                     entry.isPageLoading = false
                     entry.hasRenderedFirstPage = true
                 }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val handler = entry.onRequestWebPermission
+                if (handler != null) {
+                    handler.invoke(request, entry.expectedPort)
+                } else {
+                    runCatching { request.deny() }
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                if (request == null) return
+                entry.onCancelWebPermission?.invoke(request)
             }
 
             override fun onShowFileChooser(

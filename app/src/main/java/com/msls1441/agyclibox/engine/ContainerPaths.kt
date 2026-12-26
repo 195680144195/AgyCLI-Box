@@ -59,6 +59,15 @@ object ContainerPaths {
     fun guestAgySettingsFile(filesDir: File, containerId: String): File =
         File(guestAgyConfigDir(filesDir, containerId), "settings.json")
 
+    fun guestAgySharedConfigDir(filesDir: File, containerId: String): File =
+        File(rootfsDir(filesDir, containerId), "root/.gemini/config")
+
+    fun guestAgyWebUiConfigFile(filesDir: File, containerId: String): File =
+        File(guestAgySharedConfigDir(filesDir, containerId), "config.json")
+
+    fun guestAgyMcpConfigFile(filesDir: File, containerId: String): File =
+        File(guestAgySharedConfigDir(filesDir, containerId), "mcp_config.json")
+
     fun guestCodexConfigDir(filesDir: File, containerId: String): File =
         File(rootfsDir(filesDir, containerId), "root/.codex")
 

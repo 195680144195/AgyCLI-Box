@@ -1,15 +1,20 @@
 package com.msls1441.agyclibox.webui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.ViewGroup
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -148,6 +153,13 @@ fun WebUiTabScreen(
     var showContainerPicker by remember { mutableStateOf(false) }
     var showLogsExpanded by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingMicPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -158,7 +170,32 @@ fun WebUiTabScreen(
         callback.onReceiveValue(extractFileChooserUris(result.resultCode, result.data))
     }
 
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasMicPermission = granted
+        val req = pendingMicPermissionRequest
+        pendingMicPermissionRequest = null
+        if (req != null) {
+            if (granted) {
+                runCatching { req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) }
+            } else {
+                runCatching { req.deny() }
+                Toast.makeText(context, "未授予麦克风权限，无法使用 WebUI 语音功能", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            val msg = if (granted) "已授予麦克风权限，WebUI 语音输入可用" else "未授予麦克风权限"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(showDrawer) {
+        if (showDrawer) {
+            hasMicPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
         onDrawerVisibilityChanged(showDrawer)
     }
 
@@ -167,6 +204,8 @@ fun WebUiTabScreen(
             onDrawerVisibilityChanged(false)
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = null
+            pendingMicPermissionRequest?.let { runCatching { it.deny() } }
+            pendingMicPermissionRequest = null
         }
     }
 
@@ -205,6 +244,38 @@ fun WebUiTabScreen(
                     }.onFailure {
                         pendingFileCallback = null
                         callback.onReceiveValue(null)
+                    }
+                },
+                onRequestWebPermission = { request, expectedPort ->
+                    val originUrl = request.origin?.toString()
+                    val wantsAudio = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
+                    if (!wantsAudio || !WebUiProtocolHelpers.isLocalHubUrl(originUrl, expectedPort)) {
+                        runCatching { request.deny() }
+                    } else {
+                        val grantedNow = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        hasMicPermission = grantedNow
+                        if (grantedNow) {
+                            runCatching { request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) }
+                        } else {
+                            pendingMicPermissionRequest?.let { stale ->
+                                if (stale !== request) runCatching { stale.deny() }
+                            }
+                            pendingMicPermissionRequest = request
+                            runCatching {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }.onFailure {
+                                pendingMicPermissionRequest = null
+                                runCatching { request.deny() }
+                            }
+                        }
+                    }
+                },
+                onCancelWebPermission = { canceled ->
+                    if (pendingMicPermissionRequest === canceled) {
+                        pendingMicPermissionRequest = null
                     }
                 },
             )
@@ -459,6 +530,15 @@ fun WebUiTabScreen(
             openSessions = openSessions,
             isContainerInstalled = uiState.isContainerInstalled,
             canOpenNew = containers.size > 1 || uiState.isContainerInstalled,
+            hasMicPermission = hasMicPermission,
+            onRequestMicPermission = {
+                showDrawer = false
+                if (hasMicPermission) {
+                    Toast.makeText(context, "麦克风权限已授权，可直接在 WebUI 使用语音", Toast.LENGTH_SHORT).show()
+                } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
             onDismiss = { showDrawer = false },
             onOpenNew = {
                 showDrawer = false
@@ -747,6 +827,8 @@ private fun WebUiSidebarDrawer(
     openSessions: List<WebUiContainerSessionState>,
     isContainerInstalled: Boolean,
     canOpenNew: Boolean,
+    hasMicPermission: Boolean,
+    onRequestMicPermission: () -> Unit,
     onDismiss: () -> Unit,
     onOpenNew: () -> Unit,
     onSelectSession: (String) -> Unit,
@@ -1018,6 +1100,14 @@ private fun WebUiSidebarDrawer(
                                 subtitle = "在终端页执行命令或查看环境",
                                 enabled = activeContainerId != null,
                                 onClick = onOpenTerminal,
+                            )
+                        }
+                        item {
+                            WebUiDrawerActionRow(
+                                title = if (hasMicPermission) "麦克风权限（已授权）" else "授予麦克风权限",
+                                subtitle = if (hasMicPermission) "WebUI 语音输入已就绪" else "点击授予录音权限以启用 WebUI 麦克风",
+                                enabled = true,
+                                onClick = onRequestMicPermission,
                             )
                         }
                         item {

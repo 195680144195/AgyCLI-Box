@@ -50,6 +50,7 @@ class WebUiProtocolHelpersTest {
     @Test
     fun isLocalHubUrl_allowsOnlyExpectedLoopbackHub() {
         assertTrue(WebUiProtocolHelpers.isLocalHubUrl("http://localhost:14412/#t=abc", 14412))
+        assertTrue(WebUiProtocolHelpers.isLocalHubUrl("http://localhost:14412", 14412))
         assertTrue(WebUiProtocolHelpers.isLocalHubUrl("http://127.0.0.1:14412/chat", 14412))
         assertFalse(WebUiProtocolHelpers.isLocalHubUrl("http://localhost:9999/", 14412))
         assertFalse(WebUiProtocolHelpers.isLocalHubUrl("https://accounts.google.com/o/oauth2/auth", 14412))

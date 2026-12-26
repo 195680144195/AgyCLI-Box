@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.AgyCliSettingsDraft
 import com.msls1441.agyclibox.engine.AgyPermissionPreset
 import com.msls1441.agyclibox.engine.AgySettingsManager
+import com.msls1441.agyclibox.engine.AgyWebUiConfigDraft
+import com.msls1441.agyclibox.engine.AgyWebUiConfigManager
 import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ContainerState
@@ -89,6 +91,32 @@ private enum class RuleBucket(val title: String, val hint: String) {
     ALLOW("Allow 允许规则", "匹配的操作将直接放行（如 command(git)、write_file(*)）"),
     ASK("Ask 询问规则", "匹配的操作始终弹窗确认（优先级高于 Allow 与 always-proceed）"),
     DENY("Deny 禁止规则", "匹配的操作永久拦截（最高优先级，所有模式下生效）"),
+}
+
+private enum class AgyConfigTarget(
+    val title: String,
+    val fileName: String,
+    val guestPath: String,
+    val summary: String,
+) {
+    CLI_SETTINGS(
+        title = "CLI 配置 (settings.json)",
+        fileName = "settings.json",
+        guestPath = "/root/.gemini/antigravity-cli/settings.json",
+        summary = "终端 agy 专属配置：权限、模型、外观与工作区",
+    ),
+    WEBUI_SHARED(
+        title = "WebUI / 全局共享配置 (config.json)",
+        fileName = "config.json",
+        guestPath = "/root/.gemini/config/config.json",
+        summary = "WebUI 与 CLI 共享配置：插件开关、共享权限与 Remote Control",
+    ),
+    MCP_SHARED(
+        title = "共享 MCP 配置 (mcp_config.json)",
+        fileName = "mcp_config.json",
+        guestPath = "/root/.gemini/config/mcp_config.json",
+        summary = "WebUI 与 CLI 共用的 MCP 服务器定义",
+    ),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -126,12 +154,14 @@ fun AgySettingsEditorScreen(
             ?: installedContainers.firstOrNull()
     }
 
+    var selectedConfigTarget by rememberSaveable { mutableStateOf(AgyConfigTarget.CLI_SETTINGS) }
     var isRawMode by rememberSaveable { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
     var fileExists by remember { mutableStateOf(false) }
     var baseJson by remember { mutableStateOf(JsonObject(emptyMap())) }
     var draft by remember { mutableStateOf(AgyCliSettingsDraft()) }
+    var webUiDraft by remember { mutableStateOf(AgyWebUiConfigDraft()) }
     var rawJsonText by remember { mutableStateOf("{}\n") }
     var parseError by remember { mutableStateOf<String?>(null) }
     var dirty by remember { mutableStateOf(false) }
@@ -143,28 +173,66 @@ fun AgySettingsEditorScreen(
     var addRuleBucket by remember { mutableStateOf<RuleBucket?>(null) }
     var showAddWorkspaceDialog by remember { mutableStateOf(false) }
     var showInvalidExitDialog by remember { mutableStateOf(false) }
+    var showRemoteHostDialog by remember { mutableStateOf(false) }
+    var showCliRemoteHostDialog by remember { mutableStateOf(false) }
+    var showAddPluginDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentContainer?.id, reloadNonce) {
+    LaunchedEffect(currentContainer?.id, selectedConfigTarget, reloadNonce) {
         val target = currentContainer ?: return@LaunchedEffect
         isLoading = true
-        val loaded = withContext(Dispatchers.IO) {
-            AgySettingsManager.load(context.filesDir, target.id)
-        }
-        fileExists = loaded.fileExists
-        baseJson = loaded.baseJson
-        draft = loaded.draft
-        rawJsonText = loaded.rawText
-        parseError = loaded.parseError
-        dirty = false
-        if (loaded.parseError != null) {
-            isRawMode = true
+        when (selectedConfigTarget) {
+            AgyConfigTarget.CLI_SETTINGS -> {
+                val loaded = withContext(Dispatchers.IO) {
+                    AgySettingsManager.load(context.filesDir, target.id)
+                }
+                fileExists = loaded.fileExists
+                baseJson = loaded.baseJson
+                draft = loaded.draft
+                rawJsonText = loaded.rawText
+                parseError = loaded.parseError
+                dirty = false
+                if (loaded.parseError != null) {
+                    isRawMode = true
+                }
+            }
+
+            AgyConfigTarget.WEBUI_SHARED -> {
+                val loaded = withContext(Dispatchers.IO) {
+                    AgyWebUiConfigManager.loadWebUiConfig(context.filesDir, target.id)
+                }
+                fileExists = loaded.fileExists
+                baseJson = loaded.baseJson
+                webUiDraft = loaded.draft
+                rawJsonText = loaded.rawText
+                parseError = loaded.parseError
+                dirty = false
+                if (loaded.parseError != null) {
+                    isRawMode = true
+                }
+            }
+
+            AgyConfigTarget.MCP_SHARED -> {
+                val loaded = withContext(Dispatchers.IO) {
+                    AgyWebUiConfigManager.loadMcpConfig(context.filesDir, target.id)
+                }
+                fileExists = loaded.fileExists
+                baseJson = loaded.baseJson
+                rawJsonText = loaded.rawText
+                parseError = loaded.parseError
+                dirty = false
+                isRawMode = true
+            }
         }
         isLoading = false
     }
 
     fun switchToRawMode() {
         if (!isRawMode) {
-            val merged = AgySettingsManager.applyDraftToJson(baseJson, draft)
+            val merged = when (selectedConfigTarget) {
+                AgyConfigTarget.CLI_SETTINGS -> AgySettingsManager.applyDraftToJson(baseJson, draft)
+                AgyConfigTarget.WEBUI_SHARED -> AgyWebUiConfigManager.applyDraftToJson(baseJson, webUiDraft)
+                AgyConfigTarget.MCP_SHARED -> baseJson
+            }
             rawJsonText = AgySettingsManager.formatJsonObject(merged)
             parseError = null
             isRawMode = true
@@ -172,11 +240,16 @@ fun AgySettingsEditorScreen(
     }
 
     fun switchToVisualMode() {
+        if (selectedConfigTarget == AgyConfigTarget.MCP_SHARED) return
         if (isRawMode) {
-            val res = AgySettingsManager.validateAndFormatRawJson(rawJsonText)
+            val res = AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
             res.onSuccess { (obj, formatted) ->
                 baseJson = obj
-                draft = AgySettingsManager.parseDraftFromJson(obj)
+                when (selectedConfigTarget) {
+                    AgyConfigTarget.CLI_SETTINGS -> draft = AgySettingsManager.parseDraftFromJson(obj)
+                    AgyConfigTarget.WEBUI_SHARED -> webUiDraft = AgyWebUiConfigManager.parseDraftFromJson(obj)
+                    AgyConfigTarget.MCP_SHARED -> Unit
+                }
                 rawJsonText = formatted
                 parseError = null
                 isRawMode = false
@@ -186,32 +259,84 @@ fun AgySettingsEditorScreen(
         }
     }
 
-    fun performSave(restartAfterSave: Boolean, closeAfterSave: Boolean = false) {
+    fun performSave(
+        restartAfterSave: Boolean,
+        closeAfterSave: Boolean = false,
+        nextTargetAfterSave: AgyConfigTarget? = null,
+    ) {
         val target = currentContainer ?: run {
+            if (nextTargetAfterSave != null) selectedConfigTarget = nextTargetAfterSave
             if (closeAfterSave) onClose()
             return
         }
+        val activeTarget = selectedConfigTarget
+        val currentRawMode = isRawMode
+        val currentRawText = rawJsonText
+        val currentBaseJson = baseJson
+        val currentCliDraft = draft
+        val currentWebUiDraft = webUiDraft
         scope.launch {
-            val settingsFile = AgySettingsManager.settingsFileForContainer(context.filesDir, target.id)
-            val result = withContext(Dispatchers.IO) {
-                if (isRawMode) {
-                    AgySettingsManager.saveRawJson(settingsFile, rawJsonText)
-                } else {
-                    AgySettingsManager.saveDraft(settingsFile, baseJson, draft)
+            val result: Result<Any> = withContext(Dispatchers.IO) {
+                when (activeTarget) {
+                    AgyConfigTarget.CLI_SETTINGS -> {
+                        val settingsFile = AgySettingsManager.settingsFileForContainer(context.filesDir, target.id)
+                        if (currentRawMode) {
+                            AgySettingsManager.saveRawJson(settingsFile, currentRawText)
+                        } else {
+                            AgySettingsManager.saveDraft(settingsFile, currentBaseJson, currentCliDraft)
+                        }
+                    }
+
+                    AgyConfigTarget.WEBUI_SHARED -> {
+                        val configFile = AgyWebUiConfigManager.webUiConfigFileForContainer(context.filesDir, target.id)
+                        if (currentRawMode) {
+                            AgyWebUiConfigManager.saveWebUiRawJson(configFile, currentRawText)
+                        } else {
+                            AgyWebUiConfigManager.saveWebUiDraft(configFile, currentBaseJson, currentWebUiDraft)
+                        }
+                    }
+
+                    AgyConfigTarget.MCP_SHARED -> {
+                        val mcpFile = AgyWebUiConfigManager.mcpConfigFileForContainer(context.filesDir, target.id)
+                        AgyWebUiConfigManager.saveMcpRawJson(mcpFile, currentRawText)
+                    }
                 }
             }
-            result.onSuccess { saved ->
-                fileExists = saved.fileExists
-                baseJson = saved.baseJson
-                draft = saved.draft
-                rawJsonText = saved.rawText
+            result.onSuccess { savedObj ->
+                when (savedObj) {
+                    is com.msls1441.agyclibox.engine.LoadedAgySettings -> {
+                        fileExists = savedObj.fileExists
+                        baseJson = savedObj.baseJson
+                        draft = savedObj.draft
+                        rawJsonText = savedObj.rawText
+                    }
+                    is com.msls1441.agyclibox.engine.LoadedAgyWebUiConfig -> {
+                        fileExists = savedObj.fileExists
+                        baseJson = savedObj.baseJson
+                        webUiDraft = savedObj.draft
+                        rawJsonText = savedObj.rawText
+                    }
+                    is com.msls1441.agyclibox.engine.LoadedAgyMcpConfig -> {
+                        fileExists = savedObj.fileExists
+                        baseJson = savedObj.baseJson
+                        rawJsonText = savedObj.rawText
+                    }
+                }
                 parseError = null
                 dirty = false
+                if (nextTargetAfterSave != null) {
+                    if (nextTargetAfterSave != AgyConfigTarget.MCP_SHARED) {
+                        isRawMode = false
+                    }
+                    selectedConfigTarget = nextTargetAfterSave
+                    Toast.makeText(context, "已自动保存 ${activeTarget.fileName}", Toast.LENGTH_SHORT).show()
+                    return@onSuccess
+                }
                 when {
                     restartAfterSave -> {
                         Toast.makeText(
                             context,
-                            "已保存 settings.json，正在重启「${target.name}」会话",
+                            "已保存 ${activeTarget.fileName}，正在重启「${target.name}」会话",
                             Toast.LENGTH_SHORT,
                         ).show()
                         onRestartContainerSessions(target.id)
@@ -220,7 +345,7 @@ fun AgySettingsEditorScreen(
                     closeAfterSave -> {
                         Toast.makeText(
                             context,
-                            "已自动保存配置，重启 agy 后生效",
+                            "已自动保存 ${activeTarget.fileName}，重启会话后生效",
                             Toast.LENGTH_SHORT,
                         ).show()
                         onClose()
@@ -228,7 +353,7 @@ fun AgySettingsEditorScreen(
                     else -> {
                         Toast.makeText(
                             context,
-                            "已保存到 ${target.name}，重启 agy 后生效",
+                            "已保存 ${activeTarget.fileName} 到 ${target.name}",
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -244,14 +369,32 @@ fun AgySettingsEditorScreen(
         }
     }
 
+    fun switchConfigTarget(next: AgyConfigTarget) {
+        if (next == selectedConfigTarget) return
+        if (dirty && currentContainer != null) {
+            if (isRawMode && AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText).isFailure) {
+                parseError = AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
+                    .exceptionOrNull()?.message ?: "当前 JSON 有误，请先修复再切换"
+                Toast.makeText(context, "当前 JSON 有误，请修复后再切换配置文件", Toast.LENGTH_SHORT).show()
+                return
+            }
+            performSave(restartAfterSave = false, closeAfterSave = false, nextTargetAfterSave = next)
+        } else {
+            if (next != AgyConfigTarget.MCP_SHARED) {
+                isRawMode = false
+            }
+            selectedConfigTarget = next
+        }
+    }
+
     fun handleBackWithAutoSave() {
         val target = currentContainer
         if (target == null || !dirty) {
             onClose()
             return
         }
-        if (isRawMode && AgySettingsManager.validateAndFormatRawJson(rawJsonText).isFailure) {
-            parseError = AgySettingsManager.validateAndFormatRawJson(rawJsonText)
+        if (isRawMode && AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText).isFailure) {
+            parseError = AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
                 .exceptionOrNull()?.message ?: "JSON 语法有误"
             showInvalidExitDialog = true
             return
@@ -265,8 +408,8 @@ fun AgySettingsEditorScreen(
         modifier = modifier.fillMaxSize(),
         topBar = {
             SmallTopAppBar(
-                title = "Agy CLI 配置",
-                subtitle = currentContainer?.let { "${it.name} · settings.json" } ?: "无可用容器",
+                title = "Antigravity 配置",
+                subtitle = currentContainer?.let { "${it.name} · ${selectedConfigTarget.fileName}" } ?: "无可用容器",
                 navigationIcon = {
                     IconButton(onClick = { handleBackWithAutoSave() }) {
                         Icon(
@@ -343,7 +486,7 @@ fun AgySettingsEditorScreen(
                                 items = agents.map { "${it.displayName} (${it.command})" },
                                 selectedIndex = agyIdx,
                                 title = "目标 AI Agent",
-                                summary = "/root/.gemini/antigravity-cli/settings.json",
+                                summary = selectedConfigTarget.guestPath,
                                 onSelectedIndexChange = { nextIdx ->
                                     val chosen = agents.getOrNull(nextIdx) ?: return@WindowDropdownPreference
                                     if (chosen.id != AgentRegistry.ID_AGY) {
@@ -353,13 +496,24 @@ fun AgySettingsEditorScreen(
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         }
+                        val configTargets = AgyConfigTarget.entries
+                        WindowDropdownPreference(
+                            items = configTargets.map { it.title },
+                            selectedIndex = selectedConfigTarget.ordinal,
+                            title = "Antigravity 配置文件",
+                            summary = "${selectedConfigTarget.guestPath} · ${selectedConfigTarget.summary}",
+                            onSelectedIndexChange = { idx ->
+                                configTargets.getOrNull(idx)?.let(::switchConfigTarget)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         if (installedContainers.size > 1) {
                             val idx = installedContainers.indexOfFirst { it.id == currentContainer.id }.coerceAtLeast(0)
                             WindowDropdownPreference(
                                 items = installedContainers.map { it.name },
                                 selectedIndex = idx,
                                 title = "目标容器",
-                                summary = "/root/.gemini/antigravity-cli/settings.json",
+                                summary = selectedConfigTarget.guestPath,
                                 onSelectedIndexChange = { nextIdx ->
                                     selectedContainerId = installedContainers[nextIdx].id
                                 },
@@ -367,18 +521,20 @@ fun AgySettingsEditorScreen(
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         }
 
-                        val editModeItems = listOf("可视化编辑", "JSON 源码")
-                        WindowDropdownPreference(
-                            items = editModeItems,
-                            selectedIndex = if (isRawMode) 1 else 0,
-                            title = "编辑模式",
-                            summary = if (isRawMode) "直接编辑原始 JSON 文本" else "通过开关与下拉项配置，保留未知字段",
-                            onSelectedIndexChange = { idx ->
-                                if (idx == 0) switchToVisualMode() else switchToRawMode()
-                            },
-                        )
+                        if (selectedConfigTarget != AgyConfigTarget.MCP_SHARED) {
+                            val editModeItems = listOf("可视化编辑", "JSON 源码")
+                            WindowDropdownPreference(
+                                items = editModeItems,
+                                selectedIndex = if (isRawMode) 1 else 0,
+                                title = "编辑模式",
+                                summary = if (isRawMode) "直接编辑原始 JSON 文本" else "通过开关与下拉项配置，保留未知字段",
+                                onSelectedIndexChange = { idx ->
+                                    if (idx == 0) switchToVisualMode() else switchToRawMode()
+                                },
+                            )
+                        }
 
-                        if (!isRawMode) {
+                        if (selectedConfigTarget == AgyConfigTarget.CLI_SETTINGS && !isRawMode) {
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val presetLabels = listOf(
                                 "标准审批",
@@ -438,7 +594,7 @@ fun AgySettingsEditorScreen(
                     }
                 }
 
-                if (!isRawMode) {
+                if (selectedConfigTarget == AgyConfigTarget.CLI_SETTINGS && !isRawMode) {
                     // 1. Safety & Permissions
                     item { SmallTitle(text = "安全与权限") }
                     item {
@@ -736,9 +892,142 @@ fun AgySettingsEditorScreen(
                             )
                         }
                     }
+                } else if (selectedConfigTarget == AgyConfigTarget.WEBUI_SHARED && !isRawMode) {
+                    // WebUI & Shared Global Config (`~/.gemini/config/config.json`) Visual Editor
+                    item { SmallTitle(text = "WebUI 与全局常规 (userSettings)") }
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            ArrowPreference(
+                                title = "WebUI Remote Control 主机名",
+                                summary = webUiDraft.remoteControlHostname.ifBlank { "默认（未自定义 remoteControlHostname）" },
+                                onClick = { showRemoteHostDialog = true },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            ArrowPreference(
+                                title = "CLI Remote Control 主机名",
+                                summary = webUiDraft.cliRemoteControlHostname.ifBlank { "默认（未自定义 cliRemoteControlHostname）" },
+                                onClick = { showCliRemoteHostDialog = true },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            SwitchPreference(
+                                checked = webUiDraft.enableAdc,
+                                onCheckedChange = { enabled ->
+                                    webUiDraft = webUiDraft.copy(enableAdc = enabled)
+                                    dirty = true
+                                },
+                                title = "启用应用默认凭据 (enableAdc)",
+                                summary = "允许 Antigravity 使用 Google Cloud ADC 凭据",
+                            )
+                        }
+                    }
+
+                    item { SmallTitle(text = "插件开关 (plugins)") }
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            insideMargin = if (webUiDraft.pluginEnabledStates.isEmpty()) PaddingValues(14.dp) else PaddingValues(0.dp),
+                        ) {
+                            if (webUiDraft.pluginEnabledStates.isEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "暂无已配置插件开关（如 swarm）",
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                    HyperOsInlineAction(
+                                        text = "+ 添加插件",
+                                        onClick = { showAddPluginDialog = true },
+                                    )
+                                }
+                            } else {
+                                val entries = webUiDraft.pluginEnabledStates.entries.toList()
+                                entries.forEachIndexed { idx, (pluginId, enabled) ->
+                                    SwitchPreference(
+                                        checked = enabled,
+                                        onCheckedChange = { next ->
+                                            val updated = LinkedHashMap(webUiDraft.pluginEnabledStates)
+                                            updated[pluginId] = next
+                                            webUiDraft = webUiDraft.copy(pluginEnabledStates = updated)
+                                            dirty = true
+                                        },
+                                        title = pluginId,
+                                        summary = "plugins.$pluginId.enabled",
+                                    )
+                                    if (idx < entries.lastIndex) {
+                                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                    }
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    HyperOsInlineAction(
+                                        text = "+ 添加插件开关",
+                                        onClick = { showAddPluginDialog = true },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item { SmallTitle(text = "WebUI 与 CLI 共享权限规则 (permissions)") }
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            insideMargin = PaddingValues(14.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "优先级：Deny > Ask > Allow，对 WebUI 与 CLI 共同生效。其余未知字段（如 sidecars）可在「JSON 源码」模式查看，保存时自动保留。",
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    lineHeight = 16.sp,
+                                )
+                                RuleChipSection(
+                                    title = "Allow 允许规则",
+                                    items = webUiDraft.permissionsAllow,
+                                    tint = AgySemanticColors.runningColor(),
+                                    onAddClick = { addRuleBucket = RuleBucket.ALLOW },
+                                    onRemove = { rule ->
+                                        webUiDraft = webUiDraft.copy(permissionsAllow = webUiDraft.permissionsAllow - rule)
+                                        dirty = true
+                                    },
+                                )
+                                HorizontalDivider()
+                                RuleChipSection(
+                                    title = "Ask 询问规则",
+                                    items = webUiDraft.permissionsAsk,
+                                    tint = AgySemanticColors.warningColor(),
+                                    onAddClick = { addRuleBucket = RuleBucket.ASK },
+                                    onRemove = { rule ->
+                                        webUiDraft = webUiDraft.copy(permissionsAsk = webUiDraft.permissionsAsk - rule)
+                                        dirty = true
+                                    },
+                                )
+                                HorizontalDivider()
+                                RuleChipSection(
+                                    title = "Deny 禁止规则",
+                                    items = webUiDraft.permissionsDeny,
+                                    tint = AgySemanticColors.errorColor(),
+                                    onAddClick = { addRuleBucket = RuleBucket.DENY },
+                                    onRemove = { rule ->
+                                        webUiDraft = webUiDraft.copy(permissionsDeny = webUiDraft.permissionsDeny - rule)
+                                        dirty = true
+                                    },
+                                )
+                            }
+                        }
+                    }
                 } else {
                     // Raw JSON Source Editor Mode
-                    item { SmallTitle(text = "JSON 源码编辑（自动校验与格式化）") }
+                    item { SmallTitle(text = "${selectedConfigTarget.fileName} 源码编辑（自动校验与格式化）") }
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -756,6 +1045,16 @@ fun AgySettingsEditorScreen(
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (selectedConfigTarget == AgyConfigTarget.MCP_SHARED) {
+                                            HyperOsInlineAction(
+                                                text = "示例",
+                                                onClick = {
+                                                    rawJsonText = AgyWebUiConfigManager.MCP_SAMPLE_TEMPLATE
+                                                    dirty = true
+                                                    parseError = null
+                                                },
+                                            )
+                                        }
                                         HyperOsInlineAction(
                                             text = "重读",
                                             onClick = { reloadNonce++ },
@@ -763,7 +1062,7 @@ fun AgySettingsEditorScreen(
                                         HyperOsInlineAction(
                                             text = "格式化",
                                             onClick = {
-                                                AgySettingsManager.validateAndFormatRawJson(rawJsonText)
+                                                AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
                                                     .onSuccess { (_, formatted) ->
                                                         rawJsonText = formatted
                                                         parseError = null
@@ -777,7 +1076,7 @@ fun AgySettingsEditorScreen(
                                             text = "复制",
                                             onClick = {
                                                 val cm = context.getSystemService(ClipboardManager::class.java)
-                                                cm?.setPrimaryClip(ClipData.newPlainText("settings.json", rawJsonText))
+                                                cm?.setPrimaryClip(ClipData.newPlainText(selectedConfigTarget.fileName, rawJsonText))
                                                 Toast.makeText(context, "已复制 JSON", Toast.LENGTH_SHORT).show()
                                             },
                                         )
@@ -823,33 +1122,33 @@ fun AgySettingsEditorScreen(
                         insideMargin = PaddingValues(14.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "返回时会自动保存修改；也可直接点击下方按钮保存或立即重启终端使配置生效（未知字段原样保留）。",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                lineHeight = 16.sp,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Button(
-                                    onClick = { performSave(restartAfterSave = false) },
-                                    enabled = !isLoading && (!isRawMode || parseError == null),
-                                    colors = ButtonDefaults.buttonColors(),
-                                    modifier = Modifier.weight(1f),
+                                Text(
+                                    text = "返回时会自动保存修改；也可直接点击下方按钮保存或立即重启终端与 WebUI 会话使配置生效（未知字段原样保留）。",
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    lineHeight = 16.sp,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text("仅保存", style = MiuixTheme.textStyles.button)
+                                    Button(
+                                        onClick = { performSave(restartAfterSave = false) },
+                                        enabled = !isLoading && (!isRawMode || parseError == null),
+                                        colors = ButtonDefaults.buttonColors(),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("仅保存", style = MiuixTheme.textStyles.button)
+                                    }
+                                    Button(
+                                        onClick = { performSave(restartAfterSave = true) },
+                                        enabled = !isLoading && (!isRawMode || parseError == null),
+                                        colors = ButtonDefaults.buttonColorsPrimary(),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("保存并重启会话", style = MiuixTheme.textStyles.button)
+                                    }
                                 }
-                                Button(
-                                    onClick = { performSave(restartAfterSave = true) },
-                                    enabled = !isLoading && (!isRawMode || parseError == null),
-                                    colors = ButtonDefaults.buttonColorsPrimary(),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("保存并重启终端", style = MiuixTheme.textStyles.button)
-                                }
-                            }
                         }
                     }
                 }
@@ -1031,14 +1330,120 @@ fun AgySettingsEditorScreen(
                     onPositive = {
                         val rule = ruleState.text.toString().trim()
                         if (rule.isNotEmpty()) {
-                            draft = when (bucket) {
-                                RuleBucket.ALLOW -> draft.copy(permissionsAllow = (draft.permissionsAllow + rule).distinct())
-                                RuleBucket.ASK -> draft.copy(permissionsAsk = (draft.permissionsAsk + rule).distinct())
-                                RuleBucket.DENY -> draft.copy(permissionsDeny = (draft.permissionsDeny + rule).distinct())
+                            if (selectedConfigTarget == AgyConfigTarget.WEBUI_SHARED) {
+                                webUiDraft = when (bucket) {
+                                    RuleBucket.ALLOW -> webUiDraft.copy(permissionsAllow = (webUiDraft.permissionsAllow + rule).distinct())
+                                    RuleBucket.ASK -> webUiDraft.copy(permissionsAsk = (webUiDraft.permissionsAsk + rule).distinct())
+                                    RuleBucket.DENY -> webUiDraft.copy(permissionsDeny = (webUiDraft.permissionsDeny + rule).distinct())
+                                }
+                            } else {
+                                draft = when (bucket) {
+                                    RuleBucket.ALLOW -> draft.copy(permissionsAllow = (draft.permissionsAllow + rule).distinct())
+                                    RuleBucket.ASK -> draft.copy(permissionsAsk = (draft.permissionsAsk + rule).distinct())
+                                    RuleBucket.DENY -> draft.copy(permissionsDeny = (draft.permissionsDeny + rule).distinct())
+                                }
                             }
                             dirty = true
                         }
                         addRuleBucket = null
+                    },
+                )
+            }
+        }
+    }
+
+    // WebUI Remote Control Hostname Dialog
+    if (showRemoteHostDialog) {
+        val hostState = rememberTextFieldState(webUiDraft.remoteControlHostname)
+        WindowDialog(
+            show = true,
+            title = "WebUI Remote Control 主机名",
+            summary = "对应 userSettings.remoteControlHostname，留空移除自定义名称",
+            onDismissRequest = { showRemoteHostDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    state = hostState,
+                    label = "主机名称",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "确定",
+                    onNegative = { showRemoteHostDialog = false },
+                    onPositive = {
+                        webUiDraft = webUiDraft.copy(remoteControlHostname = hostState.text.toString().trim())
+                        dirty = true
+                        showRemoteHostDialog = false
+                    },
+                )
+            }
+        }
+    }
+
+    // CLI Remote Control Hostname Dialog
+    if (showCliRemoteHostDialog) {
+        val cliHostState = rememberTextFieldState(webUiDraft.cliRemoteControlHostname)
+        WindowDialog(
+            show = true,
+            title = "CLI Remote Control 主机名",
+            summary = "对应 userSettings.cliRemoteControlHostname，留空移除自定义名称",
+            onDismissRequest = { showCliRemoteHostDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    state = cliHostState,
+                    label = "主机名称",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "确定",
+                    onNegative = { showCliRemoteHostDialog = false },
+                    onPositive = {
+                        webUiDraft = webUiDraft.copy(cliRemoteControlHostname = cliHostState.text.toString().trim())
+                        dirty = true
+                        showCliRemoteHostDialog = false
+                    },
+                )
+            }
+        }
+    }
+
+    // Add Plugin Toggle Dialog
+    if (showAddPluginDialog) {
+        val pluginState = rememberTextFieldState("")
+        WindowDialog(
+            show = true,
+            title = "添加插件开关",
+            summary = "填写插件 ID（如 swarm），将在 plugins.<id>.enabled 中创建开关",
+            onDismissRequest = { showAddPluginDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextField(
+                    state = pluginState,
+                    label = "插件 ID",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DialogActionFooter(
+                    negativeText = "取消",
+                    positiveText = "添加",
+                    onNegative = { showAddPluginDialog = false },
+                    onPositive = {
+                        val id = pluginState.text.toString().trim()
+                        if (id.isNotEmpty()) {
+                            val updated = LinkedHashMap(webUiDraft.pluginEnabledStates)
+                            updated.putIfAbsent(id, true)
+                            webUiDraft = webUiDraft.copy(pluginEnabledStates = updated)
+                            dirty = true
+                        }
+                        showAddPluginDialog = false
                     },
                 )
             }

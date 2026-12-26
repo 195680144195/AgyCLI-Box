@@ -286,7 +286,7 @@ fun ContainerSettingsScreen(
                             val configPathHint = when (spec.id) {
                                 AgentRegistry.ID_CODEX -> "~/.codex/config.toml · 沙箱、审批、模型与 TOML 源码"
                                 AgentRegistry.ID_CLAUDE -> "~/.claude/settings.json · 权限、模型、API 与 JSON 源码"
-                                else -> "~/.gemini/antigravity-cli/settings.json · 权限、模型与外观"
+                                else -> "CLI settings.json · WebUI 共享 config.json · MCP 配置"
                             }
                             val installedTag = if (spec.id in installedAgentIds) "（已安装）" else ""
                             ArrowPreference(

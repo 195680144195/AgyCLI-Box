@@ -805,10 +805,19 @@ private fun AgyCliBoxRoot(
                         initialContainerId = agentConfigContainerId ?: activeContainer?.id,
                         initialAgentId = agentConfigAgentId,
                         onRestartContainerSessions = { containerId ->
-                            selectedTab = MainTab.TERMINAL
                             isContainerSettingsOpen = false
                             scope.launch {
-                                viewModel.terminalSessionManager.restartContainerSessions(containerId)
+                                if (viewModel.terminalSessionManager.uiState.value.tabsForContainer(containerId).isNotEmpty()) {
+                                    viewModel.terminalSessionManager.restartContainerSessions(containerId)
+                                }
+                                val webUiPhase = viewModel.webUiSessionManager.uiState.value.sessions[containerId]?.phase
+                                if (webUiPhase == WebUiPhase.RUNNING || webUiPhase == WebUiPhase.STARTING) {
+                                    webUiViewPool.evict(containerId)
+                                    viewModel.webUiSessionManager.startForContainer(containerId, forceRestart = true)
+                                }
+                                if (effectiveTab != MainTab.GUI) {
+                                    selectedTab = MainTab.TERMINAL
+                                }
                             }
                         },
                         onClose = { isAgentConfigEditorOpen = false },
