@@ -1,0 +1,318 @@
+package com.msls1441.agyclibox.webui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Message
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/**
+ * Retains live [WebView] instances per container across bottom-tab switches so switching
+ * between GUI / 终端 / 容器 / 设置 never reloads the Antigravity WebUI or drops WebSockets.
+ */
+class WebUiWebViewPool {
+
+    class Entry(
+        val containerId: String,
+        val webView: WebView,
+    ) {
+        var loadedRawHubUrl: String? = null
+        var loadedRevision: Long = -1L
+        var expectedPort: Int? = null
+        var retryCount: Int = 0
+        var pendingRetry: Boolean = false
+
+        var isPageLoading by mutableStateOf(true)
+        var pageProgress by mutableIntStateOf(0)
+        var hasRenderedFirstPage by mutableStateOf(false)
+        var canGoBack by mutableStateOf(false)
+        var pageErrorMessage by mutableStateOf<String?>(null)
+
+        var onOpenExternalUrl: ((String) -> Unit)? = null
+        var onRequestFileChooser: ((Intent, ValueCallback<Array<Uri>>) -> Unit)? = null
+    }
+
+    private val entries = LinkedHashMap<String, Entry>()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun getOrCreate(
+        context: Context,
+        containerId: String,
+        backgroundColorArgb: Int,
+        onOpenExternalUrl: (String) -> Unit,
+        onRequestFileChooser: (Intent, ValueCallback<Array<Uri>>) -> Unit,
+    ): Entry {
+        val existing = entries[containerId]
+        if (existing != null) {
+            existing.onOpenExternalUrl = onOpenExternalUrl
+            existing.onRequestFileChooser = onRequestFileChooser
+            existing.webView.setBackgroundColor(backgroundColorArgb)
+            return existing
+        }
+
+        val webView = WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(backgroundColorArgb)
+            overScrollMode = WebView.OVER_SCROLL_NEVER
+            isFocusable = true
+            isFocusableInTouchMode = true
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                builtInZoomControls = false
+                displayZoomControls = false
+                setSupportZoom(false)
+                mediaPlaybackRequiresUserGesture = false
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(true)
+                allowFileAccess = false
+                allowContentAccess = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+        }
+
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(webView, true)
+        }
+
+        val entry = Entry(containerId = containerId, webView = webView).apply {
+            this.onOpenExternalUrl = onOpenExternalUrl
+            this.onRequestFileChooser = onRequestFileChooser
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                val url = request?.url?.toString() ?: return false
+                if (WebUiProtocolHelpers.isLocalHubUrl(url, entry.expectedPort)) {
+                    return false
+                }
+                if (url.startsWith("http://", ignoreCase = true) ||
+                    url.startsWith("https://", ignoreCase = true)
+                ) {
+                    entry.onOpenExternalUrl?.invoke(url)
+                    return true
+                }
+                if (url.startsWith("about:", ignoreCase = true) ||
+                    url.startsWith("blob:", ignoreCase = true) ||
+                    url.startsWith("data:", ignoreCase = true)
+                ) {
+                    return false
+                }
+                entry.onOpenExternalUrl?.invoke(url)
+                return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                entry.pendingRetry = false
+                entry.isPageLoading = true
+                entry.pageErrorMessage = null
+                entry.canGoBack = view?.canGoBack() == true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                entry.canGoBack = view?.canGoBack() == true
+                if (!entry.pendingRetry && entry.pageErrorMessage == null) {
+                    entry.retryCount = 0
+                    entry.pageProgress = 100
+                    entry.isPageLoading = false
+                    entry.hasRenderedFirstPage = true
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame != true) return
+                val desc = error?.description?.toString().orEmpty()
+                if (entry.retryCount < MAX_INITIAL_LOAD_RETRIES && entry.loadedRawHubUrl != null) {
+                    entry.retryCount += 1
+                    entry.pendingRetry = true
+                    entry.isPageLoading = true
+                    entry.pageErrorMessage = null
+                    val targetUrl = request.url?.toString()
+                    view?.postDelayed(
+                        {
+                            if (entries[containerId] === entry) {
+                                if (!targetUrl.isNullOrBlank()) {
+                                    view.loadUrl(targetUrl)
+                                } else {
+                                    view.reload()
+                                }
+                            }
+                        },
+                        RETRY_DELAY_MS,
+                    )
+                    return
+                }
+                entry.isPageLoading = false
+                entry.pageErrorMessage = desc.ifBlank { "WebUI 页面连接失败" }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (entry.pendingRetry) return
+                entry.pageProgress = newProgress.coerceIn(0, 100)
+                if (newProgress >= 100 && entry.pageErrorMessage == null) {
+                    entry.isPageLoading = false
+                    entry.hasRenderedFirstPage = true
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (filePathCallback == null) return false
+                val callback = entry.onRequestFileChooser
+                if (callback == null) {
+                    filePathCallback.onReceiveValue(null)
+                    return false
+                }
+                val intent = runCatching {
+                    fileChooserParams?.createIntent()
+                }.getOrNull() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+                callback.invoke(intent, filePathCallback)
+                return true
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                val hostView = view ?: return false
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val popupCatcher = WebView(hostView.context).apply {
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            popupView: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val targetUrl = request?.url?.toString()
+                            if (!targetUrl.isNullOrBlank()) {
+                                if (WebUiProtocolHelpers.isLocalHubUrl(targetUrl, entry.expectedPort)) {
+                                    entry.webView.loadUrl(targetUrl)
+                                } else {
+                                    entry.onOpenExternalUrl?.invoke(targetUrl)
+                                }
+                            }
+                            runCatching { popupView?.destroy() }
+                            return true
+                        }
+                    }
+                }
+                transport.webView = popupCatcher
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+
+        entries[containerId] = entry
+        return entry
+    }
+
+    fun getExisting(containerId: String): Entry? = entries[containerId]
+
+    fun loadIfNeeded(
+        entry: Entry,
+        rawHubUrl: String,
+        port: Int?,
+        revision: Long,
+        isDark: Boolean,
+    ) {
+        val needsLoad = entry.loadedRawHubUrl != rawHubUrl || entry.loadedRevision != revision
+        entry.expectedPort = port ?: WebUiProtocolHelpers.extractPortFromUrl(rawHubUrl)
+        if (!needsLoad) return
+
+        entry.loadedRawHubUrl = rawHubUrl
+        entry.loadedRevision = revision
+        entry.retryCount = 0
+        entry.pageErrorMessage = null
+        entry.pageProgress = 5
+        entry.isPageLoading = true
+        entry.hasRenderedFirstPage = false
+        val themedUrl = WebUiProtocolHelpers.buildThemedUrl(rawHubUrl, isDark = isDark)
+        entry.webView.loadUrl(themedUrl)
+    }
+
+    fun reload(containerId: String, isDark: Boolean) {
+        val entry = entries[containerId] ?: return
+        entry.retryCount = 0
+        entry.pageErrorMessage = null
+        entry.pageProgress = 5
+        entry.isPageLoading = true
+        val rawUrl = entry.loadedRawHubUrl
+        if (!rawUrl.isNullOrBlank()) {
+            entry.webView.loadUrl(WebUiProtocolHelpers.buildThemedUrl(rawUrl, isDark = isDark))
+        } else {
+            entry.webView.reload()
+        }
+    }
+
+    fun evict(containerId: String) {
+        val removed = entries.remove(containerId) ?: return
+        destroyWebViewSafely(removed.webView)
+    }
+
+    fun destroyAll() {
+        val snapshot = entries.values.toList()
+        entries.clear()
+        snapshot.forEach { destroyWebViewSafely(it.webView) }
+    }
+
+    private fun destroyWebViewSafely(webView: WebView) {
+        runCatching {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            webView.webChromeClient = null
+            webView.loadUrl("about:blank")
+            webView.clearHistory()
+            webView.removeAllViews()
+            webView.destroy()
+        }
+    }
+
+    companion object {
+        private const val MAX_INITIAL_LOAD_RETRIES = 4
+        private const val RETRY_DELAY_MS = 700L
+    }
+}

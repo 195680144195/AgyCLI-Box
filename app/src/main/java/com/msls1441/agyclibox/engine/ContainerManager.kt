@@ -45,6 +45,7 @@ import java.net.URL
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Orchestrates multi-container PRoot Ubuntu 24.04 LTS lifecycle, online rootfs downloads
@@ -77,6 +78,9 @@ class ContainerManager(
 
     private val _setupProgress = MutableStateFlow(SetupProgress())
     val setupProgress: StateFlow<SetupProgress> = _setupProgress.asStateFlow()
+
+    private val terminalSessionCounts = ConcurrentHashMap<String, Int>()
+    private val webUiSessionCounts = ConcurrentHashMap<String, Int>()
 
     fun getCachedRootfsInfo(): RootfsCacheInfo? {
         val cacheDir = ContainerPaths.rootfsCacheDir(context.filesDir)
@@ -490,12 +494,32 @@ class ContainerManager(
     }
 
     suspend fun notifySessionCountChanged(containerId: String, activeSessionCount: Int) {
+        val sanitized = activeSessionCount.coerceAtLeast(0)
+        if (sanitized == 0) {
+            terminalSessionCounts.remove(containerId)
+        } else {
+            terminalSessionCounts[containerId] = sanitized
+        }
+        publishCombinedSessionCount(containerId)
+    }
+
+    suspend fun notifyWebUiSessionStateChanged(containerId: String, isRunning: Boolean) {
+        if (isRunning) {
+            webUiSessionCounts[containerId] = 1
+        } else {
+            webUiSessionCounts.remove(containerId)
+        }
+        publishCombinedSessionCount(containerId)
+    }
+
+    private suspend fun publishCombinedSessionCount(containerId: String) {
+        val totalSessions = (terminalSessionCounts[containerId] ?: 0) + (webUiSessionCounts[containerId] ?: 0)
         val current = containerRepository.getStatus(containerId)
         val container = containerRepository.getContainer(containerId)
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, containerId)
         val nextState = when {
             !installed -> ContainerState.NOT_INSTALLED
-            activeSessionCount > 0 -> ContainerState.RUNNING
+            totalSessions > 0 -> ContainerState.RUNNING
             else -> ContainerState.STOPPED
         }
         val installedAgents = when {
@@ -506,13 +530,13 @@ class ContainerManager(
         containerRepository.updateStatus(
             current.copy(
                 state = nextState,
-                activeSessionCount = activeSessionCount.coerceAtLeast(0),
+                activeSessionCount = totalSessions.coerceAtLeast(0),
                 diskUsageBytes = current.diskUsageBytes.takeIf { it > 0L } ?: (container?.cachedDiskUsageBytes ?: 0L),
                 agyInstalled = AgentRegistry.ID_AGY in installedAgents,
                 installedAgents = installedAgents,
             ),
         )
-        if (activeSessionCount > 0 && container != null) {
+        if (totalSessions > 0 && container != null) {
             syncKeepAliveService(container)
         } else {
             val anyActive = containerRepository.statuses.value.values.any {

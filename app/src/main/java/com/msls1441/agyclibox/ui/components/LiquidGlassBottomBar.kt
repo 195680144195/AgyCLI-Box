@@ -76,9 +76,71 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 enum class MainTab(val label: String) {
+    GUI("GUI"),
     TERMINAL("终端"),
     CONTAINERS("容器"),
     SETTINGS("设置"),
+}
+
+/**
+ * Crisp 24dp vector icon for the GUI tab (rounded app window with header strip and sidebar split).
+ */
+val GuiTabIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "GuiTabIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // Outer rounded frame
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(5.5f, 4f)
+            lineTo(18.5f, 4f)
+            quadTo(21f, 4f, 21f, 6.5f)
+            lineTo(21f, 17.5f)
+            quadTo(21f, 20f, 18.5f, 20f)
+            lineTo(5.5f, 20f)
+            quadTo(3f, 20f, 3f, 17.5f)
+            lineTo(3f, 6.5f)
+            quadTo(3f, 4f, 5.5f, 4f)
+            close()
+        }
+        // Top window header divider
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(3.5f, 9f)
+            lineTo(20.5f, 9f)
+        }
+        // Sidebar panel divider
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(9.2f, 9f)
+            lineTo(9.2f, 19.5f)
+        }
+        // Content accent lines inside main GUI pane
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(12.2f, 13f)
+            lineTo(17.6f, 13f)
+            moveTo(12.2f, 16.2f)
+            lineTo(15.8f, 16.2f)
+        }
+    }.build()
 }
 
 /**
@@ -134,14 +196,14 @@ val TerminalTabIcon: ImageVector by lazy {
 }
 
 /**
- * Floating capsule Liquid Glass bottom navigation bar (终端 / 容器 / 设置).
+ * Floating capsule Liquid Glass bottom navigation bar (GUI / 终端 / 容器 / 设置).
  *
  * - API 33+ (`isRuntimeShaderSupported()`): uses Miuix [GlassNavigationBar] with live [Backdrop]
  *   sampling, refraction, rim stroke, and spring capsule indicator.
  * - API 26–32 (or when backdrop blur is disabled): falls back to a frosted translucent glass
  *   capsule with highlight rim border (plus RenderEffect frosted sheen on API 31–32) and spring
  *   capsule indicator, or solid Miuix capsule when Liquid Glass is toggled off.
- * - Automatically hides smoothly when the IME soft keyboard is open on the Terminal tab.
+ * - Automatically hides smoothly when the IME soft keyboard is open on the GUI or Terminal tab.
  */
 @Composable
 fun LiquidGlassBottomBar(
@@ -154,6 +216,11 @@ fun LiquidGlassBottomBar(
 ) {
     val navItems = remember {
         listOf(
+            GlassNavigationItem(
+                icon = GuiTabIcon,
+                label = MainTab.GUI.label,
+                contentDescription = MainTab.GUI.label,
+            ),
             GlassNavigationItem(
                 icon = TerminalTabIcon,
                 label = MainTab.TERMINAL.label,
@@ -172,7 +239,7 @@ fun LiquidGlassBottomBar(
         )
     }
 
-    val capsuleWidth = (navItems.size * 72 + 20).dp
+    val capsuleWidth = (navItems.size * 84 + 24).dp
     val useNativeMiuixGlass = !liquidGlassEnabled || (backdrop != null && isRuntimeShaderSupported())
 
     if (useNativeMiuixGlass) {
@@ -189,7 +256,7 @@ fun LiquidGlassBottomBar(
                 backdrop = if (liquidGlassEnabled) backdrop else null,
                 visible = visible,
                 modifier = Modifier
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 12.dp)
                     .widthIn(max = capsuleWidth),
                 selectedColor = MiuixTheme.colorScheme.primary,
                 unselectedColor = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.78f),
@@ -257,7 +324,7 @@ private fun FrostedFallbackGlassNavigationBar(
         ) {
             BoxWithConstraints(
                 modifier = Modifier
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 12.dp)
                     .widthIn(max = capsuleWidth)
                     .fillMaxWidth()
                     .height(GlassNavigationBarDefaults.Height + 6.dp)

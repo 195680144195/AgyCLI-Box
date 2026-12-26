@@ -19,8 +19,8 @@ android {
         applicationId = "com.msls1441.agyclibox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.1.0"
+        versionCode = 26
+        versionName = "1.2.0-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

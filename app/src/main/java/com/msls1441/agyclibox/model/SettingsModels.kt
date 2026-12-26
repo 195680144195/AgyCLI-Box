@@ -11,6 +11,7 @@ enum class ThemeMode {
 
 @Serializable
 enum class StartupTab(val displayName: String) {
+    GUI("GUI 页面"),
     TERMINAL("终端页面"),
     CONTAINERS("容器页面"),
 }

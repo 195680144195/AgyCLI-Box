@@ -76,6 +76,10 @@ import com.msls1441.agyclibox.ui.settings.AgentConfigEditorScreen
 import com.msls1441.agyclibox.ui.settings.SettingsScreen
 import com.msls1441.agyclibox.ui.theme.AgyCliBoxTheme
 import com.msls1441.agyclibox.ui.theme.isDarkThemeActive
+import com.msls1441.agyclibox.webui.WebUiPhase
+import com.msls1441.agyclibox.webui.WebUiSessionManager
+import com.msls1441.agyclibox.webui.WebUiTabScreen
+import com.msls1441.agyclibox.webui.WebUiWebViewPool
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -116,9 +120,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepository = settingsRepository,
         containerManager = containerManager,
     )
+    val webUiSessionManager = WebUiSessionManager(
+        context = app,
+        containerRepository = containerRepository,
+        settingsRepository = settingsRepository,
+        containerManager = containerManager,
+    )
 
     fun deleteContainerSafely(containerId: String) {
         viewModelScope.launch {
+            webUiSessionManager.stopContainerWebUi(containerId)
             terminalSessionManager.stopContainerSessions(containerId)
             containerManager.deleteContainer(containerId)
             containerRepository.ensureDefaultContainer()
@@ -126,6 +137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        webUiSessionManager.shutdownAll()
         terminalSessionManager.shutdownAll()
         runCatching { ContainerKeepAliveService.stop(app) }
         super.onCleared()
@@ -167,9 +179,17 @@ private fun AgyCliBoxRoot(
         .collectAsStateWithLifecycle()
     val terminalUiState by viewModel.terminalSessionManager.uiState
         .collectAsStateWithLifecycle()
+    val webUiState by viewModel.webUiSessionManager.uiState
+        .collectAsStateWithLifecycle()
+
+    val webUiViewPool = remember { WebUiWebViewPool() }
+    DisposableEffect(Unit) {
+        onDispose { webUiViewPool.destroyAll() }
+    }
 
     var manualOnboardingStep by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf<MainTab?>(null) }
+    var isWebUiFullscreen by rememberSaveable { mutableStateOf(false) }
     var isTerminalFullscreen by rememberSaveable { mutableStateOf(false) }
     var isTerminalDrawerOpen by rememberSaveable { mutableStateOf(false) }
     var isFileBrowserOpen by rememberSaveable { mutableStateOf(false) }
@@ -196,6 +216,7 @@ private fun AgyCliBoxRoot(
 
     val loadedSettings = settingsState
     val effectiveTab = selectedTab ?: when (loadedSettings?.startupTab) {
+        StartupTab.GUI -> MainTab.GUI
         StartupTab.CONTAINERS -> MainTab.CONTAINERS
         else -> MainTab.TERMINAL
     }
@@ -258,15 +279,20 @@ private fun AgyCliBoxRoot(
             isTerminalFullscreen = false
             isTerminalDrawerOpen = false
         }
+        if (effectiveTab != MainTab.GUI) {
+            isWebUiFullscreen = false
+        }
     }
 
-    val inFullscreen = isTerminalFullscreen &&
+    val inAnyTabFullscreen = (effectiveTab == MainTab.TERMINAL && isTerminalFullscreen) ||
+        (effectiveTab == MainTab.GUI && isWebUiFullscreen)
+
+    val inFullscreen = inAnyTabFullscreen &&
         !isFileBrowserOpen &&
         !isContainerSettingsOpen &&
         !isAgentConfigEditorOpen &&
         !isCreateContainerOpen &&
         !showAboutScreen &&
-        effectiveTab == MainTab.TERMINAL &&
         loadedSettings?.onboardingCompleted == true &&
         manualOnboardingStep == null
 
@@ -314,12 +340,13 @@ private fun AgyCliBoxRoot(
         activeContainer?.id,
         activeContainer?.name,
         terminalUiState.tabs,
+        webUiState.sessions,
         statuses,
     ) {
         val settings = loadedSettings ?: return@LaunchedEffect
         if (!settings.onboardingCompleted) return@LaunchedEffect
         val runningContainers = statuses.values.count { it.state == ContainerState.RUNNING }
-        val activeSessions = terminalUiState.tabs.count { it.isRunning }
+        val activeSessions = terminalUiState.tabs.count { it.isRunning } + webUiState.runningContainerCount
         if (settings.keepAliveEnabled && (runningContainers > 0 || activeSessions > 0)) {
             runCatching {
                 ContainerKeepAliveService.startOrUpdate(
@@ -368,6 +395,7 @@ private fun AgyCliBoxRoot(
                 !isAgentConfigEditorOpen &&
                 !isCreateContainerOpen &&
                 !isFileBrowserOpen &&
+                !(effectiveTab == MainTab.GUI && isWebUiFullscreen) &&
                 !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
             // Move task to background instead of finishing MainActivity so active PRoot terminals
             // and keep-alive service stay alive when pressing system Back to return to Home.
@@ -384,10 +412,11 @@ private fun AgyCliBoxRoot(
                 isCreateContainerOpen ||
                 isFileBrowserOpen
             // Keep bottom overlay padding stable even while subpage overlays slide over the main layer,
-            // so underlying pages (Settings / Containers / Terminal) never jump or re-layout.
-            val reserveBottomBarPadding = !isTerminalFullscreen
+            // so underlying pages (GUI / Settings / Containers / Terminal) never jump or re-layout.
+            val reserveBottomBarPadding = !inAnyTabFullscreen
             val showBottomBar = reserveBottomBarPadding &&
-                !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen))
+                !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen)) &&
+                !(effectiveTab == MainTab.GUI && isImeVisible)
 
             // Reserve clearance above the floating capsule Liquid Glass bar
             val bottomOverlayPadding = if (reserveBottomBarPadding) {
@@ -439,6 +468,48 @@ private fun AgyCliBoxRoot(
                         modifier = Modifier.fillMaxSize(),
                     ) { tab ->
                         when (tab) {
+                            MainTab.GUI -> {
+                                WebUiTabScreen(
+                                    sessionManager = viewModel.webUiSessionManager,
+                                    webViewPool = webUiViewPool,
+                                    containers = containers,
+                                    isDarkTheme = isDark,
+                                    bottomOverlayPadding = bottomOverlayPadding,
+                                    isFullscreen = isWebUiFullscreen,
+                                    onToggleFullscreen = { isWebUiFullscreen = it },
+                                    onNavigateToContainers = { selectedTab = MainTab.CONTAINERS },
+                                    onOpenTerminalWithCommand = { containerId, command ->
+                                        selectedTab = MainTab.TERMINAL
+                                        scope.launch {
+                                            viewModel.containerRepository.setActiveContainer(containerId)
+                                            if (command != null) {
+                                                val existingTabs = viewModel.terminalSessionManager.uiState.value
+                                                    .tabsForContainer(containerId)
+                                                if (existingTabs.isEmpty()) {
+                                                    val target = viewModel.containerRepository.getContainer(containerId)
+                                                    viewModel.terminalSessionManager.openNewTab(
+                                                        containerOverride = target,
+                                                        initialCommand = command,
+                                                    )
+                                                } else {
+                                                    viewModel.terminalSessionManager.ensureSessionForContainer(
+                                                        containerId = containerId,
+                                                        launchAgy = false,
+                                                    )
+                                                    viewModel.terminalSessionManager.sendText(command)
+                                                }
+                                            } else {
+                                                viewModel.terminalSessionManager.ensureSessionForContainer(
+                                                    containerId = containerId,
+                                                    launchAgy = false,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+
                             MainTab.TERMINAL -> {
                                 TerminalTabScreen(
                                     sessionManager = viewModel.terminalSessionManager,
@@ -510,21 +581,35 @@ private fun AgyCliBoxRoot(
                                         selectedTab = MainTab.TERMINAL
                                         scope.launch {
                                             viewModel.terminalSessionManager.restartContainerSessions(containerId)
+                                            if (viewModel.webUiSessionManager.uiState.value.sessions[containerId]?.phase == WebUiPhase.RUNNING) {
+                                                webUiViewPool.evict(containerId)
+                                                viewModel.webUiSessionManager.startForContainer(containerId, forceRestart = true)
+                                            }
                                         }
                                     },
                                     onRestartAllSessions = {
                                         selectedTab = MainTab.TERMINAL
                                         scope.launch {
                                             viewModel.terminalSessionManager.restartAllRunningSessions()
+                                            val runningWebUis = viewModel.webUiSessionManager.uiState.value.sessions
+                                                .filterValues { it.phase == WebUiPhase.RUNNING }
+                                                .keys
+                                            for (cid in runningWebUis) {
+                                                webUiViewPool.evict(cid)
+                                                viewModel.webUiSessionManager.startForContainer(cid, forceRestart = true)
+                                            }
                                         }
                                     },
                                     onStopContainer = { containerId ->
                                         scope.launch {
+                                            webUiViewPool.evict(containerId)
+                                            viewModel.webUiSessionManager.stopContainerWebUi(containerId)
                                             viewModel.terminalSessionManager.stopContainerSessions(containerId)
                                             viewModel.containerManager.stopContainer(containerId)
                                         }
                                     },
                                     onDeleteContainer = { containerId ->
+                                        webUiViewPool.evict(containerId)
                                         viewModel.deleteContainerSafely(containerId)
                                     },
                                     onUpdateCrossContainerShare = { nextShare ->
