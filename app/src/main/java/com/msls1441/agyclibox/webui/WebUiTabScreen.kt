@@ -10,7 +10,6 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -359,7 +358,7 @@ fun WebUiTabScreen(
                         )
 
                         // Explicit loading overlay while WebView is fetching/initializing the SPA UI
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = webEntry.isPageLoading && !webEntry.hasRenderedFirstPage,
                             enter = fadeIn(),
                             exit = fadeOut(),
