@@ -6,7 +6,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Message
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
@@ -36,6 +38,7 @@ class WebUiWebViewPool {
         var expectedPort: Int? = null
         var retryCount: Int = 0
         var pendingRetry: Boolean = false
+        var lastBackgroundColorArgb: Int = AndroidColor.TRANSPARENT
 
         var isPageLoading by mutableStateOf(true)
         var pageProgress by mutableIntStateOf(0)
@@ -61,7 +64,10 @@ class WebUiWebViewPool {
         if (existing != null) {
             existing.onOpenExternalUrl = onOpenExternalUrl
             existing.onRequestFileChooser = onRequestFileChooser
-            existing.webView.setBackgroundColor(backgroundColorArgb)
+            if (existing.lastBackgroundColorArgb != backgroundColorArgb) {
+                existing.lastBackgroundColorArgb = backgroundColorArgb
+                existing.webView.setBackgroundColor(backgroundColorArgb)
+            }
             return existing
         }
 
@@ -70,6 +76,7 @@ class WebUiWebViewPool {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            setLayerType(View.LAYER_TYPE_NONE, null)
             setBackgroundColor(backgroundColorArgb)
             overScrollMode = WebView.OVER_SCROLL_NEVER
             isFocusable = true
@@ -90,6 +97,10 @@ class WebUiWebViewPool {
                 allowFileAccess = false
                 allowContentAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                // Prevent OEM/HyperOS algorithmic dark-mode inversion from fighting the WebUI theme
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    isAlgorithmicDarkeningAllowed = false
+                }
             }
         }
 
@@ -100,6 +111,7 @@ class WebUiWebViewPool {
         }
 
         val entry = Entry(containerId = containerId, webView = webView).apply {
+            this.lastBackgroundColorArgb = backgroundColorArgb
             this.onOpenExternalUrl = onOpenExternalUrl
             this.onRequestFileChooser = onRequestFileChooser
         }
@@ -109,6 +121,10 @@ class WebUiWebViewPool {
                 view: WebView?,
                 request: WebResourceRequest?,
             ): Boolean {
+                // Never hijack subframe / iframe loads inside the WebUI app
+                if (request?.isForMainFrame == false) {
+                    return false
+                }
                 val url = request?.url?.toString() ?: return false
                 if (WebUiProtocolHelpers.isLocalHubUrl(url, entry.expectedPort)) {
                     return false
@@ -272,6 +288,13 @@ class WebUiWebViewPool {
         entry.hasRenderedFirstPage = false
         val themedUrl = WebUiProtocolHelpers.buildThemedUrl(rawHubUrl, isDark = isDark)
         entry.webView.loadUrl(themedUrl)
+    }
+
+    fun updateBackgroundColor(entry: Entry, backgroundColorArgb: Int) {
+        if (entry.lastBackgroundColorArgb != backgroundColorArgb) {
+            entry.lastBackgroundColorArgb = backgroundColorArgb
+            entry.webView.setBackgroundColor(backgroundColorArgb)
+        }
     }
 
     fun reload(containerId: String, isDark: Boolean) {

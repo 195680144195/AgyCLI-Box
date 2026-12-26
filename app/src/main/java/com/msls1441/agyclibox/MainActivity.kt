@@ -190,6 +190,7 @@ private fun AgyCliBoxRoot(
     var manualOnboardingStep by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var isWebUiFullscreen by rememberSaveable { mutableStateOf(false) }
+    var isWebUiDrawerOpen by rememberSaveable { mutableStateOf(false) }
     var isTerminalFullscreen by rememberSaveable { mutableStateOf(false) }
     var isTerminalDrawerOpen by rememberSaveable { mutableStateOf(false) }
     var isFileBrowserOpen by rememberSaveable { mutableStateOf(false) }
@@ -281,6 +282,7 @@ private fun AgyCliBoxRoot(
         }
         if (effectiveTab != MainTab.GUI) {
             isWebUiFullscreen = false
+            isWebUiDrawerOpen = false
         }
     }
 
@@ -340,7 +342,7 @@ private fun AgyCliBoxRoot(
         activeContainer?.id,
         activeContainer?.name,
         terminalUiState.tabs,
-        webUiState.sessions,
+        webUiState.runningContainerCount,
         statuses,
     ) {
         val settings = loadedSettings ?: return@LaunchedEffect
@@ -395,7 +397,7 @@ private fun AgyCliBoxRoot(
                 !isAgentConfigEditorOpen &&
                 !isCreateContainerOpen &&
                 !isFileBrowserOpen &&
-                !(effectiveTab == MainTab.GUI && isWebUiFullscreen) &&
+                !(effectiveTab == MainTab.GUI && (isWebUiFullscreen || isWebUiDrawerOpen)) &&
                 !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
             // Move task to background instead of finishing MainActivity so active PRoot terminals
             // and keep-alive service stay alive when pressing system Back to return to Home.
@@ -416,7 +418,7 @@ private fun AgyCliBoxRoot(
             val reserveBottomBarPadding = !inAnyTabFullscreen
             val showBottomBar = reserveBottomBarPadding &&
                 !(effectiveTab == MainTab.TERMINAL && (isImeVisible || isTerminalDrawerOpen)) &&
-                !(effectiveTab == MainTab.GUI && isImeVisible)
+                !(effectiveTab == MainTab.GUI && (isImeVisible || isWebUiDrawerOpen))
 
             // Reserve clearance above the floating capsule Liquid Glass bar
             val bottomOverlayPadding = if (reserveBottomBarPadding) {
@@ -435,6 +437,11 @@ private fun AgyCliBoxRoot(
             } else {
                 null
             }
+            // Chromium WebView uses an async DrawWebViewFunctor that cannot be safely double-rendered
+            // into a Compose LayerBackdrop offscreen RenderNode on Android 13+/HyperOS (causes rapid
+            // frame-by-frame flickering). Bypass layerBackdrop on the GUI tab while keeping frosted
+            // glass styling on the bottom bar.
+            val backdropForActiveTab = if (effectiveTab == MainTab.GUI) null else backdrop
 
             val activeUpdateChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
 
@@ -445,8 +452,8 @@ private fun AgyCliBoxRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (backdrop != null && showBottomBar && !hasOverlayOpen) {
-                                Modifier.layerBackdrop(backdrop)
+                            if (backdropForActiveTab != null && showBottomBar && !hasOverlayOpen) {
+                                Modifier.layerBackdrop(backdropForActiveTab)
                             } else {
                                 Modifier
                             },
@@ -506,6 +513,21 @@ private fun AgyCliBoxRoot(
                                             }
                                         }
                                     },
+                                    onOpenFileBrowser = { containerId ->
+                                        fileBrowserInitialContainerId = containerId
+                                        fileBrowserInitialPath = null
+                                        isFileBrowserOpen = true
+                                    },
+                                    onOpenContainerSettings = { containerId ->
+                                        containerSettingsId = containerId
+                                        isContainerSettingsOpen = true
+                                    },
+                                    onOpenAgentConfig = { containerId ->
+                                        agentConfigContainerId = containerId
+                                        agentConfigAgentId = null
+                                        isAgentConfigEditorOpen = true
+                                    },
+                                    onDrawerVisibilityChanged = { isWebUiDrawerOpen = it },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -654,7 +676,7 @@ private fun AgyCliBoxRoot(
                 LiquidGlassBottomBar(
                     selectedTab = effectiveTab,
                     onSelectTab = { selectedTab = it },
-                    backdrop = backdrop,
+                    backdrop = backdropForActiveTab,
                     liquidGlassEnabled = settings.liquidGlassEnabled,
                     visible = showBottomBar && !hasOverlayOpen,
                     modifier = Modifier.align(Alignment.BottomCenter),

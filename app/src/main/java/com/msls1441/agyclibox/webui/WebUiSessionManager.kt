@@ -159,6 +159,12 @@ class WebUiSessionManager(
         startForContainer(containerId, forceRestart = false)
     }
 
+    suspend fun switchToContainerTab(containerId: String) {
+        explicitSelectedContainerId = containerId
+        containerRepository.setActiveContainer(containerId)
+        syncSelectedContainerMetadata(containerId)
+    }
+
     suspend fun restartActiveContainer() {
         val targetId = _uiState.value.activeContainerId
             ?: containerRepository.getActiveContainerSnapshot()?.id
@@ -367,11 +373,11 @@ class WebUiSessionManager(
                                 collectedLogs.removeAt(0)
                             }
                         }
-                        val logSnapshot = collectedLogs.toList()
                         val discoveredUrl = WebUiProtocolHelpers.extractHubUrl(rawLine)
                         if (discoveredUrl != null) {
                             val resolvedPort = WebUiProtocolHelpers.extractPortFromUrl(discoveredUrl) ?: port
                             managed.timeoutJob?.cancel()
+                            val logSnapshot = collectedLogs.toList()
                             updateContainerSession(container.id) { state ->
                                 if (state.revision != revision) state
                                 else state.copy(
@@ -385,23 +391,26 @@ class WebUiSessionManager(
                                 )
                             }
                         } else if (cleanLine.isNotBlank()) {
-                            val progressHint = when {
-                                cleanLine.contains("Antigravity server is running", ignoreCase = true) ->
-                                    "Antigravity 服务已就绪，正在获取 WebUI 访问令牌..."
-                                cleanLine.contains("Starting", ignoreCase = true) ->
-                                    "正在启动本地 Antigravity 服务..."
-                                else -> null
-                            }
-                            updateContainerSession(container.id) { state ->
-                                if (state.revision != revision) state
-                                else state.copy(
-                                    statusMessage = if (state.phase == WebUiPhase.STARTING && progressHint != null) {
-                                        progressHint
-                                    } else {
-                                        state.statusMessage
-                                    },
-                                    recentLogs = logSnapshot,
-                                )
+                            // Only emit live log state updates while STARTING; once RUNNING, keep
+                            // logs buffered locally so background HTTP/WS output never causes
+                            // continuous Compose recompositions or WebView flicker.
+                            val currentPhase = _uiState.value.sessions[container.id]?.phase
+                            if (currentPhase == WebUiPhase.STARTING) {
+                                val logSnapshot = collectedLogs.toList()
+                                val progressHint = when {
+                                    cleanLine.contains("Antigravity server is running", ignoreCase = true) ->
+                                        "Antigravity 服务已就绪，正在获取 WebUI 访问令牌..."
+                                    cleanLine.contains("Starting", ignoreCase = true) ->
+                                        "正在启动本地 Antigravity 服务..."
+                                    else -> null
+                                }
+                                updateContainerSession(container.id) { state ->
+                                    if (state.revision != revision || state.phase != WebUiPhase.STARTING) state
+                                    else state.copy(
+                                        statusMessage = progressHint ?: state.statusMessage,
+                                        recentLogs = logSnapshot,
+                                    )
+                                }
                             }
                         }
                     }
@@ -459,6 +468,18 @@ class WebUiSessionManager(
 
     suspend fun stopContainerWebUi(containerId: String) {
         stopContainerWebUiInternal(containerId, updateToIdle = true)
+        // If user closed the currently displayed tab and another container's WebUI is running,
+        // seamlessly switch focus to that running session (mirroring Terminal tab close behavior).
+        if (_uiState.value.activeContainerId == containerId) {
+            val fallbackRunning = _uiState.value.sessions.values.firstOrNull {
+                it.containerId != containerId &&
+                    (it.phase == WebUiPhase.RUNNING || it.phase == WebUiPhase.STARTING)
+            }
+            if (fallbackRunning != null) {
+                explicitSelectedContainerId = fallbackRunning.containerId
+                syncSelectedContainerMetadata(fallbackRunning.containerId)
+            }
+        }
     }
 
     private suspend fun stopContainerWebUiInternal(
