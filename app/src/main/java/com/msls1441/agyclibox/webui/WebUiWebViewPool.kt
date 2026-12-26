@@ -8,8 +8,10 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Message
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -46,6 +48,7 @@ class WebUiWebViewPool {
         var hasRenderedFirstPage by mutableStateOf(false)
         var canGoBack by mutableStateOf(false)
         var pageErrorMessage by mutableStateOf<String?>(null)
+        var consoleLogs by mutableStateOf<List<String>>(emptyList())
 
         var onOpenExternalUrl: ((String) -> Unit)? = null
         var onRequestFileChooser: ((Intent, ValueCallback<Array<Uri>>) -> Unit)? = null
@@ -98,6 +101,7 @@ class WebUiWebViewPool {
                 builtInZoomControls = false
                 displayZoomControls = false
                 setSupportZoom(false)
+                textZoom = 100
                 mediaPlaybackRequiresUserGesture = false
                 javaScriptCanOpenWindowsAutomatically = true
                 setSupportMultipleWindows(true)
@@ -159,10 +163,16 @@ class WebUiWebViewPool {
                 entry.isPageLoading = true
                 entry.pageErrorMessage = null
                 entry.canGoBack = view?.canGoBack() == true
+                if (WebUiProtocolHelpers.isLocalHubUrl(url, entry.expectedPort)) {
+                    view?.evaluateJavascript(ANDROID_WEBVIEW_AUDIO_SHIM_JS, null)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 entry.canGoBack = view?.canGoBack() == true
+                if (WebUiProtocolHelpers.isLocalHubUrl(url, entry.expectedPort)) {
+                    view?.evaluateJavascript(ANDROID_WEBVIEW_AUDIO_SHIM_JS, null)
+                }
                 if (!entry.pendingRetry && entry.pageErrorMessage == null) {
                     entry.retryCount = 0
                     entry.pageProgress = 100
@@ -211,6 +221,29 @@ class WebUiWebViewPool {
                     entry.isPageLoading = false
                     entry.hasRenderedFirstPage = true
                 }
+            }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                    val level = consoleMessage.messageLevel()
+                    val msg = consoleMessage.message().orEmpty()
+                    val isAudioOrVoice = msg.contains("audio", ignoreCase = true) ||
+                        msg.contains("mic", ignoreCase = true) ||
+                        msg.contains("voice", ignoreCase = true) ||
+                        msg.contains("dictat", ignoreCase = true) ||
+                        msg.contains("worklet", ignoreCase = true) ||
+                        msg.contains("permission", ignoreCase = true)
+                    if (level == ConsoleMessage.MessageLevel.ERROR ||
+                        level == ConsoleMessage.MessageLevel.WARNING ||
+                        isAudioOrVoice
+                    ) {
+                        val line = "[${level.name}] $msg"
+                        Log.d(LOG_TAG, line)
+                        val updated = (entry.consoleLogs + line).takeLast(MAX_CONSOLE_LOGS)
+                        entry.consoleLogs = updated
+                    }
+                }
+                return super.onConsoleMessage(consoleMessage)
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
@@ -359,7 +392,99 @@ class WebUiWebViewPool {
     }
 
     companion object {
+        private const val LOG_TAG = "AgyWebUI"
         private const val MAX_INITIAL_LOAD_RETRIES = 4
         private const val RETRY_DELAY_MS = 700L
+        private const val MAX_CONSOLE_LOGS = 80
+
+        /**
+         * Android Chromium WebView compatibility shim for Antigravity WebUI microphone capture:
+         * 1. Strips `sinkId: { type: "none" }` when constructing `AudioContext`, because Android
+         *    WebView's silent-sink AudioContext can hang indefinitely in `AudioContext.resume()`
+         *    or stall `AudioWorklet` callbacks (leaving the mic button stuck spinning).
+         * 2. Guards `AudioContext.prototype.resume()` and `AudioWorklet.prototype.addModule()`
+         *    with bounded timeouts so AudioWorklet cleanly falls back to `ScriptProcessorNode`
+         *    if a device WebView blocks or stalls worklet loading.
+         * 3. Simplifies `getUserMedia` `deviceId: { exact: "default" }` / `voiceIsolation`
+         *    failures on Android WebViews by falling back cleanly to `{ audio: true }`.
+         */
+        internal val ANDROID_WEBVIEW_AUDIO_SHIM_JS: String = """
+            (() => {
+              if (window.__agycliAudioShimInstalled) return;
+              window.__agycliAudioShimInstalled = true;
+
+              const OrigAC = window.AudioContext || window.webkitAudioContext;
+              if (typeof OrigAC === 'function') {
+                const origResume = OrigAC.prototype.resume;
+                if (typeof origResume === 'function') {
+                  OrigAC.prototype.resume = function() {
+                    if (this.state === 'running') return Promise.resolve();
+                    return Promise.race([
+                      origResume.call(this),
+                      new Promise((resolve) => setTimeout(resolve, 2500))
+                    ]);
+                  };
+                }
+
+                if (typeof AudioWorklet !== 'undefined' && AudioWorklet.prototype && typeof AudioWorklet.prototype.addModule === 'function') {
+                  const origAddModule = AudioWorklet.prototype.addModule;
+                  AudioWorklet.prototype.addModule = function(...args) {
+                    return Promise.race([
+                      origAddModule.apply(this, args),
+                      new Promise((_, reject) => setTimeout(() => reject(new Error('AudioWorklet.addModule timed out on Android WebView')), 3500))
+                    ]);
+                  };
+                }
+
+                function PatchedAudioContext(options) {
+                  if (options && typeof options === 'object' && 'sinkId' in options) {
+                    const cleaned = Object.assign({}, options);
+                    delete cleaned.sinkId;
+                    try {
+                      return new OrigAC(cleaned);
+                    } catch (e) {
+                      return new OrigAC();
+                    }
+                  }
+                  try {
+                    return options !== undefined ? new OrigAC(options) : new OrigAC();
+                  } catch (e) {
+                    return new OrigAC();
+                  }
+                }
+                PatchedAudioContext.prototype = OrigAC.prototype;
+                try { Object.setPrototypeOf(PatchedAudioContext, OrigAC); } catch (e) {}
+                window.AudioContext = PatchedAudioContext;
+                if (window.webkitAudioContext) {
+                  window.webkitAudioContext = PatchedAudioContext;
+                }
+              }
+
+              if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+                const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+                navigator.mediaDevices.getUserMedia = async function(constraints) {
+                  if (constraints && typeof constraints === 'object' && constraints.audio && typeof constraints.audio === 'object') {
+                    const sanitized = Object.assign({}, constraints.audio);
+                    if (sanitized.deviceId && typeof sanitized.deviceId === 'object' && sanitized.deviceId.exact === 'default') {
+                      delete sanitized.deviceId;
+                    }
+                    if ('voiceIsolation' in sanitized) {
+                      delete sanitized.voiceIsolation;
+                    }
+                    try {
+                      return await origGetUserMedia(Object.assign({}, constraints, { audio: sanitized }));
+                    } catch (err) {
+                      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+                        throw err;
+                      }
+                      console.warn('[AgyWebUI] Retrying getUserMedia with basic { audio: true } after:', err && err.name, err && err.message);
+                      return await origGetUserMedia({ audio: true });
+                    }
+                  }
+                  return await origGetUserMedia(constraints);
+                };
+              }
+            })();
+        """.trimIndent()
     }
 }

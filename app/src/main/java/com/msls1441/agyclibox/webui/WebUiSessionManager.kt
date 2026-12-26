@@ -44,6 +44,7 @@ class WebUiSessionManager(
     private val containerRepository: ContainerRepository,
     private val settingsRepository: SettingsRepository,
     private val containerManager: ContainerManager,
+    private val onRequestOpenUrl: ((String) -> Unit)? = null,
 ) {
 
     private class ManagedWebUiProcess(
@@ -516,6 +517,11 @@ class WebUiSessionManager(
     }
 
     fun openUrlInExternalBrowser(url: String) {
+        val interceptor = onRequestOpenUrl
+        if (interceptor != null) {
+            interceptor.invoke(url)
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

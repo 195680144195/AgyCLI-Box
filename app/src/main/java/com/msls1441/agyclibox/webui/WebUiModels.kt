@@ -167,4 +167,27 @@ object WebUiProtocolHelpers {
             "exec agy --hub --hub-port $port",
         )
     }
+
+    /**
+     * Computes how many pixels to translate the fixed-size WebView upward when the soft
+     * keyboard occludes [occludedBottomPx] pixels at the bottom, without ever resizing
+     * the WebView viewport or triggering CSS/zoom reflow.
+     *
+     * - When [focusedBottomPx] is known (`>= 0`), pans only by the exact amount needed to keep
+     *   the focused input (plus [comfortMarginPx]) cleanly above the keyboard.
+     * - When [focusedBottomPx] is unknown (`null` or `< 0`), pans by [occludedBottomPx] so the
+     *   bottom chat composer stays visible above the keyboard.
+     */
+    fun computeWebUiImePanPx(
+        focusedBottomPx: Int?,
+        viewportHeightPx: Int,
+        occludedBottomPx: Int,
+        comfortMarginPx: Int = 24,
+    ): Int {
+        if (occludedBottomPx <= 0 || viewportHeightPx <= 0) return 0
+        if (focusedBottomPx == null || focusedBottomPx < 0) return occludedBottomPx
+        val visibleHeightPx = (viewportHeightPx - occludedBottomPx).coerceAtLeast(0)
+        val needed = focusedBottomPx + comfortMarginPx.coerceAtLeast(0) - visibleHeightPx
+        return needed.coerceIn(0, occludedBottomPx)
+    }
 }

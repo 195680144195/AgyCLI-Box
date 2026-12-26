@@ -98,4 +98,18 @@ class WebUiProtocolHelpersTest {
         assertTrue(StartupTab.GUI in StartupTab.entries)
         assertEquals("GUI 页面", StartupTab.GUI.displayName)
     }
+
+    @Test
+    fun computeWebUiImePanPx_pansOnlyWhenFocusedInputIsOccluded() {
+        assertEquals(0, WebUiProtocolHelpers.computeWebUiImePanPx(1800, 2000, 0))
+        // Focused input near top: no pan needed
+        assertEquals(0, WebUiProtocolHelpers.computeWebUiImePanPx(400, 2000, 600, comfortMarginPx = 24))
+        // Focused input at bottom composer: pan full occluded height
+        assertEquals(600, WebUiProtocolHelpers.computeWebUiImePanPx(1980, 2000, 600, comfortMarginPx = 24))
+        // Focused input partially covered: exact deficit
+        assertEquals(124, WebUiProtocolHelpers.computeWebUiImePanPx(1500, 2000, 600, comfortMarginPx = 24))
+        // Unknown focus: safely pan full occluded height to reveal bottom composer
+        assertEquals(600, WebUiProtocolHelpers.computeWebUiImePanPx(null, 2000, 600))
+        assertEquals(600, WebUiProtocolHelpers.computeWebUiImePanPx(-1, 2000, 600))
+    }
 }

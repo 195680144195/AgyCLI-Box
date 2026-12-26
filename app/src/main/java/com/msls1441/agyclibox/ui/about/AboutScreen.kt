@@ -72,11 +72,16 @@ fun AboutScreen(
     currentChannel: UpdateChannel = UpdateChannel.STABLE,
     isCheckingUpdate: Boolean = false,
     onCheckUpdate: () -> Unit = {},
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     BackHandler(enabled = true) { onBack() }
 
     val context = LocalContext.current
     fun openUrl(url: String) {
+        if (onOpenUrl != null) {
+            onOpenUrl(url)
+            return
+        }
         runCatching {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

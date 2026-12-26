@@ -64,6 +64,8 @@ import com.msls1441.agyclibox.service.ContainerKeepAliveService
 import com.msls1441.agyclibox.terminal.TerminalSessionManager
 import com.msls1441.agyclibox.terminal.TerminalTabScreen
 import com.msls1441.agyclibox.ui.about.AboutScreen
+import com.msls1441.agyclibox.ui.components.BrowserUrlActionSheet
+import com.msls1441.agyclibox.ui.components.BrowserUrlPromptQueue
 import com.msls1441.agyclibox.ui.components.LiquidGlassBottomBar
 import com.msls1441.agyclibox.ui.components.MainTab
 import com.msls1441.agyclibox.ui.components.UpdateAvailableDialog
@@ -114,17 +116,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepository = settingsRepository,
         processRunner = sharedProcessRunner,
     )
+    val browserUrlPrompts = BrowserUrlPromptQueue()
+
     val terminalSessionManager = TerminalSessionManager(
         context = app,
         containerRepository = containerRepository,
         settingsRepository = settingsRepository,
         containerManager = containerManager,
+        onRequestOpenUrl = { url -> browserUrlPrompts.enqueue(url) },
     )
     val webUiSessionManager = WebUiSessionManager(
         context = app,
         containerRepository = containerRepository,
         settingsRepository = settingsRepository,
         containerManager = containerManager,
+        onRequestOpenUrl = { url -> browserUrlPrompts.enqueue(url) },
     )
 
     fun deleteContainerSafely(containerId: String) {
@@ -180,6 +186,8 @@ private fun AgyCliBoxRoot(
     val terminalUiState by viewModel.terminalSessionManager.uiState
         .collectAsStateWithLifecycle()
     val webUiState by viewModel.webUiSessionManager.uiState
+        .collectAsStateWithLifecycle()
+    val pendingBrowserUrl by viewModel.browserUrlPrompts.currentUrl
         .collectAsStateWithLifecycle()
 
     val webUiViewPool = remember { WebUiWebViewPool() }
@@ -397,6 +405,7 @@ private fun AgyCliBoxRoot(
                 !isAgentConfigEditorOpen &&
                 !isCreateContainerOpen &&
                 !isFileBrowserOpen &&
+                pendingBrowserUrl == null &&
                 !(effectiveTab == MainTab.GUI && (isWebUiFullscreen || isWebUiDrawerOpen)) &&
                 !(effectiveTab == MainTab.TERMINAL && (isTerminalFullscreen || isTerminalDrawerOpen))
             // Move task to background instead of finishing MainActivity so active PRoot terminals
@@ -840,6 +849,7 @@ private fun AgyCliBoxRoot(
                         currentChannel = activeUpdateChannel,
                         isCheckingUpdate = isCheckingUpdate,
                         onCheckUpdate = { triggerUpdateCheck(manual = true) },
+                        onOpenUrl = { url -> viewModel.browserUrlPrompts.enqueue(url) },
                         onBack = { showAboutScreen = false },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -885,6 +895,13 @@ private fun AgyCliBoxRoot(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+
+                // Global bottom-up sheet before jumping to an external browser (Copy / Open)
+                BrowserUrlActionSheet(
+                    url = pendingBrowserUrl,
+                    onDismiss = { viewModel.browserUrlPrompts.dismissCurrent() },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             pendingUpdateDialog?.let { update ->
@@ -897,6 +914,7 @@ private fun AgyCliBoxRoot(
                         }
                         Toast.makeText(context, "已忽略版本 $ignoredTag", Toast.LENGTH_SHORT).show()
                     },
+                    onOpenUrl = { url -> viewModel.browserUrlPrompts.enqueue(url) },
                 )
             }
         }

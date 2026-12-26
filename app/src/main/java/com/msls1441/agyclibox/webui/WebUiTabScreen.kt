@@ -2,10 +2,16 @@ package com.msls1441.agyclibox.webui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Insets
 import android.net.Uri
+import android.os.Build
 import android.view.ViewGroup
+import android.view.WindowInsets as AndroidWindowInsets
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -14,7 +20,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -35,8 +42,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -54,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -68,15 +77,18 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
@@ -151,7 +163,10 @@ fun WebUiTabScreen(
 
     var showDrawer by remember { mutableStateOf(false) }
     var showContainerPicker by remember { mutableStateOf(false) }
+    var showDebugLogsDialog by remember { mutableStateOf(false) }
     var showLogsExpanded by remember { mutableStateOf(false) }
+    var webViewportHeightPx by remember { mutableIntStateOf(0) }
+    var focusedInputBottomPx by remember { mutableStateOf<Int?>(null) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pendingMicPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     var hasMicPermission by remember {
@@ -246,10 +261,10 @@ fun WebUiTabScreen(
                         callback.onReceiveValue(null)
                     }
                 },
-                onRequestWebPermission = { request, expectedPort ->
+                onRequestWebPermission = { request, _ ->
                     val originUrl = request.origin?.toString()
                     val wantsAudio = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
-                    if (!wantsAudio || !WebUiProtocolHelpers.isLocalHubUrl(originUrl, expectedPort)) {
+                    if (!wantsAudio || !WebUiProtocolHelpers.isLocalHubUrl(originUrl, expectedPort = null)) {
                         runCatching { request.deny() }
                     } else {
                         val grantedNow = ContextCompat.checkSelfPermission(
@@ -321,8 +336,38 @@ fun WebUiTabScreen(
         }
     }
 
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val effectiveBottomPadding = if (isFullscreen || isImeVisible) 0.dp else bottomOverlayPadding
+    // Fixed viewport sizing (mirrors TerminalTabScreen): NEVER resize the WebView when the
+    // soft keyboard opens or the floating bottom bar hides. Instead, pan upward cleanly only
+    // as needed so the focused input stays above the keyboard without triggering CSS zoom/reflow.
+    val stableBottomPadding = if (isFullscreen) 0.dp else bottomOverlayPadding
+    val stableBottomPaddingPx = with(density) { stableBottomPadding.roundToPx() }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val occludedBottomPx = (imeBottomPx - stableBottomPaddingPx).coerceAtLeast(0)
+    val comfortMarginPx = with(density) { 18.dp.roundToPx() }
+
+    LaunchedEffect(webEntry, occludedBottomPx > 0) {
+        if (occludedBottomPx <= 0) {
+            focusedInputBottomPx = null
+            return@LaunchedEffect
+        }
+        val wv = webEntry?.webView ?: return@LaunchedEffect
+        wv.evaluateJavascript(ACTIVE_INPUT_BOTTOM_JS) { raw ->
+            val parsed = raw?.trim()?.trim('"')?.toIntOrNull()
+            focusedInputBottomPx = parsed?.takeIf { it >= 0 }
+        }
+    }
+
+    val targetWebUiPanPx = WebUiProtocolHelpers.computeWebUiImePanPx(
+        focusedBottomPx = focusedInputBottomPx,
+        viewportHeightPx = webViewportHeightPx,
+        occludedBottomPx = occludedBottomPx,
+        comfortMarginPx = comfortMarginPx,
+    )
+    val animatedWebUiPanPx by animateIntAsState(
+        targetValue = targetWebUiPanPx,
+        animationSpec = tween(durationMillis = 120),
+        label = "webUiFixedViewportImePan",
+    )
 
     Box(
         modifier = modifier
@@ -332,8 +377,7 @@ fun WebUiTabScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = effectiveBottomPadding)
-                .imePadding(),
+                .padding(bottom = stableBottomPadding),
         ) {
             if (!isFullscreen) {
                 WebUiSessionTabStrip(
@@ -359,7 +403,11 @@ fun WebUiTabScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(MiuixTheme.colorScheme.surface),
+                    .clipToBounds()
+                    .background(MiuixTheme.colorScheme.surface)
+                    .onSizeChanged { size ->
+                        webViewportHeightPx = size.height
+                    },
             ) {
                 when {
                     activeSession != null &&
@@ -427,7 +475,9 @@ fun WebUiTabScreen(
                         WebUiWebViewHost(
                             entry = webEntry,
                             hostBackgroundArgb = surfaceArgb,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset { IntOffset(0, -animatedWebUiPanPx) },
                         )
 
                         // Overlay linear progress bar so it NEVER resizes the WebView viewport
@@ -539,6 +589,10 @@ fun WebUiTabScreen(
                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
+            onOpenDebugLogs = {
+                showDrawer = false
+                showDebugLogsDialog = true
+            },
             onDismiss = { showDrawer = false },
             onOpenNew = {
                 showDrawer = false
@@ -621,6 +675,59 @@ fun WebUiTabScreen(
         )
     }
 
+    if (showDebugLogsDialog) {
+        val combinedLogs = buildList {
+            val serverLogs = activeSession?.recentLogs.orEmpty()
+            if (serverLogs.isNotEmpty()) {
+                add("--- agy --hub 服务日志 ---")
+                addAll(serverLogs)
+            }
+            val jsLogs = webEntry?.consoleLogs.orEmpty()
+            if (jsLogs.isNotEmpty()) {
+                add("--- WebView 控制台 / 音频日志 ---")
+                addAll(jsLogs)
+            }
+        }
+        WindowDialog(
+            show = true,
+            title = "WebUI 调试日志 · $activeContainerName",
+            summary = if (combinedLogs.isEmpty()) "暂无错误或音频调试输出" else "可用于排查麦克风、网络或服务异常",
+            onDismissRequest = { showDebugLogsDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (combinedLogs.isNotEmpty()) {
+                    WebUiLogBox(logs = combinedLogs)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(
+                                ClipData.newPlainText("AgyWebUI Logs", combinedLogs.joinToString("\n")),
+                            )
+                            Toast.makeText(context, "已复制调试日志", Toast.LENGTH_SHORT).show()
+                        },
+                        enabled = combinedLogs.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(text = "复制日志", style = MiuixTheme.textStyles.button)
+                    }
+                    Button(
+                        onClick = { showDebugLogsDialog = false },
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(text = "关闭", style = MiuixTheme.textStyles.button)
+                    }
+                }
+            }
+        }
+    }
+
     if (showContainerPicker) {
         WebUiContainerPickerDialog(
             containers = containers,
@@ -660,7 +767,7 @@ private fun WebUiWebViewHost(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            FrameLayout(ctx).apply {
+            ImeBlockingFrameLayout(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -675,6 +782,35 @@ private fun WebUiWebViewHost(
         },
     )
 }
+
+/**
+ * Strips Android IME [AndroidWindowInsets] before dispatching to the child Chromium WebView
+ * so `interactive-widget=resizes-content` never resizes or zooms the WebUI layout viewport
+ * when the soft keyboard toggles; Compose pans the fixed-size viewport smoothly instead.
+ */
+private class ImeBlockingFrameLayout(context: Context) : FrameLayout(context) {
+    override fun dispatchApplyWindowInsets(insets: AndroidWindowInsets): AndroidWindowInsets {
+        val stripped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AndroidWindowInsets.Builder(insets)
+                .setInsets(AndroidWindowInsets.Type.ime(), Insets.NONE)
+                .setVisible(AndroidWindowInsets.Type.ime(), false)
+                .build()
+        } else {
+            insets
+        }
+        return super.dispatchApplyWindowInsets(stripped)
+    }
+}
+
+private const val ACTIVE_INPUT_BOTTOM_JS: String = """
+(() => {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return -1;
+  const r = el.getBoundingClientRect();
+  if (!r || (r.width === 0 && r.height === 0)) return -1;
+  return Math.round(r.bottom * (window.devicePixelRatio || 1));
+})()
+"""
 
 private fun attachWebView(host: FrameLayout, entry: WebUiWebViewPool.Entry) {
     val wv = entry.webView
@@ -829,6 +965,7 @@ private fun WebUiSidebarDrawer(
     canOpenNew: Boolean,
     hasMicPermission: Boolean,
     onRequestMicPermission: () -> Unit,
+    onOpenDebugLogs: () -> Unit,
     onDismiss: () -> Unit,
     onOpenNew: () -> Unit,
     onSelectSession: (String) -> Unit,
@@ -1108,6 +1245,14 @@ private fun WebUiSidebarDrawer(
                                 subtitle = if (hasMicPermission) "WebUI 语音输入已就绪" else "点击授予录音权限以启用 WebUI 麦克风",
                                 enabled = true,
                                 onClick = onRequestMicPermission,
+                            )
+                        }
+                        item {
+                            WebUiDrawerActionRow(
+                                title = "查看 WebUI 调试日志",
+                                subtitle = "查看服务输出与 WebView 麦克风/控制台日志",
+                                enabled = true,
+                                onClick = onOpenDebugLogs,
                             )
                         }
                         item {

@@ -40,6 +40,7 @@ fun UpdateAvailableDialog(
     update: UpdateCheckOutcome.UpdateAvailable,
     onDismiss: () -> Unit,
     onIgnoreVersion: ((String) -> Unit)? = null,
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val release = update.release
@@ -51,6 +52,10 @@ fun UpdateAvailableDialog(
     }
 
     fun openExternalUrl(url: String) {
+        if (onOpenUrl != null) {
+            onOpenUrl(url)
+            return
+        }
         runCatching {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
