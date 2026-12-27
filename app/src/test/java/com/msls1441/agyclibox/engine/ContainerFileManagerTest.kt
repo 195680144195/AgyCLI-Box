@@ -269,17 +269,17 @@ class ContainerFileManagerTest {
         ).getOrThrow()
         assertTrue(File(rootfs, "root/run.sh").canExecute())
 
-        // Write a 3-byte Chinese character repeatedly and read with a 10-byte cap (splits 4th char)
+        // 400 x 3-byte UTF-8 chars = 1200 bytes; 1024-byte cap (1024 % 3 == 1) splits the 342nd char.
         val utf8File = File(rootfs, "root/cn.txt")
-        utf8File.writeText("你好世界测试", Charsets.UTF_8)
+        utf8File.writeText("你".repeat(400), Charsets.UTF_8)
         val truncated = ContainerFileManager.readTextForEdit(
             filesDir = filesDir,
             container = container,
             guestPath = "/root/cn.txt",
-            maxBytes = 10,
+            maxBytes = 1024,
         ).getOrThrow()
         assertTrue(truncated.truncated)
-        assertEquals("你好世", truncated.content)
+        assertEquals("你".repeat(341), truncated.content)
         assertFalse(truncated.content.contains('\uFFFD'))
     }
 }
