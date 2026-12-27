@@ -18,10 +18,10 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Desktop
 import top.yukonga.miuix.kmp.icon.symbol.Keyboard
 import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.SmallWindow
 import top.yukonga.miuix.kmp.symbol.toImageVector
 
 enum class MainTab(val label: String) {
@@ -154,7 +154,7 @@ fun LiquidGlassBottomBar(
     val navItems = remember {
         listOf(
             GlassNavigationItem(
-                icon = MiuixIcons.Symbol.Desktop.toImageVector(),
+                icon = MiuixIcons.Symbol.SmallWindow.toImageVector(),
                 label = MainTab.GUI.label,
                 contentDescription = MainTab.GUI.label,
             ),

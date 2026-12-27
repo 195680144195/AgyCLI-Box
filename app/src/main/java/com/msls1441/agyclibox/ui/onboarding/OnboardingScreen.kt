@@ -62,7 +62,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -314,7 +313,6 @@ private fun WelcomeStep(
                     )
                 },
             )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             BasicComponent(
                 title = "多共享目录双向互通",
                 summary = "默认映射 /storage/emulated/0/Download/agycli 到容器 /root/agycli，支持自定义多个目录挂载。",
@@ -327,7 +325,6 @@ private fun WelcomeStep(
                     )
                 },
             )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             BasicComponent(
                 title = "国内镜像加速与离线兜底",
                 summary = "支持清华 TUNA、中科大、阿里云、华为云双向 APT 同步，网络受限时可导入离线组件包。",
@@ -407,7 +404,6 @@ private fun StoragePermissionStep(
                 title = "宿主机路径",
                 summary = "/storage/emulated/0/Download/agycli",
             )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             BasicComponent(
                 title = "容器内路径",
                 summary = "/root/agycli",
@@ -467,7 +463,6 @@ private fun KeepAlivePermissionStep(
                     }
                 },
             )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             ArrowPreference(
                 title = "忽略电池优化 (白名单)",
                 summary = "允许 PRoot 与终端会话在熄屏或切后台后继续运行",
@@ -493,7 +488,6 @@ private fun KeepAlivePermissionStep(
                 summary = "跳转系统自启动管理页，允许 AgyCLI Box 后台拉起守护进程",
                 onClick = { PermissionHelpers.openMiuiAutoStartSettings(context) },
             )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             ArrowPreference(
                 title = "省电策略设为「无限制」",
                 summary = "打开系统应用省电配置，避免切后台数分钟后被冻结",
@@ -754,7 +748,6 @@ private fun InitialContainerSetupStep(
                         )
                     }
                 }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     checked = logsExpanded,
                     onCheckedChange = { logsExpanded = it },
@@ -762,7 +755,6 @@ private fun InitialContainerSetupStep(
                     summary = "共 ${setupLogs.size} 行输出",
                 )
                 if (logsExpanded) {
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     Text(
                         text = setupLogs.joinToString("\n").ifBlank { "等待日志输出..." },
                         style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),

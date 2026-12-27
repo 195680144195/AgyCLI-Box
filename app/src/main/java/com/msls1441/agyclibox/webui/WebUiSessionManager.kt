@@ -12,6 +12,7 @@ import com.msls1441.agyclibox.engine.ProotCommandBuilder
 import com.msls1441.agyclibox.terminal.TerminalSessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -62,7 +63,7 @@ class WebUiSessionManager(
     val uiState: StateFlow<WebUiUiState> = _uiState.asStateFlow()
 
     private val managedProcesses = ConcurrentHashMap<String, ManagedWebUiProcess>()
-    private val startingContainers = ConcurrentHashMap.newKeySet<String>()
+    private val startJobs = ConcurrentHashMap<String, Job>()
     private val revisionCounter = AtomicLong(0L)
     private val recentAutoOpenedUrls = ConcurrentHashMap<String, Long>()
     private var explicitSelectedContainerId: String? = null
@@ -134,8 +135,10 @@ class WebUiSessionManager(
             ?: containerRepository.ensureDefaultContainer().id
         val existing = _uiState.value.sessions[targetId]
         val existingProc = managedProcesses[targetId]
+        val activeStart = startJobs[targetId]
         if (existing != null &&
             (existing.userStopped ||
+                activeStart?.isActive == true ||
                 ((existing.phase == WebUiPhase.RUNNING || existing.phase == WebUiPhase.STARTING) &&
                     existingProc?.process?.isAlive == true))
         ) {
@@ -151,9 +154,11 @@ class WebUiSessionManager(
         syncSelectedContainerMetadata(containerId)
         val existing = _uiState.value.sessions[containerId]
         val existingProc = managedProcesses[containerId]
-        if (existing != null &&
-            (existing.phase == WebUiPhase.RUNNING || existing.phase == WebUiPhase.STARTING) &&
-            existingProc?.process?.isAlive == true
+        val activeStart = startJobs[containerId]
+        if (activeStart?.isActive == true ||
+            (existing != null &&
+                (existing.phase == WebUiPhase.RUNNING || existing.phase == WebUiPhase.STARTING) &&
+                existingProc?.process?.isAlive == true)
         ) {
             return
         }
@@ -184,7 +189,8 @@ class WebUiSessionManager(
         if (!forceRestart) {
             val currentProc = managedProcesses[container.id]
             val currentState = _uiState.value.sessions[container.id]
-            if (container.id in startingContainers ||
+            val activeStart = startJobs[container.id]
+            if (activeStart?.isActive == true ||
                 (currentProc?.process?.isAlive == true &&
                     (currentState?.phase == WebUiPhase.STARTING || currentState?.phase == WebUiPhase.RUNNING))
             ) {
@@ -192,16 +198,34 @@ class WebUiSessionManager(
                 return
             }
         } else {
-            stopContainerWebUiInternal(container.id, updateToIdle = false)
+            stopContainerWebUiInternal(container.id, updateToIdle = false, cancelStartJob = true)
         }
 
-        if (!startingContainers.add(container.id) && !forceRestart) {
-            return
+        // Launch detached on sessionManager.scope so Composable LaunchedEffect key changes
+        // (e.g. activeContainerId null->id, containers.size update, or switching tabs) NEVER
+        // cancel an in-flight PRoot `agy --hub` startup and leave GUI stuck in STARTING.
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                startForContainerBody(container)
+            } finally {
+                startJobs.remove(container.id, job)
+            }
         }
-        try {
-            startForContainerBody(container)
-        } finally {
-            startingContainers.remove(container.id)
+        if (forceRestart) {
+            startJobs.put(container.id, job)?.cancel()
+            job.start()
+        } else {
+            val prev = startJobs.putIfAbsent(container.id, job)
+            if (prev != null && prev.isActive) {
+                job.cancel()
+                syncSelectedContainerMetadata(container.id)
+                return
+            }
+            if (prev != null) {
+                startJobs[container.id] = job
+            }
+            job.start()
         }
     }
 
@@ -249,8 +273,8 @@ class WebUiSessionManager(
             return
         }
 
-        // Stop any stale process handle before launching a new one
-        stopContainerWebUiInternal(container.id, updateToIdle = false)
+        // Stop any stale process handle before launching a new one (do not cancel our own start job!)
+        stopContainerWebUiInternal(container.id, updateToIdle = false, cancelStartJob = false)
 
         updateContainerSession(container.id) {
             WebUiContainerSessionState(
@@ -494,7 +518,11 @@ class WebUiSessionManager(
         containerId: String,
         updateToIdle: Boolean,
         asyncProcessCleanup: Boolean = false,
+        cancelStartJob: Boolean = true,
     ) {
+        if (cancelStartJob) {
+            startJobs.remove(containerId)?.cancel()
+        }
         val managed = managedProcesses.remove(containerId)
         if (managed != null) {
             managed.intentionallyStopped.set(true)
@@ -553,6 +581,8 @@ class WebUiSessionManager(
     }
 
     fun shutdownAll() {
+        startJobs.values.forEach { it.cancel() }
+        startJobs.clear()
         val snapshot = managedProcesses.values.toList()
         managedProcesses.clear()
         snapshot.forEach { managed ->

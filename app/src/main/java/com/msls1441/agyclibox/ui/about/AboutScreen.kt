@@ -40,7 +40,6 @@ import com.msls1441.agyclibox.model.UpdateChannel
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -190,22 +189,18 @@ fun AboutScreen(
                             title = "设备型号",
                             summary = deviceInfo.model,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(
                             title = "Android 版本",
                             summary = deviceInfo.androidVersion,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(
                             title = "OS 版本",
                             summary = deviceInfo.osVersion,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(
                             title = "内核版本",
                             summary = deviceInfo.kernelVersion,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(
                             title = "CPU 架构",
                             summary = deviceInfo.cpuAbi,
@@ -221,13 +216,11 @@ fun AboutScreen(
                             summary = AppUpdateChecker.GITHUB_REPO_URL,
                             onClick = { openUrl(AppUpdateChecker.GITHUB_REPO_URL) },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "版本发布页 (Releases)",
                             summary = "查看正式版与测试版历史更新记录",
                             onClick = { openUrl(AppUpdateChecker.GITHUB_RELEASES_URL) },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
                             summary = "当前更新通道：${currentChannel.displayName} · 当前版本 v${BuildConfig.VERSION_NAME}",
@@ -244,17 +237,14 @@ fun AboutScreen(
                             title = "作者",
                             summary = "Gemini&msls1441",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(
                             title = "应用包名",
                             summary = BuildConfig.APPLICATION_ID,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(
                             title = "核心技术栈",
                             summary = "PRoot · Ubuntu 24.04 LTS arm64 · Termux TerminalView · Miuix HyperOS 4",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "复制设备与应用诊断信息",
                             summary = "将版本号、系统与内核信息复制到剪贴板",

@@ -15,6 +15,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,13 +28,13 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -48,6 +51,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -75,8 +81,8 @@ import top.yukonga.miuix.kmp.basic.BreadcrumbItem
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -98,6 +104,7 @@ import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -137,10 +144,10 @@ import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -166,7 +173,7 @@ private data class FileClipboardState(
  * [GlassScrollableTabRow], [GlassSearchOverlay], [GlassFloatingToolbar], [Card], [Checkbox],
  * [GlassBottomSheet], and [GlassDialog].
  */
-@OptIn(ExperimentalScrollBarApi::class)
+@OptIn(ExperimentalScrollBarApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ContainerFileBrowserScreen(
     containers: List<ContainerConfig>,
@@ -814,6 +821,16 @@ fun ContainerFileBrowserScreen(
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (containers.size > 1) {
+                                    GlassIconButton(onClick = { showContainerPicker = true }) {
+                                        Icon(
+                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Layers),
+                                            contentDescription = "切换容器",
+                                            modifier = Modifier.size(26.dp),
+                                            tint = MiuixTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
                                 GlassIconButton(onClick = { showSearchOverlay = true }) {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
@@ -1102,37 +1119,14 @@ fun ContainerFileBrowserScreen(
                         .nestedScroll(scrollBehavior.nestedScrollConnection),
                     overscrollEffect = null,
                     contentPadding = contentPadding,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (isLoading || isBusyOperation) {
                         item(key = "loading_indicator") {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-
-                    // Context & quick actions card
-                    item(key = "browser_controls_card") {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            ArrowPreference(
-                                title = "当前容器：${currentContainer?.name ?: "无容器"}",
-                                summary = "点击切换容器（支持跨容器复制与粘贴）",
-                                onClick = { showContainerPicker = true },
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp),
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            ArrowPreference(
-                                title = "填入当前路径到终端",
-                                summary = currentPath,
-                                enabled = currentContainer != null,
-                                onClick = { insertPathsAndReturn(listOf(currentPath)) },
-                            )
-                            if (currentPath != "/") {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                ArrowPreference(
-                                    title = "返回上级目录",
-                                    summary = ContainerFileManager.parentGuestPath(currentPath),
-                                    onClick = { navigateToPath(ContainerFileManager.parentGuestPath(currentPath)) },
-                                )
-                            }
                         }
                     }
 
@@ -1179,10 +1173,11 @@ fun ContainerFileBrowserScreen(
                             }
                         }
                     } else {
-                        items(
+                        val lastIdx = displayedEntries.lastIndex
+                        itemsIndexed(
                             items = displayedEntries,
-                            key = { it.guestPath },
-                        ) { entry ->
+                            key = { _, it -> it.guestPath },
+                        ) { index, entry ->
                             val isSelected = entry.guestPath in selectedGuestPaths
                             val timeText = remember(entry.lastModifiedMs) {
                                 if (entry.lastModifiedMs > 0L) dateFormatter.format(Date(entry.lastModifiedMs)) else ""
@@ -1197,29 +1192,58 @@ fun ContainerFileBrowserScreen(
                                 if (timeText.isNotEmpty()) append(" · $timeText")
                                 if (!entry.symlinkTarget.isNullOrBlank()) append(" → ${entry.symlinkTarget}")
                             }
+                            val isFirst = index == 0
+                            val isLast = index == lastIdx
+                            val topRadius = if (isFirst) CardDefaults.CornerRadius else 0.dp
+                            val bottomRadius = if (isLast) CardDefaults.CornerRadius else 0.dp
+                            val rowColor = if (isSelected) {
+                                MiuixTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MiuixTheme.colorScheme.surfaceContainer
+                            }
+                            val seamBleed = if (!isLast && bottomRadius == 0.dp && rowColor.alpha == 1f) {
+                                Modifier.drawBehind {
+                                    val bleedTop = (size.height - 2f).coerceAtLeast(0f)
+                                    drawRect(
+                                        color = rowColor,
+                                        topLeft = Offset(0f, bleedTop),
+                                        size = Size(size.width, size.height - bleedTop + 2f),
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
+                            val bgModifier = if (topRadius == 0.dp && bottomRadius == 0.dp) {
+                                Modifier.background(rowColor)
+                            } else {
+                                Modifier.squircleSurface(rowColor, topRadius, topRadius, bottomRadius, bottomRadius)
+                            }
 
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                pressFeedbackType = PressFeedbackType.Sink,
-                                showIndication = true,
-                                onClick = {
-                                    if (inMultiSelect) {
-                                        selectedGuestPaths = if (isSelected) {
-                                            selectedGuestPaths - entry.guestPath
-                                        } else {
-                                            selectedGuestPaths + entry.guestPath
-                                        }
-                                    } else {
-                                        currentContainer?.let { openEntryDirectly(it, entry) }
-                                    }
-                                },
-                                onLongPress = {
-                                    selectedGuestPaths = if (isSelected) {
-                                        selectedGuestPaths - entry.guestPath
-                                    } else {
-                                        selectedGuestPaths + entry.guestPath
-                                    }
-                                },
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(seamBleed)
+                                    .then(bgModifier)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (inMultiSelect) {
+                                                selectedGuestPaths = if (isSelected) {
+                                                    selectedGuestPaths - entry.guestPath
+                                                } else {
+                                                    selectedGuestPaths + entry.guestPath
+                                                }
+                                            } else {
+                                                currentContainer?.let { openEntryDirectly(it, entry) }
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedGuestPaths = if (isSelected) {
+                                                selectedGuestPaths - entry.guestPath
+                                            } else {
+                                                selectedGuestPaths + entry.guestPath
+                                            }
+                                        },
+                                    ),
                             ) {
                                 BasicComponent(
                                     title = entry.name,
@@ -1280,9 +1304,15 @@ fun ContainerFileBrowserScreen(
 
         // Native HyperOS 4 GlassSearchOverlay for current directory
         val searchListState = rememberLazyListState()
+        val searchTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+            GlassSearchOverlayDefaults.BarHeight +
+            GlassSearchOverlayDefaults.VerticalPadding * 2 +
+            16.dp
+        val searchBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
         GlassSearchOverlay(
             expanded = showSearchOverlay,
             onDismissRequest = { showSearchOverlay = false },
+            scrollMaterialThreshold = 16.dp,
             label = "筛选当前目录中的文件或文件夹...",
             blurEnabled = blurEnabled,
             scrollOffset = {
@@ -1301,8 +1331,12 @@ fun ContainerFileBrowserScreen(
             LazyColumn(
                 state = searchListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 56.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = searchTopInset,
+                    bottom = searchBottomInset,
+                ),
             ) {
                 if (results.isEmpty()) {
                     item(key = "search_empty") {
@@ -1314,11 +1348,24 @@ fun ContainerFileBrowserScreen(
                         }
                     }
                 } else {
-                    items(results, key = { it.guestPath }) { entry ->
+                    val lastSearchIdx = results.lastIndex
+                    itemsIndexed(results, key = { _, it -> it.guestPath }) { idx, entry ->
                         val fileSymbol = remember(entry.name, entry.isDirectory) {
                             symbolForFileEntry(entry)
                         }
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        val topRadius = if (idx == 0) CardDefaults.CornerRadius else 0.dp
+                        val bottomRadius = if (idx == lastSearchIdx) CardDefaults.CornerRadius else 0.dp
+                        val rowColor = MiuixTheme.colorScheme.surfaceContainer
+                        val bgModifier = if (topRadius == 0.dp && bottomRadius == 0.dp) {
+                            Modifier.background(rowColor)
+                        } else {
+                            Modifier.squircleSurface(rowColor, topRadius, topRadius, bottomRadius, bottomRadius)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(bgModifier),
+                        ) {
                             BasicComponent(
                                 title = entry.name,
                                 summary = if (entry.isDirectory) "文件夹" else formatBytes(entry.sizeBytes),
@@ -1480,7 +1527,6 @@ fun ContainerFileBrowserScreen(
                             openTextEditor(container, entry)
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "图片",
                         summary = "使用内置图片查看器打开（支持缩放）",
@@ -1497,7 +1543,6 @@ fun ContainerFileBrowserScreen(
                             openImageViewer(container, entry)
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "视频",
                         summary = "调用系统视频播放器打开",
@@ -1514,7 +1559,6 @@ fun ContainerFileBrowserScreen(
                             openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "video/*")
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "音频",
                         summary = "调用系统音频播放器打开",
@@ -1531,7 +1575,6 @@ fun ContainerFileBrowserScreen(
                             openExternalWithChooser(container, entry, forceChooser = true, mimeTypeOverride = "audio/*")
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "更多",
                         summary = "通过系统应用选择器打开",
@@ -1591,7 +1634,6 @@ fun ContainerFileBrowserScreen(
                         showCreateFileDialog = true
                     },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "新建文件夹",
                     summary = "在 $currentPath 创建子文件夹",
@@ -1608,7 +1650,6 @@ fun ContainerFileBrowserScreen(
                         showCreateFolderDialog = true
                     },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "从手机导入文件",
                     summary = "选择手机里的图片、代码或文档导入到此目录",
@@ -1653,9 +1694,6 @@ fun ContainerFileBrowserScreen(
             SmallTitle(text = "排序方式（文件夹始终置顶）")
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 FileSortOption.entries.forEachIndexed { idx, opt ->
-                    if (idx > 0) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
                     RadioButtonPreference(
                         title = opt.label,
                         selected = opt == sortOption,
@@ -1672,6 +1710,14 @@ fun ContainerFileBrowserScreen(
                     onCheckedChange = { showHiddenFiles = it },
                     title = "显示隐藏文件 (点文件)",
                     summary = "如 .gemini、.bashrc、.gitignore 等",
+                )
+                ArrowPreference(
+                    title = "切换浏览容器",
+                    summary = "当前：${currentContainer?.name ?: "无容器"}",
+                    onClick = {
+                        showViewOptionsSheet = false
+                        showContainerPicker = true
+                    },
                 )
             }
             GlassDialogButton(
@@ -1702,9 +1748,6 @@ fun ContainerFileBrowserScreen(
         ) {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 list.forEachIndexed { idx, container ->
-                    if (idx > 0) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
                     RadioButtonPreference(
                         title = container.name,
                         summary = container.installProfile.displayName,
@@ -1918,7 +1961,6 @@ fun ContainerFileBrowserScreen(
                     )
 
                     if (!actionEntry.isDirectory) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         val (primaryTitle, primarySummary) = when (openMode) {
                             FileOpenMode.IMAGE -> "内置图片查看器打开" to "支持双指缩放、双击放大与同目录切换"
                             FileOpenMode.HTML -> "内置 HTML 查看器预览" to "在应用内直接渲染网页效果"
@@ -1943,7 +1985,6 @@ fun ContainerFileBrowserScreen(
                             },
                         )
                         if (openMode == FileOpenMode.HTML) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
                                 title = "编辑 HTML 源码",
                                 summary = "在内置代码编辑器中直接修改",
@@ -1961,7 +2002,6 @@ fun ContainerFileBrowserScreen(
                                 },
                             )
                         } else if (openMode != FileOpenMode.TEXT) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
                                 title = "以文本查看 / 编辑",
                                 summary = "强制以 UTF-8 文本模式打开",
@@ -1979,7 +2019,6 @@ fun ContainerFileBrowserScreen(
                                 },
                             )
                         }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "分享文件",
                             summary = "通过系统分享面板发送给其他应用",
@@ -1996,7 +2035,6 @@ fun ContainerFileBrowserScreen(
                                 shareFile(targetContainer, actionEntry)
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "用其他应用打开",
                             summary = "通过系统应用选择器打开",
@@ -2015,7 +2053,6 @@ fun ContainerFileBrowserScreen(
                         )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "复制路径",
                         summary = actionEntry.guestPath,
@@ -2032,7 +2069,6 @@ fun ContainerFileBrowserScreen(
                             copyTextToClipboard("Container Path", actionEntry.guestPath, "已复制路径：${actionEntry.guestPath}")
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "复制",
                         summary = "复制到其他目录或其他容器",
@@ -2056,7 +2092,6 @@ fun ContainerFileBrowserScreen(
                     )
 
                     if (!actionEntry.isMountPoint) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "剪切 / 移动",
                             summary = "移动到其他目录或其他容器",
@@ -2081,7 +2116,6 @@ fun ContainerFileBrowserScreen(
                     }
 
                     if (!actionEntry.isDirectory) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "导出到手机 (另存为)",
                             summary = "通过系统文件选择器保存到手机任意目录",
@@ -2099,7 +2133,6 @@ fun ContainerFileBrowserScreen(
                                 exportCreateLauncher.launch(actionEntry.name)
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "快速导出到 agycli 共享目录",
                             summary = "复制到手机 Download/agycli",
@@ -2137,7 +2170,6 @@ fun ContainerFileBrowserScreen(
                         )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "属性详情",
                         summary = "查看权限、大小、宿主机路径与类型",
@@ -2167,7 +2199,6 @@ fun ContainerFileBrowserScreen(
                     )
 
                     if (!actionEntry.isMountPoint) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "重命名",
                             startAction = {
@@ -2183,7 +2214,6 @@ fun ContainerFileBrowserScreen(
                                 renameTarget = actionEntry
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "删除",
                             startAction = {
@@ -2236,12 +2266,10 @@ fun ContainerFileBrowserScreen(
             ) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     BasicComponent(title = "容器内路径", summary = details.entry.guestPath)
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     BasicComponent(
                         title = "类型",
                         summary = if (details.entry.isDirectory) "文件夹" else details.mimeType,
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     BasicComponent(
                         title = "大小",
                         summary = if (details.entry.isDirectory) {
@@ -2250,15 +2278,11 @@ fun ContainerFileBrowserScreen(
                             "${formatBytes(details.entry.sizeBytes)} (${details.entry.sizeBytes} B)"
                         },
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     BasicComponent(title = "权限", summary = details.permissions)
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     BasicComponent(title = "修改时间", summary = modTime)
                     details.entry.symlinkTarget?.let { target ->
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         BasicComponent(title = "符号链接目标", summary = target)
                     }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     BasicComponent(title = "宿主机路径", summary = details.hostPath)
                 }
                 Row(

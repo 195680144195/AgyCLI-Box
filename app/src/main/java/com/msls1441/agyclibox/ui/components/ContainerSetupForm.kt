@@ -16,7 +16,6 @@ import com.msls1441.agyclibox.model.MirrorSource
 import com.msls1441.agyclibox.model.OfflinePackageSpec
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -94,9 +93,6 @@ fun ContainerSetupForm(
         SmallTitle(text = "基础环境方案")
         Card(modifier = Modifier.fillMaxWidth()) {
             InstallProfile.entries.forEachIndexed { idx, profile ->
-                if (idx > 0) {
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                }
                 val pkgPreview = profile.defaultPackages.take(8).joinToString(", ") +
                     if (profile.defaultPackages.size > 8) " 等 ${profile.defaultPackages.size} 项" else ""
                 RadioButtonPreference(
@@ -126,7 +122,6 @@ fun ContainerSetupForm(
                 },
             )
             AgentRegistry.ALL.forEach { spec ->
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 val checked = spec.id in selectedAgents
                 CheckboxPreference(
                     title = "${spec.displayName} (${spec.command})",
@@ -171,7 +166,6 @@ fun ContainerSetupForm(
                 )
             }
             if (showOfflineOption) {
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     checked = useOfflinePackage,
                     onCheckedChange = onUseOfflineChange,
@@ -180,7 +174,6 @@ fun ContainerSetupForm(
                     enabled = enabled,
                 )
                 if (useOfflinePackage) {
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     ArrowPreference(
                         title = "选择离线组件包 (SAF)",
                         summary = selectedOfflineSpec?.let {

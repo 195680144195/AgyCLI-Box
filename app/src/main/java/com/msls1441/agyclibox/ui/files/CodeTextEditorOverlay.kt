@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.ContainerFileEntry
@@ -85,9 +86,10 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -106,8 +108,12 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
 import top.yukonga.miuix.kmp.icon.symbol.HtmlViewer
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Redo
@@ -237,6 +243,7 @@ fun CodeTextEditorOverlay(
     var fontSizeSp by remember { mutableIntStateOf(13) }
 
     var showFindBar by remember { mutableStateOf(false) }
+    var showReplaceRow by remember { mutableStateOf(false) }
     val findState = rememberTextFieldState("")
     val replaceState = rememberTextFieldState("")
     var findQuery by remember { mutableStateOf("") }
@@ -589,71 +596,150 @@ fun CodeTextEditorOverlay(
                             null
                         },
                     )
-                    HorizontalDivider()
                 }
 
-                // Miuix Find & Replace Panel
+                // Compact HyperOS 4 Find & Replace Strip
                 AnimatedVisibility(
                     visible = showFindBar && !isMarkdownPreviewMode,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
+                    val canReplace = !session.truncated && !isFastLargeViewMode
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 6.dp),
-                        insideMargin = PaddingValues(12.dp),
+                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextField(
-                                state = findState,
-                                label = "查找 (${if (searchMatches.isEmpty()) "0/0" else "${activeMatchIndex + 1}/${searchMatches.size}"})",
-                                useLabelAsPlaceholder = true,
-                                lineLimits = TextFieldLineLimits.SingleLine,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                TextButton(
-                                    text = if (findIgnoreCase) "Aa" else "Aa ✓",
-                                    onClick = { findIgnoreCase = !findIgnoreCase },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    text = "上一处",
-                                    enabled = searchMatches.isNotEmpty(),
-                                    onClick = { jumpToMatch(activeMatchIndex - 1) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    text = "下一处",
-                                    enabled = searchMatches.isNotEmpty(),
-                                    onClick = { jumpToMatch(activeMatchIndex + 1) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    text = "关闭",
-                                    onClick = { showFindBar = false },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (!session.truncated && !isFastLargeViewMode) {
+                                if (canReplace) {
+                                    IconButton(
+                                        onClick = { showReplaceRow = !showReplaceRow },
+                                        minWidth = 32.dp,
+                                        minHeight = 32.dp,
+                                    ) {
+                                        Icon(
+                                            painter = rememberSymbolPainter(
+                                                if (showReplaceRow) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandMore1,
+                                            ),
+                                            contentDescription = "展开替换",
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                                 TextField(
-                                    state = replaceState,
-                                    label = "替换为...",
+                                    state = findState,
+                                    label = "查找",
                                     useLabelAsPlaceholder = true,
                                     lineLimits = TextFieldLineLimits.SingleLine,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    insideMargin = DpSize(10.dp, 7.dp),
+                                    cornerRadius = 10.dp,
+                                    textStyle = MiuixTheme.textStyles.body2,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                Text(
+                                    text = if (searchMatches.isEmpty()) "0/0" else "${activeMatchIndex + 1}/${searchMatches.size}",
+                                    style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                    color = if (searchMatches.isNotEmpty()) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                                TextButton(
+                                    text = "Aa",
+                                    onClick = { findIgnoreCase = !findIgnoreCase },
+                                    minWidth = 32.dp,
+                                    minHeight = 30.dp,
+                                    cornerRadius = 8.dp,
+                                    insideMargin = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                    textStyle = MiuixTheme.textStyles.footnote1.copy(
+                                        color = if (!findIgnoreCase) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        },
+                                    ),
+                                )
+                                IconButton(
+                                    onClick = { jumpToMatch(activeMatchIndex - 1) },
+                                    enabled = searchMatches.isNotEmpty(),
+                                    minWidth = 30.dp,
+                                    minHeight = 30.dp,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
+                                        contentDescription = "上一处",
+                                        tint = if (searchMatches.isNotEmpty()) {
+                                            MiuixTheme.colorScheme.onSurface
+                                        } else {
+                                            MiuixTheme.colorScheme.disabledOnSurface
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { jumpToMatch(activeMatchIndex + 1) },
+                                    enabled = searchMatches.isNotEmpty(),
+                                    minWidth = 30.dp,
+                                    minHeight = 30.dp,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                                        contentDescription = "下一处",
+                                        tint = if (searchMatches.isNotEmpty()) {
+                                            MiuixTheme.colorScheme.onSurface
+                                        } else {
+                                            MiuixTheme.colorScheme.disabledOnSurface
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showFindBar = false },
+                                    minWidth = 30.dp,
+                                    minHeight = 30.dp,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                        contentDescription = "关闭查找",
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+
+                            if (canReplace && showReplaceRow) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    TextField(
+                                        state = replaceState,
+                                        label = "替换为...",
+                                        useLabelAsPlaceholder = true,
+                                        lineLimits = TextFieldLineLimits.SingleLine,
+                                        insideMargin = DpSize(10.dp, 7.dp),
+                                        cornerRadius = 10.dp,
+                                        textStyle = MiuixTheme.textStyles.body2,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     TextButton(
-                                        text = "替换当前",
+                                        text = "替换",
                                         enabled = searchMatches.isNotEmpty(),
+                                        minWidth = 44.dp,
+                                        minHeight = 32.dp,
+                                        cornerRadius = 8.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                        textStyle = MiuixTheme.textStyles.footnote1,
                                         onClick = {
                                             if (activeMatchIndex in searchMatches.indices) {
                                                 val range = searchMatches[activeMatchIndex]
@@ -669,11 +755,15 @@ fun CodeTextEditorOverlay(
                                                 )
                                             }
                                         },
-                                        modifier = Modifier.weight(1f),
                                     )
                                     TextButton(
-                                        text = "全部替换",
+                                        text = "全部",
                                         enabled = searchMatches.isNotEmpty(),
+                                        minWidth = 44.dp,
+                                        minHeight = 32.dp,
+                                        cornerRadius = 8.dp,
+                                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                        textStyle = MiuixTheme.textStyles.footnote1,
                                         onClick = {
                                             val (updated, count) = CodeSyntaxHighlighter.replaceAllMatches(
                                                 text = fieldValue.text,
@@ -688,7 +778,6 @@ fun CodeTextEditorOverlay(
                                                 Toast.makeText(context, "未找到可替换内容", Toast.LENGTH_SHORT).show()
                                             }
                                         },
-                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
@@ -781,12 +870,30 @@ fun CodeTextEditorOverlay(
                         }
                     }
 
-                    HorizontalDivider()
-                    BasicComponent(
-                        title = "高速查看 · 共 $lineCount 行",
-                        summary = "UTF-8 · $lineEndingLabel · ${formatBytes(session.totalBytes)} · 点击跳行",
+                    Surface(
+                        color = MiuixTheme.colorScheme.surfaceContainer,
                         onClick = { showGoToLineDialog = true },
-                    )
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "高速查看 · 共 $lineCount 行 · 点击跳行",
+                                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Text(
+                                text = "UTF-8 · $lineEndingLabel · ${formatBytes(session.totalBytes)}",
+                                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 } else {
                     val topPadDp = 8.dp
                     val topPadPx = with(density) { topPadDp.toPx() }
@@ -953,30 +1060,53 @@ fun CodeTextEditorOverlay(
                     }
 
                     if (!session.truncated) {
-                        HorizontalDivider()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(MiuixTheme.colorScheme.surfaceContainer)
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             QUICK_CODE_SYMBOLS.forEach { (label, insertText) ->
                                 TextButton(
                                     text = label,
                                     onClick = { insertAtCursor(insertText) },
+                                    minWidth = 34.dp,
+                                    minHeight = 28.dp,
+                                    cornerRadius = 8.dp,
+                                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    textStyle = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
                                 )
                             }
                         }
                     }
 
-                    HorizontalDivider()
-                    BasicComponent(
-                        title = "Ln $cursorLine, Col $cursorCol · 共 $lineCount 行",
-                        summary = "UTF-8 · $lineEndingLabel · ${effectiveLanguage.displayName} · 点击跳行",
+                    Surface(
+                        color = MiuixTheme.colorScheme.surfaceContainer,
                         onClick = { showGoToLineDialog = true },
-                    )
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Ln $cursorLine, Col $cursorCol · 共 $lineCount 行",
+                                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            Text(
+                                text = "UTF-8 · $lineEndingLabel · ${effectiveLanguage.displayName}",
+                                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1125,10 +1255,7 @@ fun CodeTextEditorOverlay(
                         .heightIn(max = 320.dp),
                 ) {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        CodeLanguage.entries.forEachIndexed { idx, lang ->
-                            if (idx > 0) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            }
+                        CodeLanguage.entries.forEach { lang ->
                             RadioButtonPreference(
                                 title = lang.displayName,
                                 selected = lang == selectedLanguage,

@@ -55,7 +55,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -507,7 +506,6 @@ fun AgySettingsEditorScreen(
                                         }
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             }
                             val configTargets = AgyConfigTarget.entries
                             GlassDropdownPreference(
@@ -521,7 +519,6 @@ fun AgySettingsEditorScreen(
                                 },
                             )
                             if (installedContainers.size > 1) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val idx = installedContainers.indexOfFirst { it.id == currentContainer.id }.coerceAtLeast(0)
                                 GlassDropdownPreference(
                                     items = installedContainers.map { it.name },
@@ -535,7 +532,6 @@ fun AgySettingsEditorScreen(
                                 )
                             }
                             if (selectedConfigTarget != AgyConfigTarget.MCP_SHARED) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 GlassDropdownPreference(
                                     items = listOf("可视化编辑", "JSON 源码"),
                                     selectedIndex = if (isRawMode) 1 else 0,
@@ -548,7 +544,6 @@ fun AgySettingsEditorScreen(
                                 )
                             }
                             if (selectedConfigTarget == AgyConfigTarget.CLI_SETTINGS && !isRawMode) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val presetLabels = listOf(
                                     "标准审批",
                                     "自动 + 保留计划审批",
@@ -621,7 +616,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val permOptions = AgySettingsManager.TOOL_PERMISSION_OPTIONS
                                 val permIdx = permOptions.indexOfFirst { it.value == draft.toolPermission }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -635,7 +629,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.allowNonWorkspaceAccess,
                                     onCheckedChange = { enabled ->
@@ -645,7 +638,6 @@ fun AgySettingsEditorScreen(
                                     title = "工作区外文件访问",
                                     summary = "allowNonWorkspaceAccess · 允许读写当前目录以外的文件",
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val reviewOptions = AgySettingsManager.ARTIFACT_REVIEW_OPTIONS
                                 val reviewIdx = reviewOptions.indexOfFirst { it.value == draft.artifactReviewPolicy }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -717,7 +709,6 @@ fun AgySettingsEditorScreen(
                                     summary = draft.model.ifBlank { "未指定（使用账号默认模型）" },
                                     onClick = { showModelDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val providerOptions = AgySettingsManager.MODEL_PROVIDER_OPTIONS
                                 val providerIdx = providerOptions.indexOfFirst { it.value == draft.modelProvider }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -731,7 +722,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.useG1Credits,
                                     onCheckedChange = { enabled ->
@@ -761,7 +751,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val schemeOptions = AgySettingsManager.COLOR_SCHEME_OPTIONS
                                 val schemeIdx = schemeOptions.indexOfFirst { it.value == draft.colorScheme }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -775,7 +764,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val altOptions = AgySettingsManager.ALT_SCREEN_OPTIONS
                                 val altIdx = altOptions.indexOfFirst { it.value == draft.altScreenMode }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -789,7 +777,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val queueOptions = AgySettingsManager.QUEUED_MESSAGES_OPTIONS
                                 val queueIdx = queueOptions.indexOfFirst { it.value == draft.queuedMessages }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -803,7 +790,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val speedOptions = AgySettingsManager.ANIMATION_SPEED_OPTIONS
                                 val speedIdx = speedOptions.indexOfFirst { it.value == draft.runningLightSpeed }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -817,7 +803,6 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val edModeOptions = AgySettingsManager.EDITOR_MODE_OPTIONS
                                 val edModeIdx = edModeOptions.indexOfFirst { it.value == draft.editorMode }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -831,13 +816,11 @@ fun AgySettingsEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "外部编辑器命令 (editor)",
                                     summary = draft.editor.ifBlank { "auto" },
                                     onClick = { showEditorCmdDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val usageSummary = remember(draft.usageIndicators) {
                                     val knownOptions = AgySettingsManager.USAGE_INDICATOR_OPTIONS
                                     val knownKeys = knownOptions.map { it.value }.toSet()
@@ -852,7 +835,6 @@ fun AgySettingsEditorScreen(
                                     summary = usageSummary,
                                     onClick = { showUsageIndicatorsDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.notifications,
                                     onCheckedChange = {
@@ -862,7 +844,6 @@ fun AgySettingsEditorScreen(
                                     title = "终端响铃通知",
                                     summary = "notifications · 需要审批或任务完成时响铃提示",
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.showTips,
                                     onCheckedChange = {
@@ -872,7 +853,6 @@ fun AgySettingsEditorScreen(
                                     title = "显示使用小提示",
                                     summary = "showTips · 生成回复期间展示使用技巧提示",
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.copyOnSelect,
                                     onCheckedChange = {
@@ -882,7 +862,6 @@ fun AgySettingsEditorScreen(
                                     title = "选中即复制",
                                     summary = "copyOnSelect · 在 alt-screen 模式下选区松手即自动复制",
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.useTerminalCursor,
                                     onCheckedChange = {
@@ -903,13 +882,11 @@ fun AgySettingsEditorScreen(
                                     summary = webUiDraft.remoteControlHostname.ifBlank { "默认（未自定义 remoteControlHostname）" },
                                     onClick = { showRemoteHostDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "CLI Remote Control 主机名",
                                     summary = webUiDraft.cliRemoteControlHostname.ifBlank { "默认（未自定义 cliRemoteControlHostname）" },
                                     onClick = { showCliRemoteHostDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = webUiDraft.enableAdc,
                                     onCheckedChange = { enabled ->
@@ -933,9 +910,6 @@ fun AgySettingsEditorScreen(
                                 } else {
                                     val entries = webUiDraft.pluginEnabledStates.entries.toList()
                                     entries.forEachIndexed { idx, (pluginId, enabled) ->
-                                        if (idx > 0) {
-                                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                        }
                                         SwitchPreference(
                                             checked = enabled,
                                             onCheckedChange = { next ->
@@ -949,7 +923,6 @@ fun AgySettingsEditorScreen(
                                         )
                                     }
                                 }
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "添加插件开关",
                                     startAction = {
@@ -1153,9 +1126,6 @@ fun AgySettingsEditorScreen(
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 val options = AgySettingsManager.USAGE_INDICATOR_OPTIONS
                 options.forEachIndexed { idx, opt ->
-                    if (idx > 0) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
                     val checked = opt.value in draft.usageIndicators
                     SwitchPreference(
                         checked = checked,

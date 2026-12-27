@@ -20,26 +20,25 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -48,15 +47,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,25 +62,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -94,53 +80,39 @@ import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
 import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
-import com.msls1441.agyclibox.ui.components.StatusPill
-import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.FullScreen
+import top.yukonga.miuix.kmp.icon.symbol.Menu
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
-
-private val FullscreenExitIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "WebUiFullscreenExitIcon",
-        defaultWidth = 20.dp,
-        defaultHeight = 20.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(9f, 4f); lineTo(9f, 9f); lineTo(4f, 9f)
-            moveTo(20f, 9f); lineTo(15f, 9f); lineTo(15f, 4f)
-            moveTo(15f, 20f); lineTo(15f, 15f); lineTo(20f, 15f)
-            moveTo(4f, 15f); lineTo(9f, 15f); lineTo(9f, 20f)
-        }
-    }.build()
-}
 
 /**
- * Embedded Antigravity WebUI (`agy --hub`) screen hosted on the leftmost GUI tab.
- *
- * - Top bar (`☰` + session pills + `+`) and left sidebar drawer (`GUI 工作台`) match
- *   `TerminalTabScreen` 1:1 in structure and visual polish.
- * - Automatically starts the default/active container's `agy --hub` WebUI on first entry.
- * - Shows clear loading prompts during both backend startup and initial WebView rendering.
- * - Retains live WebView instances in [webViewPool] across bottom-bar tab switches.
+ * Embedded Antigravity WebUI (`agy --hub`) screen hosted on the leftmost GUI tab,
+ * using HyperOS 4 Miuix top bar, sidebar drawer, cards, indicators, and dialogs.
  */
 @Composable
 fun WebUiTabScreen(
@@ -228,6 +200,7 @@ fun WebUiTabScreen(
     }
 
     // Automatically open the active/default container's GUI when entering this tab.
+    // Startup work is detached onto sessionManager.scope so recomposition never cancels it.
     LaunchedEffect(uiState.activeContainerId, containers.size) {
         sessionManager.ensureStartedForActiveContainer()
     }
@@ -237,7 +210,6 @@ fun WebUiTabScreen(
     val activeContainerName = uiState.activeContainerName
         .ifBlank { containers.firstOrNull { it.id == activeContainerId }?.name ?: "默认容器" }
 
-    // Active/open GUI session tabs shown in both the top strip and the left drawer.
     val openSessions = remember(uiState.sessions, containers) {
         val orderById = containers.withIndex().associate { it.value.id to it.index }
         uiState.sessions.values
@@ -320,7 +292,6 @@ fun WebUiTabScreen(
         }
     }
 
-    // Back press priority: close drawer -> WebView history -> exit fullscreen -> MainActivity backgrounding.
     BackHandler(enabled = showDrawer) {
         showDrawer = false
     }
@@ -339,9 +310,6 @@ fun WebUiTabScreen(
         }
     }
 
-    // Fixed viewport sizing (mirrors TerminalTabScreen): NEVER resize the WebView when the
-    // soft keyboard opens or the floating bottom bar hides. Instead, pan upward cleanly only
-    // as needed so the focused input stays above the keyboard without triggering CSS zoom/reflow.
     val stableBottomPadding = if (isFullscreen) 0.dp else bottomOverlayPadding
     val stableBottomPaddingPx = with(density) { stableBottomPadding.roundToPx() }
     val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -361,7 +329,6 @@ fun WebUiTabScreen(
             }
         }
         queryActiveInputBottom()
-        // Re-check once after focus settles when tapping directly into the WebView composer
         delay(140L)
         queryActiveInputBottom()
     }
@@ -381,7 +348,7 @@ fun WebUiTabScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.background),
+            .background(MiuixTheme.colorScheme.surface),
     ) {
         Column(
             modifier = Modifier
@@ -496,7 +463,6 @@ fun WebUiTabScreen(
                                 .offset { IntOffset(0, -animatedWebUiPanPx) },
                         )
 
-                        // Overlay linear progress bar so it NEVER resizes the WebView viewport
                         if (webEntry.isPageLoading) {
                             val progress = webEntry.pageProgress
                             if (progress in 1..99) {
@@ -515,8 +481,7 @@ fun WebUiTabScreen(
                             }
                         }
 
-                        // Explicit loading overlay while WebView is fetching/initializing the SPA UI
-                        androidx.compose.animation.AnimatedVisibility(
+                        AnimatedVisibility(
                             visible = webEntry.isPageLoading && !webEntry.hasRenderedFirstPage,
                             enter = fadeIn(),
                             exit = fadeOut(),
@@ -528,7 +493,6 @@ fun WebUiTabScreen(
                             )
                         }
 
-                        // Page-level load failure overlay (after automatic connection retries)
                         val pageError = webEntry.pageErrorMessage
                         if (!pageError.isNullOrBlank()) {
                             WebUiPageErrorOverlay(
@@ -553,41 +517,26 @@ fun WebUiTabScreen(
             }
         }
 
-        // Minimal floating exit pill in fullscreen mode
+        // Native HyperOS 4 GlassIconButton to exit fullscreen
         if (isFullscreen) {
-            Surface(
-                shape = CircleShape,
-                color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f),
-                border = BorderStroke(0.75.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.28f)),
+            GlassIconButton(
+                onClick = { onToggleFullscreen(false) },
+                backdrop = null,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 10.dp, end = 12.dp)
-                    .clip(CircleShape)
-                    .clickable { onToggleFullscreen(false) },
+                    .padding(top = 10.dp, end = 12.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = FullscreenExitIcon,
-                        contentDescription = "退出全屏",
-                        tint = MiuixTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "退出全屏",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                }
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.FullScreen),
+                    contentDescription = "退出全屏",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
 
-        // Animated Left GUI Sidebar Drawer (matches TerminalSidebarDrawer 1:1)
+        // Animated HyperOS 4 Left GUI Sidebar Drawer
         WebUiSidebarDrawer(
             visible = showDrawer,
             activeContainerId = activeContainerId,
@@ -691,8 +640,9 @@ fun WebUiTabScreen(
         )
     }
 
-    if (showDebugLogsDialog) {
-        val combinedLogs = buildList {
+    // Debug Logs GlassDialog (always composed)
+    val combinedLogs = remember(activeSession?.recentLogs, webEntry?.consoleLogs, showDebugLogsDialog) {
+        buildList {
             val serverLogs = activeSession?.recentLogs.orEmpty()
             if (serverLogs.isNotEmpty()) {
                 add("--- agy --hub 服务日志 ---")
@@ -704,66 +654,103 @@ fun WebUiTabScreen(
                 addAll(jsLogs)
             }
         }
-        WindowDialog(
-            show = true,
-            title = "WebUI 调试日志 · $activeContainerName",
-            summary = if (combinedLogs.isEmpty()) "暂无错误或音频调试输出" else "可用于排查麦克风、网络或服务异常",
-            onDismissRequest = { showDebugLogsDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (combinedLogs.isNotEmpty()) {
-                    WebUiLogBox(logs = combinedLogs)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    }
+    GlassDialog(
+        show = showDebugLogsDialog,
+        backdrop = null,
+        title = "WebUI 调试日志 · $activeContainerName",
+        summary = if (combinedLogs.isEmpty()) "暂无错误或音频调试输出" else "可用于排查麦克风、网络或服务异常",
+        onDismissRequest = { showDebugLogsDialog = false },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (combinedLogs.isNotEmpty()) {
+                WebUiLogBox(logs = combinedLogs)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(
+                            ClipData.newPlainText("AgyWebUI Logs", combinedLogs.joinToString("\n")),
+                        )
+                        Toast.makeText(context, "已复制调试日志", Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = combinedLogs.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Button(
-                        onClick = {
-                            val cm = context.getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(
-                                ClipData.newPlainText("AgyWebUI Logs", combinedLogs.joinToString("\n")),
-                            )
-                            Toast.makeText(context, "已复制调试日志", Toast.LENGTH_SHORT).show()
-                        },
-                        enabled = combinedLogs.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "复制日志", style = MiuixTheme.textStyles.button)
-                    }
-                    Button(
-                        onClick = { showDebugLogsDialog = false },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "关闭", style = MiuixTheme.textStyles.button)
-                    }
+                    Text(text = "复制日志", style = MiuixTheme.textStyles.button)
+                }
+                GlassDialogButton(
+                    onClick = { showDebugLogsDialog = false },
+                    role = GlassDialogButtonRole.Primary,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(text = "关闭", style = MiuixTheme.textStyles.button)
                 }
             }
         }
     }
 
-    if (showContainerPicker) {
-        WebUiContainerPickerDialog(
-            containers = containers,
-            activeContainerId = activeContainerId,
-            sessions = uiState.sessions,
-            isContainerInstalled = { container ->
-                ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
-            },
-            onSelectInstalled = { selected ->
-                showContainerPicker = false
-                scope.launch {
-                    sessionManager.selectAndStartContainer(selected.id)
+    // Multi-Container GUI Picker GlassDialog (always composed)
+    GlassDialog(
+        show = showContainerPicker,
+        backdrop = null,
+        title = "打开 GUI · 选择容器",
+        summary = "点击已安装容器即可打开或切换 Antigravity WebUI；未安装容器将跳转容器页",
+        onDismissRequest = { showContainerPicker = false },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+            ) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    containers.forEachIndexed { index, container ->
+                        val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
+                        val sess = uiState.sessions[container.id]
+                        val isCurrent = container.id == activeContainerId
+                        val (stateText, stateColor) = when {
+                            !installed -> "未安装" to MiuixTheme.colorScheme.error
+                            sess?.phase == WebUiPhase.RUNNING -> "运行中" to MiuixTheme.colorScheme.primary
+                            sess?.phase == WebUiPhase.STARTING -> "启动中" to MiuixTheme.colorScheme.primary
+                            isCurrent -> "当前" to MiuixTheme.colorScheme.primary
+                            else -> "已安装" to MiuixTheme.colorScheme.onSurfaceVariantActions
+                        }
+                        ArrowPreference(
+                            title = "${index + 1}. ${container.name}",
+                            summary = container.installProfile.displayName,
+                            endActions = {
+                                Text(
+                                    text = stateText,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = stateColor,
+                                )
+                            },
+                            onClick = {
+                                showContainerPicker = false
+                                if (installed) {
+                                    scope.launch {
+                                        sessionManager.selectAndStartContainer(container.id)
+                                    }
+                                } else {
+                                    onNavigateToContainers()
+                                }
+                            },
+                        )
+                    }
                 }
-            },
-            onSelectUninstalled = {
-                showContainerPicker = false
-                onNavigateToContainers()
-            },
-            onDismiss = { showContainerPicker = false },
-        )
+            }
+            GlassDialogButton(
+                onClick = { showContainerPicker = false },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("取消", style = MiuixTheme.textStyles.button)
+            }
+        }
     }
 }
 
@@ -775,7 +762,6 @@ private fun WebUiWebViewHost(
 ) {
     DisposableEffect(entry) {
         onDispose {
-            // Detach without destroying so switching tabs preserves live WebUI DOM & WebSocket
             (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
         }
     }
@@ -799,11 +785,6 @@ private fun WebUiWebViewHost(
     )
 }
 
-/**
- * Strips Android IME [AndroidWindowInsets] before dispatching to the child Chromium WebView
- * so `interactive-widget=resizes-content` never resizes or zooms the WebUI layout viewport
- * when the soft keyboard toggles; Compose pans the fixed-size viewport smoothly instead.
- */
 private class ImeBlockingFrameLayout(context: Context) : FrameLayout(context) {
     override fun dispatchApplyWindowInsets(insets: AndroidWindowInsets): AndroidWindowInsets {
         val stripped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -826,9 +807,6 @@ private const val ACTIVE_INPUT_BOTTOM_JS: String = """
   const r = el.getBoundingClientRect();
   if (!r || (r.width === 0 && r.height === 0)) return -1;
   const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-  // When typing inside the bottom chat composer (lower half of viewport), pan the full
-  // viewport bottom flush above the keyboard so the model picker, mic, send, and checkout
-  // toolbar rows below the textarea are never cut off by the keyboard.
   if (vh > 0 && r.bottom >= vh * 0.45) {
     return Math.round(vh * dpr);
   }
@@ -850,9 +828,6 @@ private fun attachWebView(host: FrameLayout, entry: WebUiWebViewPool.Entry) {
     )
 }
 
-/**
- * Top bar matching `TerminalSessionTabStrip` 1:1 (`☰` | session pills | `+`).
- */
 @Composable
 private fun WebUiSessionTabStrip(
     activeContainerId: String?,
@@ -864,10 +839,6 @@ private fun WebUiSessionTabStrip(
     onCloseSession: (String) -> Unit,
     onAddOrSwitch: () -> Unit,
 ) {
-    val accent = AgySemanticColors.accentColor()
-    val running = AgySemanticColors.runningColor()
-    val error = AgySemanticColors.errorColor()
-
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MiuixTheme.colorScheme.surface,
@@ -876,108 +847,90 @@ private fun WebUiSessionTabStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            WebUiHeaderActionButton(
-                label = "☰",
-                enabled = true,
+            GlassIconButton(
                 onClick = onOpenDrawer,
-            )
+                size = 36.dp,
+                backdrop = null,
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Menu),
+                    contentDescription = "GUI 工作台",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
 
             if (openSessions.isEmpty()) {
-                if (activeContainerName.isNotEmpty()) {
-                    StatusPill(
-                        text = activeContainerName,
-                        color = accent,
-                        modifier = Modifier.widthIn(max = 180.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-            } else {
-                LazyRow(
+                Text(
+                    text = activeContainerName.ifBlank { "GUI" },
+                    style = MiuixTheme.textStyles.headline2,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items(openSessions, key = { it.containerId }) { session ->
-                        val selected = session.containerId == activeContainerId
-                        val pillBg = if (selected) {
-                            accent.copy(alpha = 0.16f)
-                        } else {
-                            MiuixTheme.colorScheme.surfaceContainer
-                        }
-                        val borderColor = if (selected) {
-                            accent.copy(alpha = 0.5f)
-                        } else {
-                            MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)
-                        }
-                        val dotColor = when (session.phase) {
-                            WebUiPhase.RUNNING -> running
-                            WebUiPhase.STARTING, WebUiPhase.IDLE -> accent
-                            WebUiPhase.ERROR -> error
-                        }
-                        val chipLabel = session.containerName.ifBlank { "GUI" }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = pillBg,
-                            border = BorderStroke(0.75.dp, borderColor),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clickable { onSelectSession(session.containerId) }
-                                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor),
-                                )
-                                Text(
-                                    text = chipLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) accent else MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 148.dp),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onCloseSession(session.containerId) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "×",
-                                        fontSize = 14.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                }
-                            }
-                        }
+                )
+            } else {
+                val tabLabels = remember(openSessions) {
+                    val seen = mutableMapOf<String, Int>()
+                    openSessions.map { s ->
+                        val base = s.containerName.ifBlank { "GUI" }
+                        val count = seen.getOrDefault(base, 0) + 1
+                        seen[base] = count
+                        if (count == 1) base else "$base ($count)"
+                    }
+                }
+                val selectedIdx = openSessions.indexOfFirst { it.containerId == activeContainerId }.coerceAtLeast(0)
+                GlassScrollableTabRow(
+                    tabs = tabLabels,
+                    selectedIndex = selectedIdx,
+                    onSelect = { idx ->
+                        openSessions.getOrNull(idx)?.let { onSelectSession(it.containerId) }
+                    },
+                    backdrop = null,
+                    height = GlassTabRowDefaults.NeutralHeight,
+                    colors = GlassTabRowDefaults.neutralColors(),
+                    tabGap = 6.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                val closeTargetId = openSessions.getOrNull(selectedIdx)?.containerId
+                if (closeTargetId != null) {
+                    GlassIconButton(
+                        onClick = { onCloseSession(closeTargetId) },
+                        size = 36.dp,
+                        backdrop = null,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                            contentDescription = "关闭当前 GUI 会话",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
 
-            WebUiHeaderActionButton(
-                label = "+",
-                enabled = canOpenNew,
-                onClick = onAddOrSwitch,
-            )
+            if (canOpenNew) {
+                GlassIconButton(
+                    onClick = onAddOrSwitch,
+                    size = 36.dp,
+                    backdrop = null,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                        contentDescription = "打开或切换 GUI 容器",
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }
 
-/**
- * Left sidebar drawer matching `TerminalSidebarDrawer` 1:1 (`GUI 工作台`).
- */
 @Composable
 private fun WebUiSidebarDrawer(
     visible: Boolean,
@@ -1005,14 +958,11 @@ private fun WebUiSidebarDrawer(
     onOpenFileBrowser: () -> Unit,
     onNavigateToContainers: () -> Unit,
 ) {
-    val accent = AgySemanticColors.accentColor()
-    val running = AgySemanticColors.runningColor()
-    val error = AgySemanticColors.errorColor()
     val isRunning = activeSession?.phase == WebUiPhase.RUNNING
     val isActiveProcess = activeSession?.phase == WebUiPhase.RUNNING || activeSession?.phase == WebUiPhase.STARTING
 
     Box(modifier = Modifier.fillMaxSize()) {
-        androidx.compose.animation.AnimatedVisibility(
+        AnimatedVisibility(
             visible = visible,
             enter = fadeIn(),
             exit = fadeOut(),
@@ -1029,21 +979,21 @@ private fun WebUiSidebarDrawer(
             )
         }
 
-        androidx.compose.animation.AnimatedVisibility(
+        AnimatedVisibility(
             visible = visible,
             enter = slideInHorizontally { -it },
             exit = slideOutHorizontally { -it },
         ) {
             Surface(
                 modifier = Modifier
-                    .width(284.dp)
+                    .width(296.dp)
                     .fillMaxHeight()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     ),
-                shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
+                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
                 color = MiuixTheme.colorScheme.surface,
                 shadowElevation = 12.dp,
             ) {
@@ -1052,340 +1002,187 @@ private fun WebUiSidebarDrawer(
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "GUI 工作台",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = MiuixTheme.textStyles.title3,
                                 color = MiuixTheme.colorScheme.onSurface,
                             )
                             if (activeContainerName.isNotEmpty()) {
                                 Text(
                                     text = activeContainerName,
-                                    fontSize = 12.sp,
-                                    color = accent,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        WebUiHeaderActionButton(
-                            label = "×",
-                            enabled = true,
+                        GlassIconButton(
                             onClick = onDismiss,
-                        )
+                            size = 36.dp,
+                            backdrop = null,
+                        ) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                contentDescription = "关闭侧边栏",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-
-                    HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
 
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp),
                     ) {
-                        item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "GUI 会话 (${openSessions.size})",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
+                        item(key = "gui_sessions_title") {
+                            SmallTitle(text = "GUI 会话 (${openSessions.size})")
+                        }
+
+                        item(key = "gui_sessions_card") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                if (openSessions.isEmpty()) {
+                                    BasicComponent(
+                                        title = "暂无活动 WebUI 会话",
+                                        summary = "点击下方打开或切换容器 GUI",
+                                    )
+                                } else {
+                                    openSessions.forEach { sess ->
+                                        val selected = sess.containerId == activeContainerId
+                                        val subtitle = when (sess.phase) {
+                                            WebUiPhase.RUNNING -> sess.port?.let { "运行中 · :$it" } ?: "运行中"
+                                            WebUiPhase.STARTING, WebUiPhase.IDLE -> "正在启动..."
+                                            WebUiPhase.ERROR -> "启动异常"
+                                        }
+                                        BasicComponent(
+                                            title = if (selected) "${sess.containerName.ifBlank { "GUI" }} · 当前" else sess.containerName.ifBlank { "GUI" },
+                                            summary = subtitle,
+                                            endActions = {
+                                                IconButton(onClick = { onCloseSession(sess.containerId) }) {
+                                                    Icon(
+                                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                                        contentDescription = "关闭会话",
+                                                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            },
+                                            onClick = { onSelectSession(sess.containerId) },
+                                        )
+                                    }
+                                }
                                 if (canOpenNew) {
-                                    Text(
-                                        text = "+ 打开容器",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = accent,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onOpenNew)
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    ArrowPreference(
+                                        title = "打开容器 GUI",
+                                        startAction = {
+                                            Icon(
+                                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(end = 10.dp).size(20.dp),
+                                            )
+                                        },
+                                        onClick = onOpenNew,
                                     )
                                 }
                             }
                         }
 
-                        if (openSessions.isEmpty()) {
-                            item {
-                                Text(
-                                    text = "暂无活动 WebUI 会话",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                        item(key = "gui_actions_title") {
+                            SmallTitle(text = "快捷操作")
+                        }
+
+                        item(key = "gui_actions_card") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                ArrowPreference(
+                                    title = "刷新当前页面",
+                                    summary = "重新加载 WebUI 界面",
+                                    enabled = isRunning,
+                                    onClick = onRefreshPage,
+                                )
+                                ArrowPreference(
+                                    title = "全屏模式",
+                                    summary = "隐藏系统栏与顶部标签",
+                                    enabled = isRunning,
+                                    onClick = onEnterFullscreen,
+                                )
+                                ArrowPreference(
+                                    title = "重启 WebUI 服务",
+                                    summary = "重新启动 agy --hub 并重新连接",
+                                    enabled = isContainerInstalled,
+                                    onClick = onRestartServer,
+                                )
+                                ArrowPreference(
+                                    title = "在外部浏览器打开",
+                                    summary = activeSession?.hubUrl ?: "需 WebUI 服务运行后可用",
+                                    enabled = isRunning && !activeSession?.hubUrl.isNullOrBlank(),
+                                    onClick = onOpenInBrowser,
+                                )
+                                ArrowPreference(
+                                    title = "停止当前 WebUI",
+                                    summary = "关闭当前容器的 WebUI 后台进程",
+                                    enabled = isActiveProcess,
+                                    onClick = onStopServer,
+                                )
+                                ArrowPreference(
+                                    title = "切换到当前容器终端",
+                                    summary = "在终端页执行命令或查看环境",
+                                    enabled = activeContainerId != null,
+                                    onClick = onOpenTerminal,
+                                )
+                                ArrowPreference(
+                                    title = if (hasMicPermission) "麦克风权限（已授权）" else "授予麦克风权限",
+                                    summary = if (hasMicPermission) "WebUI 语音输入已就绪" else "点击授予录音权限以启用 WebUI 麦克风",
+                                    onClick = onRequestMicPermission,
+                                )
+                                ArrowPreference(
+                                    title = "查看 WebUI 调试日志",
+                                    summary = "查看服务输出与 WebView 麦克风/控制台日志",
+                                    onClick = onOpenDebugLogs,
+                                )
+                                ArrowPreference(
+                                    title = "当前容器设置",
+                                    summary = "启动参数、自动启动 Agent 与多 Agent 配置",
+                                    enabled = activeContainerId != null,
+                                    onClick = onOpenContainerSettings,
+                                )
+                                ArrowPreference(
+                                    title = "Agent 配置文件编辑器",
+                                    summary = "可视化编辑 Agy / Codex / Claude 配置文件",
+                                    enabled = isContainerInstalled && activeContainerId != null,
+                                    onClick = onOpenAgentConfig,
+                                )
+                                ArrowPreference(
+                                    title = "打开容器文件",
+                                    summary = "浏览目录、导入或导出文件",
+                                    enabled = isContainerInstalled && activeContainerId != null,
+                                    onClick = onOpenFileBrowser,
+                                )
+                                ArrowPreference(
+                                    title = "容器管理",
+                                    summary = "切换、安装或修复容器",
+                                    onClick = onNavigateToContainers,
                                 )
                             }
-                        } else {
-                            items(openSessions, key = { it.containerId }) { sess ->
-                                val selected = sess.containerId == activeContainerId
-                                val dotColor = when (sess.phase) {
-                                    WebUiPhase.RUNNING -> running
-                                    WebUiPhase.STARTING, WebUiPhase.IDLE -> accent
-                                    WebUiPhase.ERROR -> error
-                                }
-                                val subtitle = when (sess.phase) {
-                                    WebUiPhase.RUNNING -> sess.port?.let { "运行中 · :$it" } ?: "运行中"
-                                    WebUiPhase.STARTING, WebUiPhase.IDLE -> "正在启动..."
-                                    WebUiPhase.ERROR -> "启动异常"
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) {
-                                        accent.copy(alpha = 0.14f)
-                                    } else {
-                                        MiuixTheme.colorScheme.surfaceContainer
-                                    },
-                                    border = if (selected) {
-                                        BorderStroke(0.75.dp, accent.copy(alpha = 0.45f))
-                                    } else {
-                                        null
-                                    },
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onSelectSession(sess.containerId) }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(dotColor),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = sess.containerName.ifBlank { "GUI" },
-                                                fontSize = 13.sp,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (selected) accent else MiuixTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = subtitle,
-                                                fontSize = 11.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .clickable { onCloseSession(sess.containerId) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "×",
-                                                fontSize = 14.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "快捷操作",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "刷新当前页面",
-                                subtitle = "重新加载 WebUI 界面",
-                                enabled = isRunning,
-                                onClick = onRefreshPage,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "全屏模式",
-                                subtitle = "隐藏系统栏与顶部标签",
-                                enabled = isRunning,
-                                onClick = onEnterFullscreen,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "重启 WebUI 服务",
-                                subtitle = "重新启动 agy --hub 并重新连接",
-                                enabled = isContainerInstalled,
-                                onClick = onRestartServer,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "在外部浏览器打开",
-                                subtitle = activeSession?.hubUrl ?: "需 WebUI 服务运行后可用",
-                                enabled = isRunning && !activeSession?.hubUrl.isNullOrBlank(),
-                                onClick = onOpenInBrowser,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "停止当前 WebUI",
-                                subtitle = "关闭当前容器的 WebUI 后台进程",
-                                enabled = isActiveProcess,
-                                onClick = onStopServer,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "切换到当前容器终端",
-                                subtitle = "在终端页执行命令或查看环境",
-                                enabled = activeContainerId != null,
-                                onClick = onOpenTerminal,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = if (hasMicPermission) "麦克风权限（已授权）" else "授予麦克风权限",
-                                subtitle = if (hasMicPermission) "WebUI 语音输入已就绪" else "点击授予录音权限以启用 WebUI 麦克风",
-                                enabled = true,
-                                onClick = onRequestMicPermission,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "查看 WebUI 调试日志",
-                                subtitle = "查看服务输出与 WebView 麦克风/控制台日志",
-                                enabled = true,
-                                onClick = onOpenDebugLogs,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "当前容器设置",
-                                subtitle = "启动参数、自动启动 Agent 与多 Agent 配置",
-                                enabled = activeContainerId != null,
-                                onClick = onOpenContainerSettings,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "Agent 配置文件编辑器",
-                                subtitle = "可视化编辑 Agy / Codex / Claude 配置文件",
-                                enabled = isContainerInstalled && activeContainerId != null,
-                                onClick = onOpenAgentConfig,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "打开容器文件",
-                                subtitle = "浏览目录、导入或导出文件",
-                                enabled = isContainerInstalled && activeContainerId != null,
-                                onClick = onOpenFileBrowser,
-                            )
-                        }
-                        item {
-                            WebUiDrawerActionRow(
-                                title = "容器管理",
-                                subtitle = "切换、安装或修复容器",
-                                enabled = true,
-                                onClick = onNavigateToContainers,
-                            )
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun WebUiDrawerActionRow(
-    title: String,
-    subtitle: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = if (enabled) 1f else 0.45f),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (enabled) {
-                    MiuixTheme.colorScheme.onSurface
-                } else {
-                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(
-                    alpha = if (enabled) 1f else 0.5f,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun WebUiHeaderActionButton(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg = MiuixTheme.colorScheme.surfaceContainer
-    Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(if (enabled) bg else bg.copy(alpha = 0.4f))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (enabled) {
-                MiuixTheme.colorScheme.onSurface
-            } else {
-                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f)
-            },
-        )
     }
 }
 
@@ -1402,39 +1199,30 @@ private fun WebUiLoadingStateCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        colors = CardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.surfaceContainer,
-        ),
+            .padding(horizontal = 16.dp),
+        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CircularProgressIndicator(
-                color = MiuixTheme.colorScheme.primary,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(34.dp),
-            )
+            InfiniteProgressIndicator(color = MiuixTheme.colorScheme.primary)
             Text(
                 text = "GUI 加载中...",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.title4,
+                color = MiuixTheme.colorScheme.onSurfaceContainer,
             )
             Text(
                 text = statusMessage,
-                fontSize = 13.sp,
+                style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(
                 text = "当前容器：$containerName · 首次冷启动可能需要 10~30 秒，请稍候",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
 
             if (logs.isNotEmpty()) {
@@ -1469,32 +1257,23 @@ private fun WebUiPageLoadingOverlay(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp),
-            colors = CardDefaults.defaultColors(
-                color = MiuixTheme.colorScheme.surfaceContainer,
-            ),
+                .padding(horizontal = 24.dp),
+            insideMargin = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CircularProgressIndicator(
-                    color = MiuixTheme.colorScheme.primary,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(32.dp),
-                )
+                InfiniteProgressIndicator(color = MiuixTheme.colorScheme.primary)
                 Text(
                     text = if (progress in 1..99) "GUI 界面加载中 ($progress%)..." else "GUI 界面加载中...",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.headline2,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer,
                 )
                 Text(
                     text = "正在连接「$containerName」的 Antigravity WebUI",
-                    fontSize = 12.sp,
+                    style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
@@ -1517,26 +1296,21 @@ private fun WebUiPageErrorOverlay(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            colors = CardDefaults.defaultColors(
-                color = MiuixTheme.colorScheme.surfaceContainer,
-            ),
+                .padding(horizontal = 20.dp),
+            insideMargin = PaddingValues(20.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "GUI 页面加载失败",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.headline2,
+                    color = MiuixTheme.colorScheme.onSurfaceContainer,
                 )
                 Text(
                     text = errorMessage,
-                    fontSize = 13.sp,
+                    style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Row(
@@ -1578,32 +1352,21 @@ private fun WebUiErrorStateCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
-        colors = CardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.surfaceContainer,
-        ),
+            .padding(horizontal = 16.dp),
+        insideMargin = PaddingValues(20.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StatusPill(text = containerName, color = AgySemanticColors.errorColor())
-                Text(
-                    text = session.statusMessage.ifBlank { "GUI 启动失败" },
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-            }
+            Text(
+                text = "$containerName · ${session.statusMessage.ifBlank { "GUI 启动失败" }}",
+                style = MiuixTheme.textStyles.headline2,
+                color = MiuixTheme.colorScheme.error,
+            )
             Text(
                 text = session.errorDetail ?: "无法启动 Antigravity WebUI，请重试或前往终端排查。",
-                fontSize = 13.sp,
+                style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
 
@@ -1682,120 +1445,20 @@ private fun WebUiLogBox(logs: List<String>) {
     LaunchedEffect(logs.size) {
         scrollState.scrollTo(scrollState.maxValue)
     }
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MiuixTheme.colorScheme.background,
-        border = BorderStroke(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.2f)),
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 160.dp),
+            .heightIn(max = 170.dp),
+        insideMargin = PaddingValues(12.dp),
     ) {
         Text(
             text = logs.joinToString("\n"),
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            fontFamily = FontFamily.Monospace,
+            style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(10.dp),
+                .verticalScroll(scrollState),
         )
-    }
-}
-
-@Composable
-private fun WebUiContainerPickerDialog(
-    containers: List<ContainerConfig>,
-    activeContainerId: String?,
-    sessions: Map<String, WebUiContainerSessionState>,
-    isContainerInstalled: (ContainerConfig) -> Boolean,
-    onSelectInstalled: (ContainerConfig) -> Unit,
-    onSelectUninstalled: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val runningColor = AgySemanticColors.runningColor()
-    val accentColor = AgySemanticColors.accentColor()
-    val warningColor = AgySemanticColors.warningColor()
-
-    WindowDialog(
-        show = true,
-        title = "打开 GUI · 选择容器",
-        summary = "点击已安装容器即可打开或切换 Antigravity WebUI；未安装容器将跳转容器页",
-        onDismissRequest = onDismiss,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(containers.size, key = { idx -> containers[idx].id }) { index ->
-                    val container = containers[index]
-                    val installed = isContainerInstalled(container)
-                    val sess = sessions[container.id]
-                    val isCurrent = container.id == activeContainerId
-                    val (pillText, pillColor) = when {
-                        !installed -> "未安装" to warningColor
-                        sess?.phase == WebUiPhase.RUNNING -> "运行中" to runningColor
-                        sess?.phase == WebUiPhase.STARTING -> "启动中" to accentColor
-                        isCurrent -> "当前" to MiuixTheme.colorScheme.primary
-                        else -> "已安装" to runningColor
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            if (isCurrent) 1.2.dp else 0.75.dp,
-                            if (isCurrent) MiuixTheme.colorScheme.primary.copy(alpha = 0.6f)
-                            else MiuixTheme.colorScheme.outline.copy(alpha = 0.25f),
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (installed) onSelectInstalled(container)
-                                    else onSelectUninstalled()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "${index + 1}. ${container.name}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = container.installProfile.displayName,
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            StatusPill(text = pillText, color = pillColor)
-                        }
-                    }
-                }
-            }
-            TextButton(
-                text = "取消",
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
     }
 }
 

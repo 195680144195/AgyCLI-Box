@@ -13,6 +13,7 @@ import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.LocalDisplayCutoutFixEnabled
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
@@ -103,6 +104,8 @@ fun AgyCliBoxTheme(
     }
     CompositionLocalProvider(
         LocalGlassBlurEnabled provides (glassBlurEnabled && isRuntimeShaderSupported()),
+        // Keep AndroidX edge-to-edge WindowInsets listener intact on Android 15 / HyperOS for WebView & IME.
+        LocalDisplayCutoutFixEnabled provides false,
     ) {
         MiuixTheme(
             controller = controller,

@@ -47,7 +47,6 @@ import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -200,9 +199,6 @@ fun ContainerSettingsScreen(
                                     )
                                 } else {
                                     installedAgentSpecs.forEachIndexed { idx, spec ->
-                                        if (idx > 0) {
-                                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                        }
                                         ArrowPreference(
                                             title = spec.displayName,
                                             summary = "命令：${spec.command} · 点击立即在终端启动",
@@ -228,7 +224,6 @@ fun ContainerSettingsScreen(
                                         )
                                     }
                                 }
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = if (isRescanningAgents) "正在重新检测 Agent..." else "重新检测已安装 Agent",
                                     summary = "扫描容器环境并刷新本地缓存",
@@ -254,7 +249,6 @@ fun ContainerSettingsScreen(
                                         }
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "管理 / 安装 Agent",
                                     summary = "一键安装或启动 Antigravity、Codex、Claude Code",
@@ -296,7 +290,6 @@ fun ContainerSettingsScreen(
                             )
 
                             AgentRegistry.ALL.forEach { spec ->
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val args = container.effectiveLaunchArgsFor(spec.id, legacyGlobalAgyArgs)
                                 val preview = TerminalKeySequences
                                     .buildAgentLaunchCommand(spec.command, args)
@@ -315,9 +308,6 @@ fun ContainerSettingsScreen(
                     item(key = "config_card") {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             AgentRegistry.ALL.forEachIndexed { idx, spec ->
-                                if (idx > 0) {
-                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                }
                                 val configPathHint = when (spec.id) {
                                     AgentRegistry.ID_CODEX -> "~/.codex/config.toml · 沙箱、审批、模型与 TOML 源码"
                                     AgentRegistry.ID_CLAUDE -> "~/.claude/settings.json · 权限、模型、API 与 JSON 源码"
@@ -408,9 +398,6 @@ fun ContainerSettingsScreen(
             ) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     presets.forEachIndexed { idx, (label, flags) ->
-                        if (idx > 0) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        }
                         RadioButtonPreference(
                             title = label,
                             summary = flags.ifEmpty { "仅运行 ${dialogSpec.command}" },

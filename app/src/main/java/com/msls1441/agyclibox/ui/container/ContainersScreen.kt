@@ -6,11 +6,17 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +29,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -36,11 +44,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.engine.ContainerManager
 import com.msls1441.agyclibox.engine.ContainerPaths
@@ -57,15 +71,22 @@ import com.msls1441.agyclibox.model.OfflinePackageSpec
 import com.msls1441.agyclibox.model.RepairResult
 import com.msls1441.agyclibox.model.SetupPhase
 import com.msls1441.agyclibox.model.SetupProgress
+import com.msls1441.agyclibox.ui.components.AgentStatusChip
+import com.msls1441.agyclibox.ui.components.ContainerStateBadge
+import com.msls1441.agyclibox.ui.components.GenericAgentIcon
+import com.msls1441.agyclibox.ui.components.StatusPill
+import com.msls1441.agyclibox.ui.components.TerminalTabIcon
+import com.msls1441.agyclibox.ui.components.agentColorFor
+import com.msls1441.agyclibox.ui.components.agentIconFor
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
+import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -75,8 +96,10 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TopAppBarState
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassCard
@@ -95,6 +118,8 @@ import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Pause
+import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Repair1
 import top.yukonga.miuix.kmp.icon.symbol.Settings
@@ -103,6 +128,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.util.UUID
@@ -130,6 +156,7 @@ fun ContainersScreen(
     onOpenFileBrowser: (containerId: String?, initialPath: String?) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    topBarState: TopAppBarState = rememberTopAppBarState(),
     pendingSetupRequest: Pair<String, OfflinePackageSpec?>? = null,
     onConsumePendingSetup: () -> Unit = {},
     pendingAgentManagerContainerId: String? = null,
@@ -140,7 +167,20 @@ fun ContainersScreen(
 
     val contentBackdrop = rememberGlassBackdrop()
     val pageBackdrop = rememberGlassBackdrop()
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = MiuixScrollBehavior(state = topBarState)
+
+    LaunchedEffect(listState.canScrollBackward, topBarState.heightOffsetLimit) {
+        if (listState.canScrollBackward &&
+            topBarState.heightOffsetLimit < 0f &&
+            topBarState.heightOffsetLimit > -Float.MAX_VALUE / 2f &&
+            topBarState.heightOffset == 0f
+        ) {
+            topBarState.heightOffset = topBarState.heightOffsetLimit
+            if (topBarState.contentOffset == 0f) {
+                topBarState.contentOffset = topBarState.heightOffsetLimit
+            }
+        }
+    }
 
     var moreActionsCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
     var lastMoreActionsCandidate by remember { mutableStateOf<ContainerConfig?>(null) }
@@ -409,7 +449,7 @@ fun ContainersScreen(
                         installedAgents = container.effectiveCachedAgents(),
                     )
                     val isActive = container.id == activeContainer?.id
-                    ContainerMiuixCard(
+                    ContainerItemCard(
                         container = container,
                         status = status,
                         isActive = isActive,
@@ -471,14 +511,12 @@ fun ContainersScreen(
                             title = "自动挂载跨容器共享空间",
                             summary = "容器内路径：$effectiveGuestPath · AGYCLI_SHARED_DIR\n应用私有存储 ($sharedHostPath)，删除单个容器不丢失数据",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "修改容器内共享路径",
                             summary = effectiveGuestPath,
                             onClick = { showSharedPathEditorDialog = true },
                         )
                         if (crossContainerShare.enabled && activeContainer != null) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
                                 title = "浏览共享目录",
                                 summary = "在文件浏览器中打开 $effectiveGuestPath",
@@ -522,9 +560,6 @@ fun ContainersScreen(
                     item(key = "mounts_card") {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             activeContainer.mounts.forEachIndexed { idx, mount ->
-                                if (idx > 0) {
-                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                }
                                 BasicComponent(
                                     title = if (mount.isDefault) {
                                         "${mount.label.ifBlank { "默认共享目录" }}（默认）"
@@ -580,7 +615,6 @@ fun ContainersScreen(
                                     },
                                 )
                             }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
                                 title = "添加共享目录挂载",
                                 summary = "将手机目录映射到容器内部路径",
@@ -636,7 +670,6 @@ fun ContainersScreen(
                                     }
                                 },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             val profiles = InstallProfile.entries
                             GlassDropdownPreference(
                                 items = profiles.map { it.displayName },
@@ -654,7 +687,6 @@ fun ContainersScreen(
                                     }
                                 },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
                                 title = "导入离线组件包 (.tar.gz / .tar.xz / .zip)",
                                 summary = "为「${activeContainer.name}」导入 Ubuntu arm64 rootfs 或完整离线包",
@@ -682,7 +714,6 @@ fun ContainersScreen(
                                     )
                                 },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             BasicComponent(
                                 title = "当前预设包含组件 (${offlineTargetProfile.defaultPackages.size})",
                                 summary = offlineTargetProfile.defaultPackages.joinToString(", "),
@@ -748,7 +779,6 @@ fun ContainersScreen(
                                 launchRepairContainer(moreTarget)
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "重新检测已安装 Agent",
                             summary = "重新扫描容器内 Agent 并更新本地缓存",
@@ -779,7 +809,6 @@ fun ContainersScreen(
                                 }
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "管理 / 安装 AI Agent",
                             summary = "一键启动或勾选安装其他 CLI 工具",
@@ -804,9 +833,6 @@ fun ContainersScreen(
                         )
                     }
                     if (canDelete) {
-                        if (isInstalled) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        }
                         ArrowPreference(
                             title = "删除容器",
                             summary = "永久移除该容器 rootfs（不影响共享目录）",
@@ -880,9 +906,6 @@ fun ContainersScreen(
             ) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     AgentRegistry.ALL.forEachIndexed { idx, spec ->
-                        if (idx > 0) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        }
                         val isInstalled = spec.id in effectiveInstalled
                         if (isInstalled) {
                             ArrowPreference(
@@ -1382,8 +1405,9 @@ fun ContainersScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ContainerMiuixCard(
+private fun ContainerItemCard(
     container: ContainerConfig,
     status: ContainerStatus,
     isActive: Boolean,
@@ -1411,146 +1435,296 @@ private fun ContainerMiuixCard(
     val plannedAgentSpecs = AgentRegistry.ALL.filter { it.id in container.selectedAgents }
     val effectiveDiskBytes = status.diskUsageBytes.takeIf { it > 0L } ?: container.cachedDiskUsageBytes
 
-    val stateLabel = when (status.state) {
-        ContainerState.RUNNING -> "运行中"
-        ContainerState.STOPPED -> "已停止"
-        ContainerState.INSTALLING -> "安装中"
-        ContainerState.REPAIRING -> "修复中"
-        ContainerState.NOT_INSTALLED -> "未安装"
-        ContainerState.ERROR -> "异常"
-    }
-    val stateColor = when (status.state) {
-        ContainerState.RUNNING, ContainerState.INSTALLING -> MiuixTheme.colorScheme.primary
-        ContainerState.ERROR -> MiuixTheme.colorScheme.error
-        else -> MiuixTheme.colorScheme.onSurfaceVariantActions
-    }
-
-    val agentSummary = when {
-        !isInstalled -> if (plannedAgentSpecs.isEmpty()) {
-            "计划：纯净容器"
-        } else {
-            "计划：${plannedAgentSpecs.joinToString(" / ") { it.shortName }}"
-        }
-        installedAgentSpecs.isEmpty() -> "AI Agent：未安装"
-        else -> "AI Agent：${installedAgentSpecs.joinToString(" / ") { it.shortName }}"
-    }
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        BasicComponent(
-            title = if (isActive) "${container.name} · 主容器" else container.name,
-            summary = "${container.distroName} (${container.arch}) · ${container.installProfile.displayName}\n占用：${formatBytes(effectiveDiskBytes)} · 镜像：${container.mirrorSource.displayName}\n$agentSummary",
-            endActions = {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (isActive) 1.5.dp else 0.dp,
+                color = if (isActive) MiuixTheme.colorScheme.primary else Color.Transparent,
+                shape = RoundedCornerShape(16.dp),
+            ),
+        insideMargin = PaddingValues(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = container.name,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onRename),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
+                            contentDescription = "重命名容器",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    if (isActive) {
+                        StatusPill(text = "主容器", color = MiuixTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = stateLabel,
-                    style = MiuixTheme.textStyles.body2,
-                    color = stateColor,
-                    modifier = Modifier.padding(end = 4.dp),
-                )
-                IconButton(onClick = onRename) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Edit),
-                        contentDescription = "重命名容器",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(onClick = onOpenMore) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
-                        contentDescription = "更多操作",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            },
-        )
-
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-        if (!isInstalled) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = onInstallOnline,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("部署容器", style = MiuixTheme.textStyles.button)
-                }
-                TextButton(
-                    text = "设置",
-                    onClick = onOpenSettings,
-                    modifier = Modifier.weight(1f),
+                    text = "${container.distroName} (${container.arch}) · ${container.installProfile.displayName}",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = { onOpenTerminal(null) },
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("终端", style = MiuixTheme.textStyles.button)
-                }
-                TextButton(
-                    text = when {
-                        installedAgentSpecs.isEmpty() -> "装 Agent"
-                        installedAgentSpecs.size == 1 -> installedAgentSpecs.first().shortName
-                        else -> "Agent"
-                    },
-                    onClick = {
-                        if (installedAgentSpecs.size == 1) {
-                            onOpenTerminal(installedAgentSpecs.first().id)
-                        } else {
-                            onManageAgents()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = if (isRunning) "停止" else "启动",
-                    onClick = if (isRunning) onStop else onStart,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            ContainerStateBadge(state = status.state)
+        }
 
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            ArrowPreference(
-                title = "文件浏览器",
-                summary = "浏览容器目录、编辑代码与导入导出",
-                startAction = {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.padding(end = 12.dp).size(22.dp),
-                    )
-                },
-                onClick = onOpenFiles,
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "占用：${formatBytes(effectiveDiskBytes)}",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            ArrowPreference(
-                title = "容器与 Agent 设置",
-                summary = "自启动、启动参数与多 Agent 配置文件",
-                startAction = {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Settings),
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.padding(end = 12.dp).size(22.dp),
-                    )
-                },
-                onClick = onOpenSettings,
+            Text(
+                text = "镜像：${container.mirrorSource.displayName}",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!isInstalled) {
+                if (plannedAgentSpecs.isEmpty()) {
+                    StatusPill(
+                        text = "纯净容器（不预装 Agent）",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    plannedAgentSpecs.forEach { spec ->
+                        AgentStatusChip(spec = spec, suffix = "待安装")
+                    }
+                }
+            } else if (installedAgentSpecs.isEmpty()) {
+                val warnColor = AgySemanticColors.warningColor()
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(warnColor.copy(alpha = 0.14f))
+                        .border(0.75.dp, warnColor.copy(alpha = 0.35f), CircleShape)
+                        .clickable(onClick = onManageAgents)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                        contentDescription = null,
+                        tint = warnColor,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "未安装 Agent · 点击选择安装",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = warnColor,
+                    )
+                }
+            } else {
+                installedAgentSpecs.forEach { spec ->
+                    AgentStatusChip(
+                        spec = spec,
+                        suffix = "就绪",
+                        onClick = { onOpenTerminal(spec.id) },
+                    )
+                }
+                if (installedAgentSpecs.size < AgentRegistry.ALL.size) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MiuixTheme.colorScheme.surface)
+                            .border(
+                                0.75.dp,
+                                MiuixTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                CircleShape,
+                            )
+                            .clickable(onClick = onManageAgents)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "安装 Agent",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!isInstalled) {
+                ContainerDockAction(
+                    icon = MiuixIcons.Symbol.Download.toImageVector(),
+                    label = "部署",
+                    isPrimary = true,
+                    onClick = onInstallOnline,
+                )
+                ContainerDockAction(
+                    icon = MiuixIcons.Symbol.Settings.toImageVector(),
+                    label = "设置",
+                    onClick = onOpenSettings,
+                )
+                ContainerDockAction(
+                    icon = MiuixIcons.Symbol.More.toImageVector(),
+                    label = "更多",
+                    onClick = onOpenMore,
+                )
+            } else {
+                ContainerDockAction(
+                    icon = TerminalTabIcon,
+                    label = "终端",
+                    isPrimary = true,
+                    onClick = { onOpenTerminal(null) },
+                )
+                when {
+                    installedAgentSpecs.isEmpty() -> {
+                        ContainerDockAction(
+                            icon = MiuixIcons.Symbol.Add.toImageVector(),
+                            label = "装Agent",
+                            tintOverride = MiuixTheme.colorScheme.primary,
+                            onClick = onManageAgents,
+                        )
+                    }
+                    installedAgentSpecs.size == 1 -> {
+                        val only = installedAgentSpecs.first()
+                        ContainerDockAction(
+                            icon = agentIconFor(only.id),
+                            label = only.shortName,
+                            tintOverride = agentColorFor(only.id),
+                            onClick = { onOpenTerminal(only.id) },
+                        )
+                    }
+                    else -> {
+                        ContainerDockAction(
+                            icon = GenericAgentIcon,
+                            label = "Agent",
+                            tintOverride = MiuixTheme.colorScheme.primary,
+                            onClick = onManageAgents,
+                        )
+                    }
+                }
+                ContainerDockAction(
+                    icon = MiuixIcons.Symbol.Folder.toImageVector(),
+                    label = "文件",
+                    onClick = onOpenFiles,
+                )
+                ContainerDockAction(
+                    icon = MiuixIcons.Symbol.Settings.toImageVector(),
+                    label = "设置",
+                    onClick = onOpenSettings,
+                )
+                ContainerDockAction(
+                    icon = if (isRunning) MiuixIcons.Symbol.Pause.toImageVector() else MiuixIcons.Symbol.Play.toImageVector(),
+                    label = if (isRunning) "停止" else "启动",
+                    onClick = if (isRunning) onStop else onStart,
+                )
+                ContainerDockAction(
+                    icon = MiuixIcons.Symbol.More.toImageVector(),
+                    label = "更多",
+                    onClick = onOpenMore,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContainerDockAction(
+    icon: ImageVector,
+    label: String,
+    isPrimary: Boolean = false,
+    tintOverride: Color? = null,
+    onClick: () -> Unit,
+) {
+    val circleBg = when {
+        isPrimary -> MiuixTheme.colorScheme.primary
+        tintOverride != null -> tintOverride.copy(alpha = 0.12f)
+        else -> MiuixTheme.colorScheme.surface
+    }
+    val iconTint = when {
+        isPrimary -> MiuixTheme.colorScheme.onPrimary
+        tintOverride != null -> tintOverride
+        else -> MiuixTheme.colorScheme.onSurface
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(circleBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Normal,
+            color = tintOverride ?: MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

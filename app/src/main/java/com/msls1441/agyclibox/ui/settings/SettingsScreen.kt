@@ -71,15 +71,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TopAppBarState
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassCard
@@ -115,6 +116,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    topBarState: TopAppBarState = rememberTopAppBarState(),
     isCheckingUpdate: Boolean = false,
     onCheckUpdate: () -> Unit = {},
 ) {
@@ -123,7 +125,20 @@ fun SettingsScreen(
 
     val contentBackdrop = rememberGlassBackdrop()
     val pageBackdrop = rememberGlassBackdrop()
-    val scrollBehavior = MiuixScrollBehavior()
+    val scrollBehavior = MiuixScrollBehavior(state = topBarState)
+
+    LaunchedEffect(listState.canScrollBackward, topBarState.heightOffsetLimit) {
+        if (listState.canScrollBackward &&
+            topBarState.heightOffsetLimit < 0f &&
+            topBarState.heightOffsetLimit > -Float.MAX_VALUE / 2f &&
+            topBarState.heightOffset == 0f
+        ) {
+            topBarState.heightOffset = topBarState.heightOffsetLimit
+            if (topBarState.contentOffset == 0f) {
+                topBarState.contentOffset = topBarState.heightOffsetLimit
+            }
+        }
+    }
 
     val installedContainers = remember(containers, statuses) {
         containers.filter { c ->
@@ -331,7 +346,6 @@ fun SettingsScreen(
                                 },
                             )
                         }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "克隆容器",
                             summary = if (installedContainers.isEmpty()) {
@@ -368,14 +382,12 @@ fun SettingsScreen(
                             },
                         )
                         if (currentMirror == MirrorSource.CUSTOM) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             ArrowPreference(
                                 title = "自定义镜像源地址",
                                 summary = currentCustomUrl.ifBlank { "点击配置 Ubuntu Ports URL" },
                                 onClick = { showCustomMirrorDialog = true },
                             )
                         }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "网络代理 (Clash / HTTP / SOCKS5)",
                             summary = if (settings.proxyConfig.enabled) {
@@ -407,7 +419,6 @@ fun SettingsScreen(
                             title = "优先使用离线组件包兜底",
                             summary = "在线镜像不可达时提示并优先选用本地缓存离线包",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "默认离线组件包文件",
                             summary = settings.lastOfflinePackage?.let {
@@ -449,7 +460,6 @@ fun SettingsScreen(
                             title = "前台保活服务 (ForegroundService)",
                             summary = "在通知栏驻留容器运行状态，减少后台回收概率",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SwitchPreference(
                             checked = settings.wakeLockEnabled,
                             onCheckedChange = { enabled ->
@@ -460,7 +470,6 @@ fun SettingsScreen(
                             title = "CPU 唤醒锁 (WakeLock)",
                             summary = "熄屏期间保持 CPU 运行长耗时安装或编译任务",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SwitchPreference(
                             checked = settings.wifiLockEnabled,
                             onCheckedChange = { enabled ->
@@ -471,19 +480,16 @@ fun SettingsScreen(
                             title = "Wi-Fi 高性能锁 (WifiLock)",
                             summary = "保持 SSH 与 agy 模型请求网络不断连",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "关闭子进程限制指南 (Phantom Process Killer)",
                             summary = "Android 12+ 解除 32 子进程杀进程限制与开发者选项跳转",
                             onClick = { onOpenOnboarding(3) },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "重新打开初始引导 (Onboarding)",
                             summary = "重新检查存储权限、HyperOS 自启动、电池策略与容器向导",
                             onClick = { onOpenOnboarding(0) },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "小米 HyperOS 自启动与省电策略",
                             summary = "快速跳转系统安全中心设置",
@@ -515,7 +521,6 @@ fun SettingsScreen(
                             valueRange = appearance.minFontSizeSp.toFloat()..appearance.maxFontSizeSp.toFloat(),
                             steps = appearance.maxFontSizeSp - appearance.minFontSizeSp - 1,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         val schemes = TerminalColorScheme.entries
                         GlassDropdownPreference(
                             items = schemes.map { it.displayName },
@@ -530,7 +535,6 @@ fun SettingsScreen(
                                 }
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "终端字体",
                             summary = TerminalFontManager.resolveDisplayName(
@@ -543,7 +547,6 @@ fun SettingsScreen(
                                 showFontPickerSheet = true
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SwitchPreference(
                             checked = appearance.showExtraKeys,
                             onCheckedChange = { show ->
@@ -556,7 +559,6 @@ fun SettingsScreen(
                             title = "显示终端扩展快捷键栏",
                             summary = "包含 ESC / TAB / CTRL / ALT / SHIFT / 方向键 / 滚动 / 文件 / 回车",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         val themeModes = ThemeMode.entries
                         val themeLabels = listOf("跟随系统", "浅色模式", "深色模式")
                         GlassDropdownPreference(
@@ -570,7 +572,6 @@ fun SettingsScreen(
                                 }
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SwitchPreference(
                             checked = settings.liquidGlassEnabled,
                             onCheckedChange = { enabled ->
@@ -581,7 +582,6 @@ fun SettingsScreen(
                             title = "HyperOS 4 玻璃模糊材质",
                             summary = "Android 13+ 启用实时玻璃背景模糊，低版本自动使用原生实色回退",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         val startupTabs = StartupTab.entries
                         GlassDropdownPreference(
                             items = startupTabs.map { it.displayName },
@@ -618,7 +618,6 @@ fun SettingsScreen(
                                 }
                             },
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         SwitchPreference(
                             checked = settings.autoCheckUpdateOnStart,
                             onCheckedChange = { enabled ->
@@ -629,14 +628,12 @@ fun SettingsScreen(
                             title = "启动时自动检查更新",
                             summary = "发现所选通道的新版本时弹窗提示",
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = if (isCheckingUpdate) "正在检查更新..." else "检查更新",
                             summary = "当前版本 v${BuildConfig.VERSION_NAME} · ${activeChannel.displayName}通道",
                             enabled = !isCheckingUpdate,
                             onClick = onCheckUpdate,
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ArrowPreference(
                             title = "关于 AgyCLI Box",
                             summary = "v${BuildConfig.VERSION_NAME} · GitHub 仓库与设备信息",
@@ -704,9 +701,6 @@ fun SettingsScreen(
             ) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     installedContainers.forEachIndexed { idx, container ->
-                        if (idx > 0) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        }
                         RadioButtonPreference(
                             title = container.name,
                             summary = container.installProfile.displayName,
@@ -1032,9 +1026,6 @@ fun SettingsScreen(
                     Triple("v2rayNG (10809)", "http://127.0.0.1:10809", "socks5h://127.0.0.1:10808"),
                 )
                 presets.forEachIndexed { idx, (label, httpUrl, socksUrl) ->
-                    if (idx > 0) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
                     BasicComponent(
                         title = label,
                         summary = "$httpUrl · $socksUrl",
@@ -1202,9 +1193,6 @@ fun SettingsScreen(
                     SmallTitle(text = category.title)
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
                         items.forEachIndexed { idx, spec ->
-                            if (idx > 0) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                            }
                             val isSelected = currentAppearance.fontId == spec.id
                             val isLocal = remember(fontCacheVersion, downloadingFontId, spec.id) {
                                 TerminalFontManager.isFontAvailableLocally(context.filesDir, spec.id)

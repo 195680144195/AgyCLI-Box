@@ -58,7 +58,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -380,7 +379,6 @@ private fun CodexConfigEditorScreen(
                                 },
                             )
                             if (installedContainers.size > 1) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val idx = installedContainers.indexOfFirst { it.id == currentContainer.id }.coerceAtLeast(0)
                                 GlassDropdownPreference(
                                     items = installedContainers.map { it.name },
@@ -393,7 +391,6 @@ private fun CodexConfigEditorScreen(
                                     },
                                 )
                             }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             GlassDropdownPreference(
                                 items = listOf("可视化编辑", "TOML 源码"),
                                 selectedIndex = if (isRawMode) 1 else 0,
@@ -405,7 +402,6 @@ private fun CodexConfigEditorScreen(
                                 },
                             )
                             if (!isRawMode) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val presetLabels = listOf(
                                     CodexPermissionPreset.PROOT_RECOMMENDED.title,
                                     CodexPermissionPreset.PROOT_FULL_OPEN.title,
@@ -458,7 +454,6 @@ private fun CodexConfigEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val approvalOpts = CodexConfigManager.APPROVAL_POLICY_OPTIONS
                                 val approvalIdx = approvalOpts.indexOfFirst { it.value == draft.approvalPolicy }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -472,7 +467,6 @@ private fun CodexConfigEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.disableDaemonAutoStart,
                                     onCheckedChange = { checked ->
@@ -493,13 +487,11 @@ private fun CodexConfigEditorScreen(
                                     summary = draft.model.ifBlank { "未指定（跟随账号默认模型）" },
                                     onClick = { showModelDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "模型提供方 (model_provider)",
                                     summary = draft.modelProvider.ifBlank { "默认（OpenAI 官方）" },
                                     onClick = { showProviderDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val effortOpts = CodexConfigManager.REASONING_EFFORT_OPTIONS
                                 val effortIdx = effortOpts.indexOfFirst { it.value == draft.modelReasoningEffort }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -513,7 +505,6 @@ private fun CodexConfigEditorScreen(
                                         dirty = true
                                     },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val searchOpts = CodexConfigManager.WEB_SEARCH_OPTIONS
                                 val searchIdx = searchOpts.indexOfFirst { it.value == draft.webSearch }.coerceAtLeast(0)
                                 GlassDropdownPreference(
@@ -856,7 +847,6 @@ private fun ClaudeSettingsEditorScreen(
                                 },
                             )
                             if (installedContainers.size > 1) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val idx = installedContainers.indexOfFirst { it.id == currentContainer.id }.coerceAtLeast(0)
                                 GlassDropdownPreference(
                                     items = installedContainers.map { it.name },
@@ -869,7 +859,6 @@ private fun ClaudeSettingsEditorScreen(
                                     },
                                 )
                             }
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             GlassDropdownPreference(
                                 items = listOf("可视化编辑", "JSON 源码"),
                                 selectedIndex = if (isRawMode) 1 else 0,
@@ -881,7 +870,6 @@ private fun ClaudeSettingsEditorScreen(
                                 },
                             )
                             if (!isRawMode) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 val presetLabels = listOf(
                                     ClaudePermissionPreset.STANDARD.title,
                                     ClaudePermissionPreset.ACCEPT_EDITS.title,
@@ -941,7 +929,6 @@ private fun ClaudeSettingsEditorScreen(
                                     summary = draft.model.ifBlank { "未指定（使用默认模型）" },
                                     onClick = { showModelDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 SwitchPreference(
                                     checked = draft.alwaysThinkingEnabled,
                                     onCheckedChange = { enabled ->
@@ -951,13 +938,11 @@ private fun ClaudeSettingsEditorScreen(
                                     title = "始终开启深度思考",
                                     summary = "alwaysThinkingEnabled · 启用 Extended Thinking",
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "自定义 API 地址 (ANTHROPIC_BASE_URL)",
                                     summary = draft.apiBaseUrl.ifBlank { "默认（Anthropic 官方）" },
                                     onClick = { showApiBaseDialog = true },
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                                 ArrowPreference(
                                     title = "API Token (ANTHROPIC_AUTH_TOKEN)",
                                     summary = if (draft.authToken.isBlank()) {
@@ -1293,9 +1278,6 @@ internal fun MiuixRuleListSection(
                 )
             } else {
                 items.forEachIndexed { idx, item ->
-                    if (idx > 0) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
                     BasicComponent(
                         title = item,
                         endActions = {
@@ -1311,7 +1293,6 @@ internal fun MiuixRuleListSection(
                     )
                 }
             }
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             ArrowPreference(
                 title = "添加规则",
                 startAction = {
@@ -1363,9 +1344,6 @@ internal fun TextValuePickerDialog(
             if (suggestions.isNotEmpty()) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     suggestions.forEachIndexed { idx, tpl ->
-                        if (idx > 0) {
-                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        }
                         RadioButtonPreference(
                             title = tpl,
                             selected = state.text.toString().trim() == tpl,

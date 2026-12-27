@@ -168,6 +168,14 @@ class WebUiWebViewPool {
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                if (!entry.pendingRetry && entry.pageErrorMessage == null) {
+                    entry.hasRenderedFirstPage = true
+                    entry.isPageLoading = false
+                    entry.pageProgress = 100
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 entry.canGoBack = view?.canGoBack() == true
                 if (WebUiProtocolHelpers.isLocalHubUrl(url, entry.expectedPort)) {

@@ -85,6 +85,7 @@ import com.msls1441.agyclibox.webui.WebUiWebViewPool
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
@@ -224,9 +225,11 @@ private fun AgyCliBoxRoot(
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var startupUpdateChecked by rememberSaveable { mutableStateOf(false) }
 
-    // Hoisted scroll states so switching tabs or opening/closing subpages NEVER resets scroll to top
+    // Hoisted scroll & top bar states so switching tabs NEVER resets scroll or re-expands collapsed top bars
     val containersListState = rememberLazyListState()
+    val containersTopBarState = rememberTopAppBarState()
     val settingsListState = rememberLazyListState()
+    val settingsTopBarState = rememberTopAppBarState()
 
     val loadedSettings = settingsState
     val effectiveTab = selectedTab ?: when (loadedSettings?.startupTab) {
@@ -631,6 +634,7 @@ private fun AgyCliBoxRoot(
                                     repairManager = viewModel.repairManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
                                     listState = containersListState,
+                                    topBarState = containersTopBarState,
                                     pendingSetupRequest = pendingContainerSetup,
                                     onConsumePendingSetup = { pendingContainerSetup = null },
                                     pendingAgentManagerContainerId = pendingAgentManagerContainerId,
@@ -720,6 +724,7 @@ private fun AgyCliBoxRoot(
                                     mirrorSyncManager = viewModel.mirrorSyncManager,
                                     bottomOverlayPadding = bottomOverlayPadding,
                                     listState = settingsListState,
+                                    topBarState = settingsTopBarState,
                                     isCheckingUpdate = isCheckingUpdate,
                                     onCheckUpdate = { triggerUpdateCheck(manual = true) },
                                     onOpenOnboarding = { startStep ->

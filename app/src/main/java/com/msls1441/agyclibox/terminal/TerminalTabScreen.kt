@@ -20,8 +20,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,12 +35,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,23 +71,36 @@ import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
 import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
-import com.msls1441.agyclibox.ui.components.StatusPill
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Menu
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
  * Primary Terminal tab screen hosting:
- * 1. Immersive Miuix top bar with `☰` left sidebar drawer button, beautified pill session tabs, and `+`.
- * 2. Animated Left Terminal Drawer (session switcher + quick actions).
- * 3. [AgyTerminalView] inside [AndroidView] occupying remaining `weight(1f)` space with
- *    rock-solid touchscreen vertical scrolling (no parent Compose verticalScroll / HorizontalPager).
- * 4. HyperOS-styled expandable [ExtraKeysBar] with optional Chinese IME composer row.
+ * 1. HyperOS 4 Miuix top bar (`GlassIconButton` + `GlassScrollableTabRow` session tabs).
+ * 2. Animated HyperOS 4 Left Terminal Drawer (`Card` / `BasicComponent` / `ArrowPreference`).
+ * 3. Preserved [AgyTerminalView] inside [AndroidView] (untouched terminal emulator core).
+ * 4. Preserved [ExtraKeysBar] (untouched bottom shortcut bar).
  */
 @Composable
 fun TerminalTabScreen(
@@ -274,7 +286,7 @@ fun TerminalTabScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MiuixTheme.colorScheme.background),
+            .background(MiuixTheme.colorScheme.surface),
     ) {
         Column(
             modifier = Modifier
@@ -314,7 +326,6 @@ fun TerminalTabScreen(
             ) {
                 val palette = TerminalColorSchemes.paletteFor(appearance.colorScheme)
                 if (uiState.tabs.isEmpty() && sessionManager.isPendingAutoStart(uiState.activeContainerId)) {
-                    // Clean dark surface while auto-start session spins up (no flash of launcher)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -346,8 +357,7 @@ fun TerminalTabScreen(
                             sessionManager.attachTerminalView(null)
                         }
                     }
-                    // Fixed-height terminal container: pans upward smoothly ONLY as needed so the
-                    // cursor stays visible above the IME + ExtraKeysBar without resizing the PTY.
+                    // Fixed-height terminal container: untouched emulator viewport
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -435,7 +445,6 @@ fun TerminalTabScreen(
                             },
                     )
                 } else if (isFullscreen && uiState.isContainerInstalled && uiState.tabs.isNotEmpty()) {
-                    // Minimal translucent bottom-center gesture handle to bring back fullscreen keys.
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -469,7 +478,7 @@ fun TerminalTabScreen(
             }
         }
 
-        // Animated Left Terminal Drawer
+        // Animated HyperOS 4 Left Terminal Drawer
         TerminalSidebarDrawer(
             visible = showDrawer,
             uiState = uiState,
@@ -522,24 +531,58 @@ fun TerminalTabScreen(
         )
     }
 
-    if (showContainerPickerDialog) {
-        NewTabContainerPickerDialog(
-            containers = containers,
-            isContainerInstalled = { container ->
-                ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
-            },
-            onSelectInstalled = { selected ->
-                showContainerPickerDialog = false
-                scope.launch {
-                    sessionManager.openNewTab(containerOverride = selected)
+    // HyperOS 4 GlassDialog for Multi-Container New Terminal Picker
+    GlassDialog(
+        show = showContainerPickerDialog,
+        backdrop = null,
+        title = "新建终端标签 · 选择容器",
+        summary = "点击已安装容器即可新建终端会话；未安装容器将跳转容器页",
+        onDismissRequest = { showContainerPickerDialog = false },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp),
+            ) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    containers.forEachIndexed { index, container ->
+                        val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
+                        ArrowPreference(
+                            title = "${index + 1}. ${container.name}",
+                            summary = container.installProfile.displayName,
+                            endActions = {
+                                Text(
+                                    text = if (installed) "已安装" else "未安装",
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = if (installed) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.error
+                                    },
+                                )
+                            },
+                            onClick = {
+                                showContainerPickerDialog = false
+                                if (installed) {
+                                    scope.launch {
+                                        sessionManager.openNewTab(containerOverride = container)
+                                    }
+                                } else {
+                                    onNavigateToContainers()
+                                }
+                            },
+                        )
+                    }
                 }
-            },
-            onSelectUninstalled = {
-                showContainerPickerDialog = false
-                onNavigateToContainers()
-            },
-            onDismiss = { showContainerPickerDialog = false },
-        )
+            }
+            GlassDialogButton(
+                onClick = { showContainerPickerDialog = false },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("取消", style = MiuixTheme.textStyles.button)
+            }
+        }
     }
 }
 
@@ -553,10 +596,6 @@ private fun TerminalSessionTabStrip(
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
 ) {
-    val accent = AgySemanticColors.accentColor()
-    val running = AgySemanticColors.runningColor()
-    val error = AgySemanticColors.errorColor()
-
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MiuixTheme.colorScheme.surface,
@@ -565,102 +604,89 @@ private fun TerminalSessionTabStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SmallHeaderActionButton(
-                label = "☰",
-                enabled = true,
+            GlassIconButton(
                 onClick = onOpenDrawer,
-            )
+                size = 36.dp,
+                backdrop = null,
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Menu),
+                    contentDescription = "终端工作台",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
 
             if (uiState.tabs.isEmpty()) {
-                if (uiState.activeContainerName.isNotEmpty()) {
-                    StatusPill(
-                        text = uiState.activeContainerName,
-                        color = accent,
-                        modifier = Modifier.widthIn(max = 180.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-            } else {
-                LazyRow(
+                Text(
+                    text = uiState.activeContainerName.ifBlank { "终端" },
+                    style = MiuixTheme.textStyles.headline2,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items(uiState.tabs, key = { it.tabId }) { tab ->
-                        val selected = tab.tabId == uiState.activeTabId
-                        val pillBg = if (selected) {
-                            accent.copy(alpha = 0.16f)
-                        } else {
-                            MiuixTheme.colorScheme.surfaceContainer
-                        }
-                        val borderColor = if (selected) {
-                            accent.copy(alpha = 0.5f)
-                        } else {
-                            MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)
-                        }
-                        val chipLabel = if (showContainerTagInTabs && tab.containerName.isNotBlank()) {
+                )
+            } else {
+                val tabLabels = remember(uiState.tabs, showContainerTagInTabs) {
+                    val seen = mutableMapOf<String, Int>()
+                    uiState.tabs.map { tab ->
+                        val base = if (showContainerTagInTabs && tab.containerName.isNotBlank()) {
                             "${tab.title} · ${tab.containerName}"
                         } else {
                             tab.title
                         }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = pillBg,
-                            border = BorderStroke(0.75.dp, borderColor),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clickable { onSelectTab(tab.tabId) }
-                                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (tab.isRunning) running else error),
-                                )
-                                Text(
-                                    text = chipLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) accent else MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(
-                                        max = if (showContainerTagInTabs) 160.dp else 124.dp,
-                                    ),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onCloseTab(tab.tabId) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "×",
-                                        fontSize = 13.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
-                                }
-                            }
-                        }
+                        val count = seen.getOrDefault(base, 0) + 1
+                        seen[base] = count
+                        if (count == 1) base else "$base ($count)"
+                    }
+                }
+                val selectedIdx = uiState.tabs.indexOfFirst { it.tabId == uiState.activeTabId }.coerceAtLeast(0)
+                GlassScrollableTabRow(
+                    tabs = tabLabels,
+                    selectedIndex = selectedIdx,
+                    onSelect = { idx ->
+                        uiState.tabs.getOrNull(idx)?.let { onSelectTab(it.tabId) }
+                    },
+                    backdrop = null,
+                    height = GlassTabRowDefaults.NeutralHeight,
+                    colors = GlassTabRowDefaults.neutralColors(),
+                    tabGap = 6.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                uiState.activeTabId?.let { activeId ->
+                    GlassIconButton(
+                        onClick = { onCloseTab(activeId) },
+                        size = 36.dp,
+                        backdrop = null,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                            contentDescription = "关闭当前标签",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
 
-            SmallHeaderActionButton(
-                label = "+",
-                enabled = canCreateNewTab,
-                onClick = onNewTab,
-            )
+            if (canCreateNewTab) {
+                GlassIconButton(
+                    onClick = onNewTab,
+                    size = 36.dp,
+                    backdrop = null,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                        contentDescription = "新建终端",
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -681,10 +707,6 @@ private fun TerminalSidebarDrawer(
     onOpenAgentConfig: () -> Unit,
     onNavigateToContainers: () -> Unit,
 ) {
-    val accent = AgySemanticColors.accentColor()
-    val running = AgySemanticColors.runningColor()
-    val error = AgySemanticColors.errorColor()
-
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,
@@ -710,14 +732,14 @@ private fun TerminalSidebarDrawer(
         ) {
             Surface(
                 modifier = Modifier
-                    .width(284.dp)
+                    .width(296.dp)
                     .fillMaxHeight()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     ),
-                shape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
+                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
                 color = MiuixTheme.colorScheme.surface,
                 shadowElevation = 12.dp,
             ) {
@@ -726,206 +748,143 @@ private fun TerminalSidebarDrawer(
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "终端工作台",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = MiuixTheme.textStyles.title3,
                                 color = MiuixTheme.colorScheme.onSurface,
                             )
                             if (uiState.activeContainerName.isNotEmpty()) {
                                 Text(
                                     text = uiState.activeContainerName,
-                                    fontSize = 12.sp,
-                                    color = accent,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        SmallHeaderActionButton(
-                            label = "×",
-                            enabled = true,
+                        GlassIconButton(
                             onClick = onDismiss,
-                        )
+                            size = 36.dp,
+                            backdrop = null,
+                        ) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                contentDescription = "关闭侧边栏",
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-
-                    HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
 
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp),
                     ) {
-                        item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "会话列表 (${uiState.tabs.size})",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
+                        item(key = "drawer_sessions_title") {
+                            SmallTitle(text = "会话列表 (${uiState.tabs.size})")
+                        }
+
+                        item(key = "drawer_sessions_card") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                if (uiState.tabs.isEmpty()) {
+                                    BasicComponent(
+                                        title = "暂无活动终端会话",
+                                        summary = "点击下方新建终端会话",
+                                    )
+                                } else {
+                                    uiState.tabs.forEach { tab ->
+                                        val selected = tab.tabId == uiState.activeTabId
+                                        BasicComponent(
+                                            title = if (selected) "${tab.title} · 当前" else tab.title,
+                                            summary = "${tab.containerName} · ${if (tab.isRunning) "运行中" else "已退出"}",
+                                            endActions = {
+                                                IconButton(onClick = { onCloseTab(tab.tabId) }) {
+                                                    Icon(
+                                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                                        contentDescription = "关闭会话",
+                                                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            },
+                                            onClick = { onSelectTab(tab.tabId) },
+                                        )
+                                    }
+                                }
                                 if (canCreateNewTab) {
-                                    Text(
-                                        text = "+ 新建终端",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = accent,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onNewTab)
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    ArrowPreference(
+                                        title = "新建终端",
+                                        startAction = {
+                                            Icon(
+                                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                                                contentDescription = null,
+                                                tint = MiuixTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(end = 10.dp).size(20.dp),
+                                            )
+                                        },
+                                        onClick = onNewTab,
                                     )
                                 }
                             }
                         }
 
-                        if (uiState.tabs.isEmpty()) {
-                            item {
-                                Text(
-                                    text = "暂无活动终端会话",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                        item(key = "drawer_actions_title") {
+                            SmallTitle(text = "快捷操作")
+                        }
+
+                        item(key = "drawer_actions_card") {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                ArrowPreference(
+                                    title = "全屏模式",
+                                    summary = "隐藏系统栏与顶部标签",
+                                    enabled = uiState.isContainerInstalled && uiState.tabs.isNotEmpty(),
+                                    onClick = onEnterFullscreen,
+                                )
+                                ArrowPreference(
+                                    title = "重启当前终端",
+                                    summary = "重新加载挂载目录与环境变量",
+                                    enabled = uiState.isContainerInstalled && uiState.activeTab != null,
+                                    onClick = onRestartActiveTab,
+                                )
+                                ArrowPreference(
+                                    title = "当前容器设置",
+                                    summary = "启动参数、自动启动 Agent 与多 Agent 配置",
+                                    enabled = uiState.activeContainerId != null,
+                                    onClick = onOpenContainerSettings,
+                                )
+                                ArrowPreference(
+                                    title = "Agent 配置文件编辑器",
+                                    summary = "可视化编辑 Agy / Codex / Claude 配置文件",
+                                    enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
+                                    onClick = onOpenAgentConfig,
+                                )
+                                ArrowPreference(
+                                    title = "打开容器文件",
+                                    summary = "浏览目录、导入或导出文件",
+                                    enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
+                                    onClick = onOpenFileBrowser,
+                                )
+                                ArrowPreference(
+                                    title = "容器管理",
+                                    summary = "切换、安装或修复容器",
+                                    onClick = onNavigateToContainers,
                                 )
                             }
-                        } else {
-                            items(uiState.tabs, key = { it.tabId }) { tab ->
-                                val selected = tab.tabId == uiState.activeTabId
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) {
-                                        accent.copy(alpha = 0.14f)
-                                    } else {
-                                        MiuixTheme.colorScheme.surfaceContainer
-                                    },
-                                    border = if (selected) {
-                                        BorderStroke(0.75.dp, accent.copy(alpha = 0.45f))
-                                    } else {
-                                        null
-                                    },
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onSelectTab(tab.tabId) }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(if (tab.isRunning) running else error),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = tab.title,
-                                                fontSize = 13.sp,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (selected) accent else MiuixTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = tab.containerName,
-                                                fontSize = 11.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .clickable { onCloseTab(tab.tabId) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "×",
-                                                fontSize = 14.sp,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "快捷操作",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-
-                        item {
-                            DrawerActionRow(
-                                title = "全屏模式",
-                                subtitle = "隐藏系统栏与顶部标签",
-                                enabled = uiState.isContainerInstalled && uiState.tabs.isNotEmpty(),
-                                onClick = onEnterFullscreen,
-                            )
-                        }
-                        item {
-                            DrawerActionRow(
-                                title = "重启当前终端",
-                                subtitle = "重新加载挂载目录与环境变量",
-                                enabled = uiState.isContainerInstalled && uiState.activeTab != null,
-                                onClick = onRestartActiveTab,
-                            )
-                        }
-                        item {
-                            DrawerActionRow(
-                                title = "当前容器设置",
-                                subtitle = "启动参数、自动启动 Agent 与多 Agent 配置",
-                                enabled = uiState.activeContainerId != null,
-                                onClick = onOpenContainerSettings,
-                            )
-                        }
-                        item {
-                            DrawerActionRow(
-                                title = "Agent 配置文件编辑器",
-                                subtitle = "可视化编辑 Agy / Codex / Claude 配置文件",
-                                enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
-                                onClick = onOpenAgentConfig,
-                            )
-                        }
-                        item {
-                            DrawerActionRow(
-                                title = "打开容器文件",
-                                subtitle = "浏览目录、导入或导出文件",
-                                enabled = uiState.isContainerInstalled && uiState.activeContainerId != null,
-                                onClick = onOpenFileBrowser,
-                            )
-                        }
-                        item {
-                            DrawerActionRow(
-                                title = "容器管理",
-                                subtitle = "切换、安装或修复容器",
-                                enabled = true,
-                                onClick = onNavigateToContainers,
-                            )
                         }
                     }
                 }
@@ -935,126 +894,35 @@ private fun TerminalSidebarDrawer(
 }
 
 @Composable
-private fun DrawerActionRow(
-    title: String,
-    subtitle: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
+private fun MountRestartBanner(
+    onRestartClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = if (enabled) 1f else 0.45f),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (enabled) {
-                    MiuixTheme.colorScheme.onSurface
-                } else {
-                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(
-                    alpha = if (enabled) 1f else 0.5f,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SmallHeaderActionButton(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg = MiuixTheme.colorScheme.surfaceContainer
-    Box(
+    Card(
         modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(if (enabled) bg else bg.copy(alpha = 0.4f))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        Text(
-            text = label,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (enabled) {
-                MiuixTheme.colorScheme.onSurface
-            } else {
-                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f)
+        BasicComponent(
+            title = "挂载或镜像配置已变更",
+            summary = "需重启终端会话生效",
+            endActions = {
+                TextButton(
+                    text = "重启会话",
+                    onClick = onRestartClick,
+                )
             },
         )
     }
 }
 
 @Composable
-private fun MountRestartBanner(
-    onRestartClick: () -> Unit,
-) {
-    val warning = AgySemanticColors.warningColor()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(warning.copy(alpha = 0.14f))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = "容器挂载或镜像配置已变更，需重启终端会话生效",
-            fontSize = 12.sp,
-            color = warning,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(warning)
-                .clickable(onClick = onRestartClick)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = "重启会话",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-            )
-        }
-    }
-}
-
-@Composable
 private fun StatusBanner(text: String) {
-    val accent = AgySemanticColors.accentColor()
-    Box(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .background(accent.copy(alpha = 0.12f))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            color = accent,
-        )
+        BasicComponent(title = text)
     }
 }
 
@@ -1090,94 +958,6 @@ private fun ScrollLockFloatingIndicator(
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.clickable(onClick = onJumpToBottom),
-            )
-        }
-    }
-}
-
-@Composable
-private fun NewTabContainerPickerDialog(
-    containers: List<ContainerConfig>,
-    isContainerInstalled: (ContainerConfig) -> Boolean,
-    onSelectInstalled: (ContainerConfig) -> Unit,
-    onSelectUninstalled: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val running = AgySemanticColors.runningColor()
-    val warning = AgySemanticColors.warningColor()
-
-    WindowDialog(
-        show = true,
-        title = "新建终端标签 · 选择容器",
-        summary = "点击已安装容器即可新建终端会话；未安装容器将跳转容器页",
-        onDismissRequest = onDismiss,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(containers.size, key = { idx -> containers[idx].id }) { index ->
-                    val container = containers[index]
-                    val installed = isContainerInstalled(container)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (installed) running.copy(alpha = 0.35f)
-                            else MiuixTheme.colorScheme.outline.copy(alpha = 0.25f),
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (installed) {
-                                        onSelectInstalled(container)
-                                    } else {
-                                        onSelectUninstalled()
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "${index + 1}. ${container.name}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = container.installProfile.displayName,
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            StatusPill(
-                                text = if (installed) "已安装" else "未安装",
-                                color = if (installed) running else warning,
-                            )
-                        }
-                    }
-                }
-            }
-
-            TextButton(
-                text = "取消",
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
