@@ -34,8 +34,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -53,6 +56,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -66,12 +70,13 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msls1441.agyclibox.engine.ContainerFileEntry
@@ -83,6 +88,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -92,7 +98,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -110,9 +115,9 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.CollapseList
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
 import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
 import top.yukonga.miuix.kmp.icon.symbol.HtmlViewer
 import top.yukonga.miuix.kmp.icon.symbol.More
@@ -121,6 +126,8 @@ import top.yukonga.miuix.kmp.icon.symbol.Save
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Undo
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -578,24 +585,30 @@ fun CodeTextEditorOverlay(
             ) {
                 if (session.truncated || isFastLargeViewMode) {
                     val canSwitchToEdit = !session.truncated && fieldValue.text.length <= MAX_EDITABLE_TEXT_CHARS
-                    BasicComponent(
-                        title = if (session.truncated) {
-                            "大文件高速查看（仅预览前 1 MB）"
-                        } else {
-                            "大文件高速虚拟化查看"
-                        },
-                        summary = "${formatBytes(session.totalBytes)} · $lineCount 行",
-                        endActions = if (canSwitchToEdit && isFastLargeViewMode) {
-                            {
-                                TextButton(
-                                    text = "切换编辑",
-                                    onClick = { isFastLargeViewMode = false },
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    )
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        BasicComponent(
+                            title = if (session.truncated) {
+                                "大文件高速查看（仅预览前 1 MB）"
+                            } else {
+                                "大文件高速虚拟化查看"
+                            },
+                            summary = "${formatBytes(session.totalBytes)} · $lineCount 行",
+                            endActions = if (canSwitchToEdit && isFastLargeViewMode) {
+                                {
+                                    TextButton(
+                                        text = "切换编辑",
+                                        onClick = { isFastLargeViewMode = false },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }
 
                 // Compact HyperOS 4 Find & Replace Strip
@@ -605,6 +618,11 @@ fun CodeTextEditorOverlay(
                     exit = shrinkVertically() + fadeOut(),
                 ) {
                     val canReplace = !session.truncated && !isFastLargeViewMode
+                    val matchCountText = when {
+                        findQuery.isEmpty() -> ""
+                        searchMatches.isEmpty() -> "0/0"
+                        else -> "${activeMatchIndex + 1}/${searchMatches.size}"
+                    }
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -620,59 +638,53 @@ fun CodeTextEditorOverlay(
                                 if (canReplace) {
                                     IconButton(
                                         onClick = { showReplaceRow = !showReplaceRow },
-                                        minWidth = 32.dp,
-                                        minHeight = 32.dp,
+                                        minWidth = 28.dp,
+                                        minHeight = 28.dp,
                                     ) {
                                         Icon(
                                             painter = rememberSymbolPainter(
-                                                if (showReplaceRow) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandMore1,
+                                                if (showReplaceRow) MiuixIcons.Symbol.ExpandLess else MiuixIcons.Symbol.ExpandMore1,
                                             ),
-                                            contentDescription = "展开替换",
+                                            contentDescription = if (showReplaceRow) "收起替换" else "展开替换",
                                             tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
-                                TextField(
+                                CompactEditorSearchInput(
                                     state = findState,
-                                    label = "查找",
-                                    useLabelAsPlaceholder = true,
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    insideMargin = DpSize(10.dp, 7.dp),
-                                    cornerRadius = 10.dp,
-                                    textStyle = MiuixTheme.textStyles.body2,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = if (searchMatches.isEmpty()) "0/0" else "${activeMatchIndex + 1}/${searchMatches.size}",
-                                    style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
-                                    color = if (searchMatches.isNotEmpty()) {
-                                        MiuixTheme.colorScheme.primary
-                                    } else {
-                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    placeholder = "查找",
+                                    trailingBadge = matchCountText,
+                                    trailingBadgeActive = searchMatches.isNotEmpty(),
+                                    imeAction = ImeAction.Search,
+                                    onImeAction = {
+                                        if (searchMatches.isNotEmpty()) {
+                                            jumpToMatch(activeMatchIndex + 1)
+                                        }
                                     },
-                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                    modifier = Modifier.weight(1f),
                                 )
                                 TextButton(
                                     text = "Aa",
                                     onClick = { findIgnoreCase = !findIgnoreCase },
-                                    minWidth = 32.dp,
-                                    minHeight = 30.dp,
+                                    minWidth = 30.dp,
+                                    minHeight = 28.dp,
                                     cornerRadius = 8.dp,
                                     insideMargin = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                    colors = if (!findIgnoreCase) {
+                                        ButtonDefaults.textButtonColorsPrimary()
+                                    } else {
+                                        ButtonDefaults.textButtonColors()
+                                    },
                                     textStyle = MiuixTheme.textStyles.footnote1.copy(
-                                        color = if (!findIgnoreCase) {
-                                            MiuixTheme.colorScheme.primary
-                                        } else {
-                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                        },
+                                        fontWeight = if (!findIgnoreCase) FontWeight.SemiBold else FontWeight.Normal,
                                     ),
                                 )
                                 IconButton(
                                     onClick = { jumpToMatch(activeMatchIndex - 1) },
                                     enabled = searchMatches.isNotEmpty(),
-                                    minWidth = 30.dp,
-                                    minHeight = 30.dp,
+                                    minWidth = 28.dp,
+                                    minHeight = 28.dp,
                                 ) {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
@@ -688,8 +700,8 @@ fun CodeTextEditorOverlay(
                                 IconButton(
                                     onClick = { jumpToMatch(activeMatchIndex + 1) },
                                     enabled = searchMatches.isNotEmpty(),
-                                    minWidth = 30.dp,
-                                    minHeight = 30.dp,
+                                    minWidth = 28.dp,
+                                    minHeight = 28.dp,
                                 ) {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
@@ -704,8 +716,8 @@ fun CodeTextEditorOverlay(
                                 }
                                 IconButton(
                                     onClick = { showFindBar = false },
-                                    minWidth = 30.dp,
-                                    minHeight = 30.dp,
+                                    minWidth = 28.dp,
+                                    minHeight = 28.dp,
                                 ) {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
@@ -722,20 +734,16 @@ fun CodeTextEditorOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    TextField(
+                                    CompactEditorSearchInput(
                                         state = replaceState,
-                                        label = "替换为...",
-                                        useLabelAsPlaceholder = true,
-                                        lineLimits = TextFieldLineLimits.SingleLine,
-                                        insideMargin = DpSize(10.dp, 7.dp),
-                                        cornerRadius = 10.dp,
-                                        textStyle = MiuixTheme.textStyles.body2,
+                                        placeholder = "替换为...",
+                                        imeAction = ImeAction.Done,
                                         modifier = Modifier.weight(1f),
                                     )
                                     TextButton(
                                         text = "替换",
                                         enabled = searchMatches.isNotEmpty(),
-                                        minWidth = 44.dp,
+                                        minWidth = 42.dp,
                                         minHeight = 32.dp,
                                         cornerRadius = 8.dp,
                                         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
@@ -759,7 +767,7 @@ fun CodeTextEditorOverlay(
                                     TextButton(
                                         text = "全部",
                                         enabled = searchMatches.isNotEmpty(),
-                                        minWidth = 44.dp,
+                                        minWidth = 42.dp,
                                         minHeight = 32.dp,
                                         cornerRadius = 8.dp,
                                         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
@@ -870,27 +878,43 @@ fun CodeTextEditorOverlay(
                         }
                     }
 
+                    val dockEdgeColor = MiuixTheme.colorScheme.dividerLine
                     Surface(
                         color = MiuixTheme.colorScheme.surfaceContainer,
                         onClick = { showGoToLineDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                drawLine(
+                                    color = dockEdgeColor,
+                                    start = Offset(0f, 0f),
+                                    end = Offset(size.width, 0f),
+                                    strokeWidth = 0.5.dp.toPx(),
+                                )
+                            },
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .heightIn(min = 34.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "高速查看 · 共 $lineCount 行 · 点击跳行",
+                                text = "高速查看 · 共 $lineCount 行 · 跳行",
                                 style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = "UTF-8 · $lineEndingLabel · ${formatBytes(session.totalBytes)}",
+                                text = "$lineEndingLabel · ${formatBytes(session.totalBytes)}",
                                 style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
                                 color = MiuixTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -1059,11 +1083,20 @@ fun CodeTextEditorOverlay(
                         }
                     }
 
+                    val dockEdgeColor = MiuixTheme.colorScheme.dividerLine
                     if (!session.truncated) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(MiuixTheme.colorScheme.surfaceContainer)
+                                .drawBehind {
+                                    drawLine(
+                                        color = dockEdgeColor,
+                                        start = Offset(0f, 0f),
+                                        end = Offset(size.width, 0f),
+                                        strokeWidth = 0.5.dp.toPx(),
+                                    )
+                                }
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1073,8 +1106,8 @@ fun CodeTextEditorOverlay(
                                 TextButton(
                                     text = label,
                                     onClick = { insertAtCursor(insertText) },
-                                    minWidth = 34.dp,
-                                    minHeight = 28.dp,
+                                    minWidth = 36.dp,
+                                    minHeight = 30.dp,
                                     cornerRadius = 8.dp,
                                     insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     textStyle = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
@@ -1086,24 +1119,45 @@ fun CodeTextEditorOverlay(
                     Surface(
                         color = MiuixTheme.colorScheme.surfaceContainer,
                         onClick = { showGoToLineDialog = true },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (session.truncated) {
+                                    Modifier.drawBehind {
+                                        drawLine(
+                                            color = dockEdgeColor,
+                                            start = Offset(0f, 0f),
+                                            end = Offset(size.width, 0f),
+                                            strokeWidth = 0.5.dp.toPx(),
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .heightIn(min = 34.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "Ln $cursorLine, Col $cursorCol · 共 $lineCount 行",
                                 style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = "UTF-8 · $lineEndingLabel · ${effectiveLanguage.displayName}",
+                                text = "$lineEndingLabel · ${effectiveLanguage.displayName}",
                                 style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
                                 color = MiuixTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -1121,7 +1175,16 @@ fun CodeTextEditorOverlay(
                     if (!session.truncated && dirty) {
                         add(DropdownItem(text = "保存修改", onClick = { saveDocument(closeAfter = false) }))
                     }
-                    add(DropdownItem(text = "查找与替换", onClick = { showFindBar = true }))
+                    val canReplaceNow = !session.truncated && !isFastLargeViewMode
+                    add(
+                        DropdownItem(
+                            text = if (canReplaceNow) "查找与替换" else "查找",
+                            onClick = {
+                                showFindBar = true
+                                showReplaceRow = canReplaceNow
+                            },
+                        ),
+                    )
                     add(DropdownItem(text = "跳转到行 (共 $lineCount 行)", onClick = { showGoToLineDialog = true }))
                     add(
                         DropdownItem(
@@ -1319,4 +1382,75 @@ fun CodeTextEditorOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun CompactEditorSearchInput(
+    state: TextFieldState,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    trailingBadge: String = "",
+    trailingBadgeActive: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeAction: (() -> Unit)? = null,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor = MiuixTheme.colorScheme.surfaceContainerHigh
+    val focusColor = MiuixTheme.colorScheme.primary
+    val textColor = MiuixTheme.colorScheme.onSurface
+    val hintColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+
+    BasicTextField(
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        textStyle = MiuixTheme.textStyles.body2.copy(color = textColor),
+        cursorBrush = SolidColor(focusColor),
+        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        onKeyboardAction = onImeAction?.let { action -> KeyboardActionHandler { action() } },
+        modifier = modifier
+            .height(34.dp)
+            .onFocusChanged { focused = it.isFocused },
+        decorator = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .squircleSurface(bgColor, 10.dp)
+                    .then(
+                        if (focused) {
+                            Modifier.squircleBorder(1.5.dp, focusColor, 10.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (state.text.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MiuixTheme.textStyles.body2,
+                            color = hintColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    innerTextField()
+                }
+                if (trailingBadge.isNotEmpty()) {
+                    Text(
+                        text = trailingBadge,
+                        style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                        color = if (trailingBadgeActive) focusColor else hintColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        },
+    )
 }

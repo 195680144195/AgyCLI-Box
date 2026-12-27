@@ -32,64 +32,7 @@ enum class MainTab(val label: String) {
 }
 
 /**
- * Retained exclusively for the preserved [EmptySessionContainerLauncher] used by GUI & Terminal tabs.
- */
-val GuiTabIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "GuiTabIcon",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(5.5f, 4f)
-            lineTo(18.5f, 4f)
-            quadTo(21f, 4f, 21f, 6.5f)
-            lineTo(21f, 17.5f)
-            quadTo(21f, 20f, 18.5f, 20f)
-            lineTo(5.5f, 20f)
-            quadTo(3f, 20f, 3f, 17.5f)
-            lineTo(3f, 6.5f)
-            quadTo(3f, 4f, 5.5f, 4f)
-            close()
-        }
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
-            strokeLineCap = StrokeCap.Round,
-        ) {
-            moveTo(3.5f, 9f)
-            lineTo(20.5f, 9f)
-        }
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
-            strokeLineCap = StrokeCap.Round,
-        ) {
-            moveTo(9.2f, 9f)
-            lineTo(9.2f, 19.5f)
-        }
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
-            strokeLineCap = StrokeCap.Round,
-        ) {
-            moveTo(12.2f, 13f)
-            lineTo(17.6f, 13f)
-            moveTo(12.2f, 16.2f)
-            lineTo(15.8f, 16.2f)
-        }
-    }.build()
-}
-
-/**
- * Retained exclusively for the preserved [EmptySessionContainerLauncher] used by GUI & Terminal tabs.
+ * Vector icon used by the restored container card's Terminal dock button.
  */
 val TerminalTabIcon: ImageVector by lazy {
     ImageVector.Builder(

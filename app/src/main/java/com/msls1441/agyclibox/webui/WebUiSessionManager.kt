@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -109,6 +110,11 @@ class WebUiSessionManager(
             val agyOk = rootfsOk && ContainerPaths.isAgyInstalled(context.filesDir, container.id)
             rootfsOk to agyOk
         }
+        // Guard against an older IO check overwriting a newer explicit container switch.
+        val currentExplicit = explicitSelectedContainerId
+        if (currentExplicit != null && currentExplicit != container.id) {
+            return
+        }
         _uiState.update { state ->
             val updatedSessions = state.sessions.toMutableMap()
             val existing = updatedSessions[container.id]
@@ -190,24 +196,42 @@ class WebUiSessionManager(
             val currentProc = managedProcesses[container.id]
             val currentState = _uiState.value.sessions[container.id]
             val activeStart = startJobs[container.id]
-            if (activeStart?.isActive == true ||
+            if ((activeStart != null && !activeStart.isCompleted) ||
                 (currentProc?.process?.isAlive == true &&
                     (currentState?.phase == WebUiPhase.STARTING || currentState?.phase == WebUiPhase.RUNNING))
             ) {
                 syncSelectedContainerMetadata(container.id)
                 return
             }
-        } else {
-            stopContainerWebUiInternal(container.id, updateToIdle = false, cancelStartJob = true)
+        }
+
+        val targetRevision = revisionCounter.incrementAndGet()
+        if (forceRestart) {
+            // Transition out of RUNNING synchronously BEFORE launching the detached restart job
+            // so WebUiTabScreen unmounts the old WebView immediately and never re-attaches a
+            // destroyed WebView while the previous PRoot process is shutting down.
+            updateContainerSession(container.id) {
+                WebUiContainerSessionState(
+                    containerId = container.id,
+                    containerName = container.name,
+                    phase = WebUiPhase.STARTING,
+                    statusMessage = "正在重启 Antigravity WebUI 服务...",
+                    errorKind = WebUiErrorKind.NONE,
+                    errorDetail = null,
+                    recentLogs = emptyList(),
+                    startedAtEpochMs = System.currentTimeMillis(),
+                    revision = targetRevision,
+                )
+            }
         }
 
         // Launch detached on sessionManager.scope so Composable LaunchedEffect key changes
         // (e.g. activeContainerId null->id, containers.size update, or switching tabs) NEVER
-        // cancel an in-flight PRoot `agy --hub` startup and leave GUI stuck in STARTING.
+        // cancel an in-flight PRoot `agy --hub` startup or restart.
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                startForContainerBody(container)
+                startForContainerBody(container, targetRevision)
             } finally {
                 startJobs.remove(container.id, job)
             }
@@ -216,21 +240,28 @@ class WebUiSessionManager(
             startJobs.put(container.id, job)?.cancel()
             job.start()
         } else {
-            val prev = startJobs.putIfAbsent(container.id, job)
-            if (prev != null && prev.isActive) {
-                job.cancel()
-                syncSelectedContainerMetadata(container.id)
-                return
+            while (true) {
+                val prev = startJobs.putIfAbsent(container.id, job)
+                if (prev == null) {
+                    job.start()
+                    return
+                }
+                if (!prev.isCompleted) {
+                    job.cancel()
+                    syncSelectedContainerMetadata(container.id)
+                    return
+                }
+                if (startJobs.replace(container.id, prev, job)) {
+                    job.start()
+                    return
+                }
             }
-            if (prev != null) {
-                startJobs[container.id] = job
-            }
-            job.start()
         }
     }
 
     private suspend fun startForContainerBody(
         container: com.msls1441.agyclibox.model.ContainerConfig,
+        revision: Long,
     ) {
 
         val (rootfsInstalled, agyInstalled) = withContext(Dispatchers.IO) {
@@ -238,8 +269,6 @@ class WebUiSessionManager(
             val agyOk = rootfsOk && ContainerPaths.isAgyInstalled(context.filesDir, container.id)
             rootfsOk to agyOk
         }
-
-        val revision = revisionCounter.incrementAndGet()
 
         if (!rootfsInstalled) {
             updateContainerSession(container.id) {
@@ -300,8 +329,9 @@ class WebUiSessionManager(
             settingsSnapshot.proxyConfig
         }
 
-        val launchOutcome = withContext(Dispatchers.IO) {
-            runCatching {
+        var startedProcess: Process? = null
+        val launchOutcome: Result<Pair<Int, Process>> = try {
+            withContext(Dispatchers.IO) {
                 val paths = containerManager.prepareContainerEnvironmentSuspend(
                     container = container,
                     proxyConfig = effectiveProxy,
@@ -332,8 +362,27 @@ class WebUiSessionManager(
                     environment().clear()
                     environment().putAll(launchSpec.environment)
                 }
-                port to pb.start()
+                val proc = pb.start()
+                startedProcess = proc
+                if (!isActive) {
+                    throw CancellationException("WebUI start cancelled immediately after spawn")
+                }
+                Result.success(port to proc)
             }
+        } catch (ce: CancellationException) {
+            startedProcess?.let { proc ->
+                withContext(NonCancellable + Dispatchers.IO) {
+                    destroyProcessGracefully(proc)
+                }
+            }
+            throw ce
+        } catch (t: Throwable) {
+            startedProcess?.let { proc ->
+                withContext(NonCancellable + Dispatchers.IO) {
+                    destroyProcessGracefully(proc)
+                }
+            }
+            Result.failure(t)
         }
 
         val (port, process) = launchOutcome.getOrElse { err ->
@@ -500,16 +549,19 @@ class WebUiSessionManager(
 
     suspend fun stopContainerWebUi(containerId: String) {
         stopContainerWebUiInternal(containerId, updateToIdle = true, asyncProcessCleanup = true)
-        // If user closed the currently displayed tab and another container's WebUI is running,
-        // seamlessly switch focus to that running session (mirroring Terminal tab close behavior).
+        // If user closed the currently displayed tab and another container's WebUI tab remains
+        // open (preferring RUNNING/STARTING first, then ERROR), switch focus so top tab strip and
+        // main pane always stay consistent.
         if (_uiState.value.activeContainerId == containerId) {
-            val fallbackRunning = _uiState.value.sessions.values.firstOrNull {
-                it.containerId != containerId &&
-                    (it.phase == WebUiPhase.RUNNING || it.phase == WebUiPhase.STARTING)
+            val remaining = _uiState.value.sessions.values.filter {
+                it.containerId != containerId && !(it.phase == WebUiPhase.IDLE && it.userStopped)
             }
-            if (fallbackRunning != null) {
-                explicitSelectedContainerId = fallbackRunning.containerId
-                syncSelectedContainerMetadata(fallbackRunning.containerId)
+            val fallback = remaining.firstOrNull {
+                it.phase == WebUiPhase.RUNNING || it.phase == WebUiPhase.STARTING
+            } ?: remaining.firstOrNull()
+            if (fallback != null) {
+                explicitSelectedContainerId = fallback.containerId
+                syncSelectedContainerMetadata(fallback.containerId)
             }
         }
     }
@@ -529,13 +581,11 @@ class WebUiSessionManager(
             managed.timeoutJob?.cancel()
             managed.readerJob?.cancel()
         }
-        // Update UI state BEFORE waiting on PRoot process teardown so closing a top tab pill
-        // takes effect immediately on the very first tap (no 2-second stall or WebView re-creation).
+        // Update UI state synchronously BEFORE awaiting PRoot teardown so closing a tab takes
+        // effect immediately and cannot orphan `managed.process` on caller cancellation.
         if (updateToIdle) {
             val stopRevision = revisionCounter.incrementAndGet()
-            val containerName = containerRepository.getContainer(containerId)?.name
-                ?: _uiState.value.sessions[containerId]?.containerName
-                ?: ""
+            val containerName = _uiState.value.sessions[containerId]?.containerName.orEmpty()
             updateContainerSession(containerId) { current ->
                 current.copy(
                     containerName = containerName.ifEmpty { current.containerName },
@@ -556,7 +606,7 @@ class WebUiSessionManager(
                     destroyProcessGracefully(managed.process)
                 }
             } else {
-                withContext(Dispatchers.IO) {
+                withContext(NonCancellable + Dispatchers.IO) {
                     destroyProcessGracefully(managed.process)
                 }
             }

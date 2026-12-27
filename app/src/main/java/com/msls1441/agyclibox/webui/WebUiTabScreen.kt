@@ -29,6 +29,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -47,8 +49,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -62,13 +69,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -86,6 +97,7 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
@@ -94,12 +106,10 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
@@ -219,7 +229,7 @@ fun WebUiTabScreen(
 
     val surfaceArgb = MiuixTheme.colorScheme.surface.toArgb()
 
-    val webEntry = remember(activeContainerId, activeSession?.phase) {
+    val webEntry = remember(activeContainerId, activeSession?.phase, activeSession?.revision) {
         if (activeContainerId != null && activeSession?.phase == WebUiPhase.RUNNING) {
             webViewPool.getOrCreate(
                 context = context,
@@ -280,7 +290,7 @@ fun WebUiTabScreen(
         }
     }
 
-    LaunchedEffect(webEntry, activeSession?.hubUrl, activeSession?.revision, isDarkTheme) {
+    LaunchedEffect(webEntry, activeSession?.hubUrl, activeSession?.revision) {
         if (webEntry != null && activeSession?.phase == WebUiPhase.RUNNING && !activeSession.hubUrl.isNullOrBlank()) {
             webViewPool.loadIfNeeded(
                 entry = webEntry,
@@ -504,10 +514,10 @@ fun WebUiTabScreen(
                                 },
                                 onRestartServer = {
                                     scope.launch {
+                                        sessionManager.restartActiveContainer()
                                         if (activeContainerId != null) {
                                             webViewPool.evict(activeContainerId)
                                         }
-                                        sessionManager.restartActiveContainer()
                                     }
                                 },
                             )
@@ -586,10 +596,10 @@ fun WebUiTabScreen(
             onRestartServer = {
                 showDrawer = false
                 scope.launch {
+                    sessionManager.restartActiveContainer()
                     if (activeContainerId != null) {
                         webViewPool.evict(activeContainerId)
                     }
-                    sessionManager.restartActiveContainer()
                 }
             },
             onOpenInBrowser = {
@@ -703,7 +713,8 @@ fun WebUiTabScreen(
         onDismissRequest = { showContainerPicker = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassCard(
+            Card(
+                colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp),
@@ -815,6 +826,7 @@ private const val ACTIVE_INPUT_BOTTOM_JS: String = """
 """
 
 private fun attachWebView(host: FrameLayout, entry: WebUiWebViewPool.Entry) {
+    if (entry.isDestroyed) return
     val wv = entry.webView
     if (wv.parent === host) return
     (wv.parent as? ViewGroup)?.removeView(wv)
@@ -874,41 +886,64 @@ private fun WebUiSessionTabStrip(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                val tabLabels = remember(openSessions) {
-                    val seen = mutableMapOf<String, Int>()
-                    openSessions.map { s ->
-                        val base = s.containerName.ifBlank { "GUI" }
-                        val count = seen.getOrDefault(base, 0) + 1
-                        seen[base] = count
-                        if (count == 1) base else "$base ($count)"
+                val tabColors = GlassTabRowDefaults.neutralColors()
+                val tabListState = rememberLazyListState()
+                val selectedIdx = openSessions.indexOfFirst { it.containerId == activeContainerId }
+                LaunchedEffect(selectedIdx, openSessions.size) {
+                    if (selectedIdx in openSessions.indices) {
+                        tabListState.animateScrollToItem(selectedIdx)
                     }
                 }
-                val selectedIdx = openSessions.indexOfFirst { it.containerId == activeContainerId }.coerceAtLeast(0)
-                GlassScrollableTabRow(
-                    tabs = tabLabels,
-                    selectedIndex = selectedIdx,
-                    onSelect = { idx ->
-                        openSessions.getOrNull(idx)?.let { onSelectSession(it.containerId) }
-                    },
-                    backdrop = null,
-                    height = GlassTabRowDefaults.NeutralHeight,
-                    colors = GlassTabRowDefaults.neutralColors(),
-                    tabGap = 6.dp,
+                LazyRow(
+                    state = tabListState,
                     modifier = Modifier.weight(1f),
-                )
-                val closeTargetId = openSessions.getOrNull(selectedIdx)?.containerId
-                if (closeTargetId != null) {
-                    GlassIconButton(
-                        onClick = { onCloseSession(closeTargetId) },
-                        size = 36.dp,
-                        backdrop = null,
-                    ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                            contentDescription = "关闭当前 GUI 会话",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(
+                        items = openSessions,
+                        key = { it.containerId },
+                    ) { sess ->
+                        val selected = sess.containerId == activeContainerId
+                        val bgColor = if (selected) tabColors.selectedContainerColor else tabColors.restingContainerColor
+                        val fgColor = if (selected) tabColors.selectedContentColor else tabColors.contentColor
+                        Surface(
+                            onClick = { onSelectSession(sess.containerId) },
+                            shape = CircleShape,
+                            color = bgColor,
+                            contentColor = fgColor,
+                            modifier = Modifier.height(GlassTabRowDefaults.NeutralHeight),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = sess.containerName.ifBlank { "GUI" },
+                                    style = MiuixTheme.textStyles.body2,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    color = fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 156.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = { onCloseSession(sess.containerId) }),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                        contentDescription = "关闭 ${sess.containerName.ifBlank { "GUI" }}",
+                                        tint = fgColor.copy(alpha = if (selected) 0.85f else 0.72f),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -975,7 +1010,10 @@ private fun WebUiSidebarDrawer(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onDismiss,
-                    ),
+                    )
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ -> change.consume() }
+                    },
             )
         }
 
@@ -1050,7 +1088,10 @@ private fun WebUiSidebarDrawer(
                         contentPadding = PaddingValues(bottom = 12.dp),
                     ) {
                         item(key = "gui_sessions_title") {
-                            SmallTitle(text = "GUI 会话 (${openSessions.size})")
+                            SmallTitle(
+                                text = "GUI 会话 (${openSessions.size})",
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            )
                         }
 
                         item(key = "gui_sessions_card") {
@@ -1103,7 +1144,10 @@ private fun WebUiSidebarDrawer(
                         }
 
                         item(key = "gui_actions_title") {
-                            SmallTitle(text = "快捷操作")
+                            SmallTitle(
+                                text = "快捷操作",
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            )
                         }
 
                         item(key = "gui_actions_card") {
@@ -1217,12 +1261,14 @@ private fun WebUiLoadingStateCard(
                 text = statusMessage,
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
             )
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(
                 text = "当前容器：$containerName · 首次冷启动可能需要 10~30 秒，请稍候",
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
             )
 
             if (logs.isNotEmpty()) {
@@ -1445,7 +1491,8 @@ private fun WebUiLogBox(logs: List<String>) {
     LaunchedEffect(logs.size) {
         scrollState.scrollTo(scrollState.maxValue)
     }
-    GlassCard(
+    Card(
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 170.dp),

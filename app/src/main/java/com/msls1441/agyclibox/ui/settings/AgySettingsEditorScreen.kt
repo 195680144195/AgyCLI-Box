@@ -909,7 +909,7 @@ fun AgySettingsEditorScreen(
                                     )
                                 } else {
                                     val entries = webUiDraft.pluginEnabledStates.entries.toList()
-                                    entries.forEachIndexed { idx, (pluginId, enabled) ->
+                                    entries.forEach { (pluginId, enabled) ->
                                         SwitchPreference(
                                             checked = enabled,
                                             onCheckedChange = { next ->
@@ -1125,7 +1125,7 @@ fun AgySettingsEditorScreen(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 val options = AgySettingsManager.USAGE_INDICATOR_OPTIONS
-                options.forEachIndexed { idx, opt ->
+                options.forEach { opt ->
                     val checked = opt.value in draft.usageIndicators
                     SwitchPreference(
                         checked = checked,

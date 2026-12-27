@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -215,6 +216,11 @@ private fun AgyCliBoxRoot(
     var pendingContainerSetup by remember { mutableStateOf<Pair<String, OfflinePackageSpec?>?>(null) }
     var pendingAgentManagerContainerId by remember { mutableStateOf<String?>(null) }
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
+
+    var keepBrowserSheetBackdrop by remember { mutableStateOf(false) }
+    if (!pendingBrowserUrl.isNullOrBlank()) {
+        keepBrowserSheetBackdrop = true
+    }
 
     // Update check states (shared across startup auto-check, Settings, and About)
     var pendingUpdateDialog by remember { mutableStateOf<UpdateCheckOutcome.UpdateAvailable?>(null) }
@@ -424,7 +430,7 @@ private fun AgyCliBoxRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (rootOverlayBackdrop != null && (!pendingBrowserUrl.isNullOrBlank() || lastRenderedUpdateDialog != null)) {
+                            if (rootOverlayBackdrop != null && (keepBrowserSheetBackdrop || lastRenderedUpdateDialog != null)) {
                                 Modifier.layerBackdrop(rootOverlayBackdrop)
                             } else {
                                 Modifier
@@ -482,11 +488,24 @@ private fun AgyCliBoxRoot(
                 } else {
                     null
                 }
-                val backdropForActiveTab = if (effectiveTab == MainTab.GUI) guiSurfaceBackdrop else backdrop
-                val globalOverlayActive = !pendingBrowserUrl.isNullOrBlank() || lastRenderedUpdateDialog != null
+                val bottomBarVisible = showBottomBar && !hasOverlayOpen
+                var keepBottomBarBackdrop by remember { mutableStateOf(bottomBarVisible) }
+                LaunchedEffect(bottomBarVisible) {
+                    if (bottomBarVisible) {
+                        keepBottomBarBackdrop = true
+                    } else {
+                        delay(320L)
+                        keepBottomBarBackdrop = false
+                    }
+                }
+                val tabTransition = updateTransition(targetState = effectiveTab, label = "mainTabTransition")
+                val guiMountedInTransition = tabTransition.currentState == MainTab.GUI ||
+                    tabTransition.targetState == MainTab.GUI
+                val backdropForActiveTab = if (guiMountedInTransition) guiSurfaceBackdrop else backdrop
+                val globalOverlayActive = keepBrowserSheetBackdrop || lastRenderedUpdateDialog != null
                 val captureRootForGlobalOverlay = rootOverlayBackdrop != null &&
                     globalOverlayActive &&
-                    !(effectiveTab == MainTab.GUI && !hasOverlayOpen)
+                    !(guiMountedInTransition && !hasOverlayOpen)
 
                 val activeUpdateChannel = settings.effectiveUpdateChannel(BuildConfig.VERSION_NAME)
 
@@ -501,7 +520,7 @@ private fun AgyCliBoxRoot(
                             },
                         ),
                 ) {
-                    if (effectiveTab == MainTab.GUI && guiSurfaceBackdrop != null && ((showBottomBar && !hasOverlayOpen) || globalOverlayActive)) {
+                    if (guiMountedInTransition && guiSurfaceBackdrop != null && (keepBottomBarBackdrop || globalOverlayActive)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -516,15 +535,14 @@ private fun AgyCliBoxRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (effectiveTab != MainTab.GUI && backdrop != null && showBottomBar && !hasOverlayOpen) {
+                            if (!guiMountedInTransition && backdrop != null && keepBottomBarBackdrop) {
                                 Modifier.layerBackdrop(backdrop)
                             } else {
                                 Modifier
                             },
                         ),
                 ) {
-                    AnimatedContent(
-                        targetState = effectiveTab,
+                    tabTransition.AnimatedContent(
                         transitionSpec = {
                             val movingRight = targetState.ordinal >= initialState.ordinal
                             val enter = fadeIn(tween(200)) + slideInHorizontally(
@@ -535,7 +553,6 @@ private fun AgyCliBoxRoot(
                             ) { width -> if (movingRight) -width / 14 else width / 14 }
                             enter togetherWith exit
                         },
-                        label = "mainTabTransition",
                         modifier = Modifier.fillMaxSize(),
                     ) { tab ->
                         when (tab) {
@@ -974,6 +991,11 @@ private fun AgyCliBoxRoot(
                 url = pendingBrowserUrl,
                 backdrop = globalBackdrop,
                 onDismiss = { viewModel.browserUrlPrompts.dismissCurrent() },
+                onDismissFinished = {
+                    if (pendingBrowserUrl.isNullOrBlank()) {
+                        keepBrowserSheetBackdrop = false
+                    }
+                },
             )
 
             UpdateAvailableDialog(

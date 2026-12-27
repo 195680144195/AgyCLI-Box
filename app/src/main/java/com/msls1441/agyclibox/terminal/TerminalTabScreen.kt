@@ -15,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +36,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,17 +80,16 @@ import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
@@ -540,7 +544,8 @@ fun TerminalTabScreen(
         onDismissRequest = { showContainerPickerDialog = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassCard(
+            Card(
+                colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp),
@@ -631,44 +636,69 @@ private fun TerminalSessionTabStrip(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                val tabLabels = remember(uiState.tabs, showContainerTagInTabs) {
-                    val seen = mutableMapOf<String, Int>()
-                    uiState.tabs.map { tab ->
-                        val base = if (showContainerTagInTabs && tab.containerName.isNotBlank()) {
+                val tabColors = GlassTabRowDefaults.neutralColors()
+                val tabListState = rememberLazyListState()
+                val selectedIdx = uiState.tabs.indexOfFirst { it.tabId == uiState.activeTabId }
+                LaunchedEffect(selectedIdx, uiState.tabs.size) {
+                    if (selectedIdx in uiState.tabs.indices) {
+                        tabListState.animateScrollToItem(selectedIdx)
+                    }
+                }
+                LazyRow(
+                    state = tabListState,
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(
+                        items = uiState.tabs,
+                        key = { it.tabId },
+                    ) { tab ->
+                        val selected = tab.tabId == uiState.activeTabId
+                        val bgColor = if (selected) tabColors.selectedContainerColor else tabColors.restingContainerColor
+                        val fgColor = if (selected) tabColors.selectedContentColor else tabColors.contentColor
+                        val label = if (showContainerTagInTabs && tab.containerName.isNotBlank()) {
                             "${tab.title} · ${tab.containerName}"
                         } else {
                             tab.title
                         }
-                        val count = seen.getOrDefault(base, 0) + 1
-                        seen[base] = count
-                        if (count == 1) base else "$base ($count)"
-                    }
-                }
-                val selectedIdx = uiState.tabs.indexOfFirst { it.tabId == uiState.activeTabId }.coerceAtLeast(0)
-                GlassScrollableTabRow(
-                    tabs = tabLabels,
-                    selectedIndex = selectedIdx,
-                    onSelect = { idx ->
-                        uiState.tabs.getOrNull(idx)?.let { onSelectTab(it.tabId) }
-                    },
-                    backdrop = null,
-                    height = GlassTabRowDefaults.NeutralHeight,
-                    colors = GlassTabRowDefaults.neutralColors(),
-                    tabGap = 6.dp,
-                    modifier = Modifier.weight(1f),
-                )
-                uiState.activeTabId?.let { activeId ->
-                    GlassIconButton(
-                        onClick = { onCloseTab(activeId) },
-                        size = 36.dp,
-                        backdrop = null,
-                    ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                            contentDescription = "关闭当前标签",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Surface(
+                            onClick = { onSelectTab(tab.tabId) },
+                            shape = CircleShape,
+                            color = bgColor,
+                            contentColor = fgColor,
+                            modifier = Modifier.height(GlassTabRowDefaults.NeutralHeight),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MiuixTheme.textStyles.body2,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    color = fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 156.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = { onCloseTab(tab.tabId) }),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                        contentDescription = "关闭 $label",
+                                        tint = fgColor.copy(alpha = if (selected) 0.85f else 0.72f),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -721,7 +751,10 @@ private fun TerminalSidebarDrawer(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onDismiss,
-                    ),
+                    )
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ -> change.consume() }
+                    },
             )
         }
 
@@ -796,7 +829,10 @@ private fun TerminalSidebarDrawer(
                         contentPadding = PaddingValues(bottom = 12.dp),
                     ) {
                         item(key = "drawer_sessions_title") {
-                            SmallTitle(text = "会话列表 (${uiState.tabs.size})")
+                            SmallTitle(
+                                text = "会话列表 (${uiState.tabs.size})",
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            )
                         }
 
                         item(key = "drawer_sessions_card") {
@@ -844,7 +880,10 @@ private fun TerminalSidebarDrawer(
                         }
 
                         item(key = "drawer_actions_title") {
-                            SmallTitle(text = "快捷操作")
+                            SmallTitle(
+                                text = "快捷操作",
+                                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            )
                         }
 
                         item(key = "drawer_actions_card") {

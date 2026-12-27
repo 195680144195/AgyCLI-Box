@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.ContainerConfig
@@ -102,6 +103,7 @@ fun EmptySessionContainerLauncher(
                         text = mode.subtitle,
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -127,7 +129,10 @@ fun EmptySessionContainerLauncher(
             }
         } else {
             item(key = "launcher_list_title") {
-                SmallTitle(text = "可用容器 (${containers.size})")
+                SmallTitle(
+                    text = "可用容器 (${containers.size})",
+                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
 
             item(key = "launcher_list_card") {

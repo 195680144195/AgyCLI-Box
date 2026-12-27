@@ -198,7 +198,7 @@ fun ContainerSettingsScreen(
                                         summary = "当前为纯净容器，点击下方入口可随时安装",
                                     )
                                 } else {
-                                    installedAgentSpecs.forEachIndexed { idx, spec ->
+                                    installedAgentSpecs.forEach { spec ->
                                         ArrowPreference(
                                             title = spec.displayName,
                                             summary = "命令：${spec.command} · 点击立即在终端启动",
@@ -307,7 +307,7 @@ fun ContainerSettingsScreen(
                     item(key = "config_title") { SmallTitle(text = "Agent 配置文件编辑器") }
                     item(key = "config_card") {
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            AgentRegistry.ALL.forEachIndexed { idx, spec ->
+                            AgentRegistry.ALL.forEach { spec ->
                                 val configPathHint = when (spec.id) {
                                     AgentRegistry.ID_CODEX -> "~/.codex/config.toml · 沙箱、审批、模型与 TOML 源码"
                                     AgentRegistry.ID_CLAUDE -> "~/.claude/settings.json · 权限、模型、API 与 JSON 源码"
@@ -397,7 +397,7 @@ fun ContainerSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    presets.forEachIndexed { idx, (label, flags) ->
+                    presets.forEach { (label, flags) ->
                         RadioButtonPreference(
                             title = label,
                             summary = flags.ifEmpty { "仅运行 ${dialogSpec.command}" },

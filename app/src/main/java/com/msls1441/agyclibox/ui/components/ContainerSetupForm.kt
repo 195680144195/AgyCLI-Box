@@ -92,7 +92,7 @@ fun ContainerSetupForm(
         // 3. Install Mode (2 Tiers: 极简安装 / 普通安装)
         SmallTitle(text = "基础环境方案")
         Card(modifier = Modifier.fillMaxWidth()) {
-            InstallProfile.entries.forEachIndexed { idx, profile ->
+            InstallProfile.entries.forEach { profile ->
                 val pkgPreview = profile.defaultPackages.take(8).joinToString(", ") +
                     if (profile.defaultPackages.size > 8) " 等 ${profile.defaultPackages.size} 项" else ""
                 RadioButtonPreference(

@@ -40,8 +40,8 @@ fun rememberGlassBackdrop(
 }
 
 /**
- * Semantic accent tokens retained exclusively for the preserved Terminal & GUI pages.
- * Miuix-refactored screens use [MiuixTheme.colorScheme] strictly without custom color overrides.
+ * Semantic accent tokens used by status badges, the restored container card, and terminal indicators.
+ * Other Miuix HyperOS 4 screens use [MiuixTheme.colorScheme] strictly without custom color overrides.
  */
 object AgySemanticColors {
     val RunningGreenLight = Color(0xFF1E9E5A)

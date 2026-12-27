@@ -1277,7 +1277,7 @@ internal fun MiuixRuleListSection(
                     summary = "点击下方按钮添加规则",
                 )
             } else {
-                items.forEachIndexed { idx, item ->
+                items.forEach { item ->
                     BasicComponent(
                         title = item,
                         endActions = {
@@ -1343,7 +1343,7 @@ internal fun TextValuePickerDialog(
         ) {
             if (suggestions.isNotEmpty()) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    suggestions.forEachIndexed { idx, tpl ->
+                    suggestions.forEach { tpl ->
                         RadioButtonPreference(
                             title = tpl,
                             selected = state.text.toString().trim() == tpl,

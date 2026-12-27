@@ -46,7 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +88,7 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
@@ -127,8 +129,8 @@ import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
-import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import java.util.UUID
@@ -169,16 +171,34 @@ fun ContainersScreen(
     val pageBackdrop = rememberGlassBackdrop()
     val scrollBehavior = MiuixScrollBehavior(state = topBarState)
 
-    LaunchedEffect(listState.canScrollBackward, topBarState.heightOffsetLimit) {
-        if (listState.canScrollBackward &&
-            topBarState.heightOffsetLimit < 0f &&
-            topBarState.heightOffsetLimit > -Float.MAX_VALUE / 2f &&
-            topBarState.heightOffset == 0f
-        ) {
-            topBarState.heightOffset = topBarState.heightOffsetLimit
-            if (topBarState.contentOffset == 0f) {
-                topBarState.contentOffset = topBarState.heightOffsetLimit
+    LaunchedEffect(topBarState.heightOffsetLimit) {
+        val limit = topBarState.heightOffsetLimit
+        if (limit >= 0f || limit <= -Float.MAX_VALUE / 2f) return@LaunchedEffect
+        when {
+            listState.canScrollBackward && topBarState.heightOffset != limit -> {
+                topBarState.heightOffset = limit
+                if (topBarState.contentOffset == 0f) {
+                    topBarState.contentOffset = limit
+                }
             }
+            !listState.canScrollBackward &&
+                !listState.isScrollInProgress &&
+                topBarState.heightOffset < 0f &&
+                topBarState.heightOffset > limit -> {
+                topBarState.heightOffset = 0f
+                topBarState.contentOffset = 0f
+            }
+        }
+    }
+
+    LaunchedEffect(listState.canScrollBackward, listState.canScrollForward, listState.isScrollInProgress) {
+        if (!listState.canScrollBackward &&
+            !listState.canScrollForward &&
+            !listState.isScrollInProgress &&
+            topBarState.heightOffset != 0f
+        ) {
+            topBarState.heightOffset = 0f
+            topBarState.contentOffset = 0f
         }
     }
 
@@ -223,14 +243,24 @@ fun ContainersScreen(
     var repairResult by remember { mutableStateOf<RepairResult?>(null) }
     val repairLogs = remember { mutableStateListOf<String>() }
 
+    // Keep pageBackdrop attached through each dialog's exit animation via onDismissFinished
+    var keepMountEditorBackdrop by remember { mutableStateOf(false) }
+    if (showMountEditorDialog && activeContainer != null) keepMountEditorBackdrop = true
+    var keepSharedPathBackdrop by remember { mutableStateOf(false) }
+    if (showSharedPathEditorDialog) keepSharedPathBackdrop = true
+    var keepSetupBackdrop by remember { mutableStateOf(false) }
+    if (showSetupDialog) keepSetupBackdrop = true
+    var keepRepairBackdrop by remember { mutableStateOf(false) }
+    if (showRepairDialog) keepRepairBackdrop = true
+
     val anyOverlayActive = lastMoreActionsCandidate != null ||
         lastAgentManagerCandidate != null ||
         lastRenameCandidate != null ||
         lastDeleteCandidate != null ||
-        showMountEditorDialog ||
-        showSharedPathEditorDialog ||
-        showSetupDialog ||
-        showRepairDialog
+        keepMountEditorBackdrop ||
+        keepSharedPathBackdrop ||
+        keepSetupBackdrop ||
+        keepRepairBackdrop
 
     fun launchRepairContainer(target: ContainerConfig) {
         repairTargetName = target.name
@@ -559,7 +589,7 @@ fun ContainersScreen(
 
                     item(key = "mounts_card") {
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            activeContainer.mounts.forEachIndexed { idx, mount ->
+                            activeContainer.mounts.forEach { mount ->
                                 BasicComponent(
                                     title = if (mount.isDefault) {
                                         "${mount.label.ifBlank { "默认共享目录" }}（默认）"
@@ -905,7 +935,7 @@ fun ContainersScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    AgentRegistry.ALL.forEachIndexed { idx, spec ->
+                    AgentRegistry.ALL.forEach { spec ->
                         val isInstalled = spec.id in effectiveInstalled
                         if (isInstalled) {
                             ArrowPreference(
@@ -1021,6 +1051,7 @@ fun ContainersScreen(
         title = if (editingMount == null) "添加共享目录挂载" else "编辑挂载路径",
         summary = "配置 Android 宿主机目录到容器内部路径的 PRoot 绑定",
         onDismissRequest = { showMountEditorDialog = false },
+        onDismissFinished = { if (!showMountEditorDialog || activeContainer == null) keepMountEditorBackdrop = false },
     ) {
         val currentActive = activeContainer
         if (currentActive != null) {
@@ -1133,6 +1164,7 @@ fun ContainersScreen(
         title = "修改多容器共享路径",
         summary = "所有容器将统一挂载到该容器内路径，并导出 AGYCLI_SHARED_DIR 环境变量",
         onDismissRequest = { showSharedPathEditorDialog = false },
+        onDismissFinished = { if (!showSharedPathEditorDialog) keepSharedPathBackdrop = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassTextField(
@@ -1300,6 +1332,7 @@ fun ContainersScreen(
         onDismissRequest = {
             if (setupFinished) showSetupDialog = false
         },
+        onDismissFinished = { if (!showSetupDialog) keepSetupBackdrop = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LinearProgressIndicator(
@@ -1365,6 +1398,7 @@ fun ContainersScreen(
             repairResult?.summary ?: "操作完成"
         },
         onDismissRequest = { if (!isRepairing) showRepairDialog = false },
+        onDismissFinished = { if (!showRepairDialog) keepRepairBackdrop = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (isRepairing) {
@@ -1436,18 +1470,28 @@ private fun ContainerItemCard(
     val effectiveDiskBytes = status.diskUsageBytes.takeIf { it > 0L } ?: container.cachedDiskUsageBytes
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = if (isActive) 1.5.dp else 0.dp,
-                color = if (isActive) MiuixTheme.colorScheme.primary else Color.Transparent,
-                shape = RoundedCornerShape(16.dp),
-            ),
-        insideMargin = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+        insideMargin = PaddingValues(0.dp),
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isActive) {
+                        Modifier.squircleBorder(
+                            width = 1.5.dp,
+                            color = MiuixTheme.colorScheme.primary,
+                            cornerRadius = CardDefaults.CornerRadius,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(16.dp),
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -1603,24 +1647,27 @@ private fun ContainerItemCard(
         ) {
             if (!isInstalled) {
                 ContainerDockAction(
-                    icon = MiuixIcons.Symbol.Download.toImageVector(),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Download),
+                    iconSize = 21.dp,
                     label = "部署",
                     isPrimary = true,
                     onClick = onInstallOnline,
                 )
                 ContainerDockAction(
-                    icon = MiuixIcons.Symbol.Settings.toImageVector(),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Settings),
+                    iconSize = 21.dp,
                     label = "设置",
                     onClick = onOpenSettings,
                 )
                 ContainerDockAction(
-                    icon = MiuixIcons.Symbol.More.toImageVector(),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    iconSize = 21.dp,
                     label = "更多",
                     onClick = onOpenMore,
                 )
             } else {
                 ContainerDockAction(
-                    icon = TerminalTabIcon,
+                    painter = rememberVectorPainter(TerminalTabIcon),
                     label = "终端",
                     isPrimary = true,
                     onClick = { onOpenTerminal(null) },
@@ -1628,7 +1675,8 @@ private fun ContainerItemCard(
                 when {
                     installedAgentSpecs.isEmpty() -> {
                         ContainerDockAction(
-                            icon = MiuixIcons.Symbol.Add.toImageVector(),
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                            iconSize = 21.dp,
                             label = "装Agent",
                             tintOverride = MiuixTheme.colorScheme.primary,
                             onClick = onManageAgents,
@@ -1637,7 +1685,7 @@ private fun ContainerItemCard(
                     installedAgentSpecs.size == 1 -> {
                         val only = installedAgentSpecs.first()
                         ContainerDockAction(
-                            icon = agentIconFor(only.id),
+                            painter = rememberVectorPainter(agentIconFor(only.id)),
                             label = only.shortName,
                             tintOverride = agentColorFor(only.id),
                             onClick = { onOpenTerminal(only.id) },
@@ -1645,7 +1693,7 @@ private fun ContainerItemCard(
                     }
                     else -> {
                         ContainerDockAction(
-                            icon = GenericAgentIcon,
+                            painter = rememberVectorPainter(GenericAgentIcon),
                             label = "Agent",
                             tintOverride = MiuixTheme.colorScheme.primary,
                             onClick = onManageAgents,
@@ -1653,34 +1701,40 @@ private fun ContainerItemCard(
                     }
                 }
                 ContainerDockAction(
-                    icon = MiuixIcons.Symbol.Folder.toImageVector(),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                    iconSize = 21.dp,
                     label = "文件",
                     onClick = onOpenFiles,
                 )
                 ContainerDockAction(
-                    icon = MiuixIcons.Symbol.Settings.toImageVector(),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Settings),
+                    iconSize = 21.dp,
                     label = "设置",
                     onClick = onOpenSettings,
                 )
                 ContainerDockAction(
-                    icon = if (isRunning) MiuixIcons.Symbol.Pause.toImageVector() else MiuixIcons.Symbol.Play.toImageVector(),
+                    painter = rememberSymbolPainter(if (isRunning) MiuixIcons.Symbol.Pause else MiuixIcons.Symbol.Play),
+                    iconSize = 21.dp,
                     label = if (isRunning) "停止" else "启动",
                     onClick = if (isRunning) onStop else onStart,
                 )
                 ContainerDockAction(
-                    icon = MiuixIcons.Symbol.More.toImageVector(),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    iconSize = 21.dp,
                     label = "更多",
                     onClick = onOpenMore,
                 )
             }
+        }
         }
     }
 }
 
 @Composable
 private fun ContainerDockAction(
-    icon: ImageVector,
+    painter: Painter,
     label: String,
+    iconSize: Dp = 19.dp,
     isPrimary: Boolean = false,
     tintOverride: Color? = null,
     onClick: () -> Unit,
@@ -1711,10 +1765,10 @@ private fun ContainerDockAction(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = icon,
+                painter = painter,
                 contentDescription = label,
                 tint = iconTint,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(iconSize),
             )
         }
         Text(

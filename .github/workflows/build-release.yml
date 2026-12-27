@@ -115,7 +115,11 @@ jobs:
           TITLE="AgyCLI Box ${RELEASE_TAG}"
           EXTRA_FLAGS=()
           if [[ "${IS_PRERELEASE}" == "true" ]]; then
-            TITLE="AgyCLI Box ${RELEASE_TAG} (Beta)"
+            if [[ "${RELEASE_TAG}" == *-rc* ]]; then
+              TITLE="AgyCLI Box ${RELEASE_TAG} (HyperOS 4 RC)"
+            else
+              TITLE="AgyCLI Box ${RELEASE_TAG} (Beta)"
+            fi
             EXTRA_FLAGS+=(--prerelease)
           fi
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then

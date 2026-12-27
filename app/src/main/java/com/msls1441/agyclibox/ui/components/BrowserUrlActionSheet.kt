@@ -86,6 +86,7 @@ fun BrowserUrlActionSheet(
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissFinished: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val visible = !url.isNullOrBlank()
@@ -102,6 +103,7 @@ fun BrowserUrlActionSheet(
     GlassBottomSheet(
         show = visible,
         onDismissRequest = onDismiss,
+        onDismissFinished = onDismissFinished,
         backdrop = backdrop,
         title = "打开外部链接",
         modifier = modifier,

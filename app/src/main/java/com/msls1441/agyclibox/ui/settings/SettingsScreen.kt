@@ -127,16 +127,34 @@ fun SettingsScreen(
     val pageBackdrop = rememberGlassBackdrop()
     val scrollBehavior = MiuixScrollBehavior(state = topBarState)
 
-    LaunchedEffect(listState.canScrollBackward, topBarState.heightOffsetLimit) {
-        if (listState.canScrollBackward &&
-            topBarState.heightOffsetLimit < 0f &&
-            topBarState.heightOffsetLimit > -Float.MAX_VALUE / 2f &&
-            topBarState.heightOffset == 0f
-        ) {
-            topBarState.heightOffset = topBarState.heightOffsetLimit
-            if (topBarState.contentOffset == 0f) {
-                topBarState.contentOffset = topBarState.heightOffsetLimit
+    LaunchedEffect(topBarState.heightOffsetLimit) {
+        val limit = topBarState.heightOffsetLimit
+        if (limit >= 0f || limit <= -Float.MAX_VALUE / 2f) return@LaunchedEffect
+        when {
+            listState.canScrollBackward && topBarState.heightOffset != limit -> {
+                topBarState.heightOffset = limit
+                if (topBarState.contentOffset == 0f) {
+                    topBarState.contentOffset = limit
+                }
             }
+            !listState.canScrollBackward &&
+                !listState.isScrollInProgress &&
+                topBarState.heightOffset < 0f &&
+                topBarState.heightOffset > limit -> {
+                topBarState.heightOffset = 0f
+                topBarState.contentOffset = 0f
+            }
+        }
+    }
+
+    LaunchedEffect(listState.canScrollBackward, listState.canScrollForward, listState.isScrollInProgress) {
+        if (!listState.canScrollBackward &&
+            !listState.canScrollForward &&
+            !listState.isScrollInProgress &&
+            topBarState.heightOffset != 0f
+        ) {
+            topBarState.heightOffset = 0f
+            topBarState.contentOffset = 0f
         }
     }
 
@@ -177,12 +195,26 @@ fun SettingsScreen(
     var fontDownloadJob by remember { mutableStateOf<Job?>(null) }
     var fontCacheVersion by remember { mutableIntStateOf(0) }
 
-    val anyOverlayActive = showCloneDialog ||
-        showCloneProgressDialog ||
-        showMirrorSyncDialog ||
-        showCustomMirrorDialog ||
-        showProxySheet ||
-        showFontPickerSheet
+    // Keep pageBackdrop attached through each overlay's exit animation via onDismissFinished
+    var keepCloneBackdrop by remember { mutableStateOf(false) }
+    if (showCloneDialog) keepCloneBackdrop = true
+    var keepCloneProgressBackdrop by remember { mutableStateOf(false) }
+    if (showCloneProgressDialog) keepCloneProgressBackdrop = true
+    var keepMirrorSyncBackdrop by remember { mutableStateOf(false) }
+    if (showMirrorSyncDialog) keepMirrorSyncBackdrop = true
+    var keepCustomMirrorBackdrop by remember { mutableStateOf(false) }
+    if (showCustomMirrorDialog) keepCustomMirrorBackdrop = true
+    var keepProxyBackdrop by remember { mutableStateOf(false) }
+    if (showProxySheet) keepProxyBackdrop = true
+    var keepFontPickerBackdrop by remember { mutableStateOf(false) }
+    if (showFontPickerSheet) keepFontPickerBackdrop = true
+
+    val anyOverlayActive = keepCloneBackdrop ||
+        keepCloneProgressBackdrop ||
+        keepMirrorSyncBackdrop ||
+        keepCustomMirrorBackdrop ||
+        keepProxyBackdrop ||
+        keepFontPickerBackdrop
 
     val localFontPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -677,6 +709,7 @@ fun SettingsScreen(
         title = "克隆容器",
         summary = "复制选定容器的 rootfs、软件配置与挂载目录生成新容器",
         onDismissRequest = { showCloneDialog = false },
+        onDismissFinished = { if (!showCloneDialog) keepCloneBackdrop = false },
     ) {
         if (installedContainers.isEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -794,6 +827,7 @@ fun SettingsScreen(
         },
         summary = cloneProgress.message.ifBlank { "准备克隆容器..." },
         onDismissRequest = { if (cloneFinished) showCloneProgressDialog = false },
+        onDismissFinished = { if (!showCloneProgressDialog) keepCloneProgressBackdrop = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             LinearProgressIndicator(
@@ -866,6 +900,7 @@ fun SettingsScreen(
             else -> "镜像同步已完成"
         },
         onDismissRequest = { if (!isSyncingMirror) showMirrorSyncDialog = false },
+        onDismissFinished = { if (!showMirrorSyncDialog) keepMirrorSyncBackdrop = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (isSyncingMirror) {
@@ -915,6 +950,7 @@ fun SettingsScreen(
         title = "自定义 Ubuntu Ports 镜像源",
         summary = "输入如 https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/",
         onDismissRequest = { showCustomMirrorDialog = false },
+        onDismissFinished = { if (!showCustomMirrorDialog) keepCustomMirrorBackdrop = false },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassTextField(
@@ -999,6 +1035,7 @@ fun SettingsScreen(
         title = "网络代理 (Clash / HTTP / SOCKS5)",
         allowDismiss = !isTestingProxy,
         onDismissRequest = { if (!isTestingProxy) showProxySheet = false },
+        onDismissFinished = { if (!showProxySheet) keepProxyBackdrop = false },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -1025,7 +1062,7 @@ fun SettingsScreen(
                     Triple("Mihomo / Verge (7897)", "http://127.0.0.1:7897", "socks5h://127.0.0.1:7897"),
                     Triple("v2rayNG (10809)", "http://127.0.0.1:10809", "socks5h://127.0.0.1:10808"),
                 )
-                presets.forEachIndexed { idx, (label, httpUrl, socksUrl) ->
+                presets.forEach { (label, httpUrl, socksUrl) ->
                     BasicComponent(
                         title = label,
                         summary = "$httpUrl · $socksUrl",
@@ -1137,6 +1174,7 @@ fun SettingsScreen(
         onDismissRequest = {
             if (downloadingFontId == null) showFontPickerSheet = false
         },
+        onDismissFinished = { if (!showFontPickerSheet) keepFontPickerBackdrop = false },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -1192,7 +1230,7 @@ fun SettingsScreen(
                 if (items.isNotEmpty()) {
                     SmallTitle(text = category.title)
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
-                        items.forEachIndexed { idx, spec ->
+                        items.forEach { spec ->
                             val isSelected = currentAppearance.fontId == spec.id
                             val isLocal = remember(fontCacheVersion, downloadingFontId, spec.id) {
                                 TerminalFontManager.isFontAvailableLocally(context.filesDir, spec.id)

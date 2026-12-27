@@ -41,6 +41,7 @@ class WebUiWebViewPool {
         var expectedPort: Int? = null
         var retryCount: Int = 0
         var pendingRetry: Boolean = false
+        var isDestroyed: Boolean = false
         var lastBackgroundColorArgb: Int = AndroidColor.TRANSPARENT
 
         var isPageLoading by mutableStateOf(true)
@@ -169,7 +170,13 @@ class WebUiWebViewPool {
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
-                if (!entry.pendingRetry && entry.pageErrorMessage == null) {
+                if (WebUiProtocolHelpers.isLocalHubUrl(url, entry.expectedPort) &&
+                    !entry.pendingRetry &&
+                    entry.pageErrorMessage == null
+                ) {
+                    entry.retryCount = 0
+                    entry.canGoBack = view?.canGoBack() == true
+                    view?.evaluateJavascript(ANDROID_WEBVIEW_AUDIO_SHIM_JS, null)
                     entry.hasRenderedFirstPage = true
                     entry.isPageLoading = false
                     entry.pageProgress = 100
@@ -202,9 +209,14 @@ class WebUiWebViewPool {
                     entry.isPageLoading = true
                     entry.pageErrorMessage = null
                     val targetUrl = request.url?.toString()
+                    val scheduledRevision = entry.loadedRevision
                     view?.postDelayed(
                         {
-                            if (entries[containerId] === entry) {
+                            if (!entry.isDestroyed &&
+                                entries[containerId] === entry &&
+                                entry.loadedRevision == scheduledRevision &&
+                                entry.pendingRetry
+                            ) {
                                 if (!targetUrl.isNullOrBlank()) {
                                     view.loadUrl(targetUrl)
                                 } else {
@@ -347,6 +359,7 @@ class WebUiWebViewPool {
         entry.loadedRawHubUrl = rawHubUrl
         entry.loadedRevision = revision
         entry.retryCount = 0
+        entry.pendingRetry = false
         entry.pageErrorMessage = null
         entry.pageProgress = 5
         entry.isPageLoading = true
@@ -365,6 +378,7 @@ class WebUiWebViewPool {
     fun reload(containerId: String, isDark: Boolean) {
         val entry = entries[containerId] ?: return
         entry.retryCount = 0
+        entry.pendingRetry = false
         entry.pageErrorMessage = null
         entry.pageProgress = 5
         entry.isPageLoading = true
@@ -378,13 +392,17 @@ class WebUiWebViewPool {
 
     fun evict(containerId: String) {
         val removed = entries.remove(containerId) ?: return
+        removed.isDestroyed = true
         destroyWebViewSafely(removed.webView)
     }
 
     fun destroyAll() {
         val snapshot = entries.values.toList()
         entries.clear()
-        snapshot.forEach { destroyWebViewSafely(it.webView) }
+        snapshot.forEach {
+            it.isDestroyed = true
+            destroyWebViewSafely(it.webView)
+        }
     }
 
     private fun destroyWebViewSafely(webView: WebView) {
@@ -392,6 +410,7 @@ class WebUiWebViewPool {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.stopLoading()
             webView.webChromeClient = null
+            webView.webViewClient = WebViewClient()
             webView.loadUrl("about:blank")
             webView.clearHistory()
             webView.removeAllViews()

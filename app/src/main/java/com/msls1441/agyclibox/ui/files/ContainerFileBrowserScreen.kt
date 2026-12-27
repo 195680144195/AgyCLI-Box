@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -681,11 +683,25 @@ fun ContainerFileBrowserScreen(
             if (dirKey != lastLoadedDirKey) {
                 lastLoadedDirKey = dirKey
                 val savedPos = directoryScrollCache[dirKey]
-                if (savedPos != null) {
+                val restoredScrolled = if (savedPos != null) {
                     val safeIndex = savedPos.first.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-                    listState.scrollToItem(safeIndex, savedPos.second.coerceAtLeast(0))
+                    val safeOffset = savedPos.second.coerceAtLeast(0)
+                    listState.scrollToItem(safeIndex, safeOffset)
+                    safeIndex > 0 || safeOffset > 0
                 } else {
                     listState.scrollToItem(0, 0)
+                    false
+                }
+                // Sync GlassTopAppBar scrollBehavior after programmatic scrollToItem
+                scrollBehavior.state.overscrollOffset = 0f
+                if (!restoredScrolled) {
+                    scrollBehavior.state.heightOffset = 0f
+                    scrollBehavior.state.contentOffset = 0f
+                } else if (scrollBehavior.state.heightOffsetLimit < 0f &&
+                    scrollBehavior.state.heightOffsetLimit > -Float.MAX_VALUE / 2f
+                ) {
+                    scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+                    scrollBehavior.state.contentOffset = scrollBehavior.state.heightOffsetLimit
                 }
             }
         }.onFailure { err ->
@@ -821,16 +837,6 @@ fun ContainerFileBrowserScreen(
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (containers.size > 1) {
-                                    GlassIconButton(onClick = { showContainerPicker = true }) {
-                                        Icon(
-                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Layers),
-                                            contentDescription = "切换容器",
-                                            modifier = Modifier.size(26.dp),
-                                            tint = MiuixTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                }
                                 GlassIconButton(onClick = { showSearchOverlay = true }) {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
@@ -1304,29 +1310,42 @@ fun ContainerFileBrowserScreen(
 
         // Native HyperOS 4 GlassSearchOverlay for current directory
         val searchListState = rememberLazyListState()
+        var searchSnapshotEntries by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
+        if (showSearchOverlay) {
+            searchSnapshotEntries = displayedEntries
+        }
         val searchTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
             GlassSearchOverlayDefaults.BarHeight +
             GlassSearchOverlayDefaults.VerticalPadding * 2 +
             16.dp
-        val searchBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+        val searchBottomInset = WindowInsets.navigationBars
+            .exclude(WindowInsets.ime)
+            .asPaddingValues()
+            .calculateBottomPadding() + 24.dp
         GlassSearchOverlay(
             expanded = showSearchOverlay,
             onDismissRequest = { showSearchOverlay = false },
-            scrollMaterialThreshold = 16.dp,
+            scrollMaterialThreshold = GlassSearchOverlayDefaults.VerticalPadding + 16.dp,
             label = "筛选当前目录中的文件或文件夹...",
             blurEnabled = blurEnabled,
             scrollOffset = {
-                if (searchListState.firstVisibleItemIndex > 0) {
-                    Float.MAX_VALUE
-                } else {
-                    searchListState.firstVisibleItemScrollOffset.toFloat()
+                when {
+                    searchListState.layoutInfo.totalItemsCount == 0 -> 0f
+                    searchListState.firstVisibleItemIndex > 0 -> Float.MAX_VALUE
+                    else -> searchListState.firstVisibleItemScrollOffset.toFloat()
                 }
             },
         ) { query ->
             val trimmed = query.trim()
-            val results = remember(displayedEntries, trimmed) {
-                if (trimmed.isEmpty()) displayedEntries
-                else displayedEntries.filter { it.name.contains(trimmed, ignoreCase = true) }
+            val sourceEntries = if (showSearchOverlay) displayedEntries else searchSnapshotEntries
+            val results = remember(sourceEntries, trimmed) {
+                if (trimmed.isEmpty()) sourceEntries
+                else sourceEntries.filter { it.name.contains(trimmed, ignoreCase = true) }
+            }
+            LaunchedEffect(showSearchOverlay, trimmed) {
+                if (searchListState.firstVisibleItemIndex != 0 || searchListState.firstVisibleItemScrollOffset != 0) {
+                    searchListState.scrollToItem(0)
+                }
             }
             LazyColumn(
                 state = searchListState,
@@ -1353,9 +1372,23 @@ fun ContainerFileBrowserScreen(
                         val fileSymbol = remember(entry.name, entry.isDirectory) {
                             symbolForFileEntry(entry)
                         }
-                        val topRadius = if (idx == 0) CardDefaults.CornerRadius else 0.dp
-                        val bottomRadius = if (idx == lastSearchIdx) CardDefaults.CornerRadius else 0.dp
+                        val isFirst = idx == 0
+                        val isLast = idx == lastSearchIdx
+                        val topRadius = if (isFirst) CardDefaults.CornerRadius else 0.dp
+                        val bottomRadius = if (isLast) CardDefaults.CornerRadius else 0.dp
                         val rowColor = MiuixTheme.colorScheme.surfaceContainer
+                        val seamBleed = if (!isLast && bottomRadius == 0.dp && rowColor.alpha == 1f) {
+                            Modifier.drawBehind {
+                                val bleedTop = (size.height - 2f).coerceAtLeast(0f)
+                                drawRect(
+                                    color = rowColor,
+                                    topLeft = Offset(0f, bleedTop),
+                                    size = Size(size.width, size.height - bleedTop + 2f),
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
                         val bgModifier = if (topRadius == 0.dp && bottomRadius == 0.dp) {
                             Modifier.background(rowColor)
                         } else {
@@ -1364,6 +1397,7 @@ fun ContainerFileBrowserScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(seamBleed)
                                 .then(bgModifier),
                         ) {
                             BasicComponent(
@@ -1382,6 +1416,7 @@ fun ContainerFileBrowserScreen(
                                     )
                                 },
                                 onClick = {
+                                    searchSnapshotEntries = results
                                     showSearchOverlay = false
                                     currentContainer?.let { openEntryDirectly(it, entry) }
                                 },
@@ -1693,7 +1728,7 @@ fun ContainerFileBrowserScreen(
         ) {
             SmallTitle(text = "排序方式（文件夹始终置顶）")
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                FileSortOption.entries.forEachIndexed { idx, opt ->
+                FileSortOption.entries.forEach { opt ->
                     RadioButtonPreference(
                         title = opt.label,
                         selected = opt == sortOption,
@@ -1747,7 +1782,7 @@ fun ContainerFileBrowserScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                list.forEachIndexed { idx, container ->
+                list.forEach { container ->
                     RadioButtonPreference(
                         title = container.name,
                         summary = container.installProfile.displayName,
