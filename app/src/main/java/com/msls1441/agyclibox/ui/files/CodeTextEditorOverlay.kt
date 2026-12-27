@@ -160,7 +160,7 @@ private data class EditorSegmentSlice(
  * [SEGMENT_EDIT_MAX_CHARS], so neither tall multi-line files nor single-line 1 MB minified
  * files can trigger Compose Constraints overflow, StaticLayout ANR, or IME Binder limits.
  */
-private fun buildEditorSegments(text: String, lineStarts: List<Int>): List<EditorSegmentSlice> {
+private fun buildEditorSegments(text: String, lineStarts: IntArray): List<EditorSegmentSlice> {
     if (text.isEmpty() || lineStarts.isEmpty()) {
         return listOf(EditorSegmentSlice(0, text.length, 0, 1))
     }
