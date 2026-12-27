@@ -290,11 +290,18 @@ class ContainerRepairManager(
 
             val hosts = File(etcDir, "hosts")
             if (!hosts.exists() || hosts.length() == 0L) {
-                hosts.writeText("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n")
+                writeTextSafelyUnderRoot(
+                    rootfsDir = rootfsDir,
+                    relativePath = "etc/hosts",
+                    content = "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n",
+                )
             }
 
-            val aptConfDir = File(etcDir, "apt/apt.conf.d").apply { mkdirs() }
-            File(aptConfDir, "99agyclibox-proot").writeText("APT::Sandbox::User \"root\";\n")
+            writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "etc/apt/apt.conf.d/99agyclibox-proot",
+                content = "APT::Sandbox::User \"root\";\n",
+            )
 
             val ipcDir = File(rootfsDir, "tmp/.agycli").apply {
                 mkdirs()
@@ -421,25 +428,73 @@ class ContainerRepairManager(
             CodexConfigManager.saveDraft(configFile, loaded.rawText, updatedDraft)
         }
 
+        /**
+         * Symlink-safe writer for host-side writes inside a guest-writable `rootfsDir`.
+         * Rejects any symlink component along parent directories that escapes [rootfsDir],
+         * unlinks any leaf symlink before writing, and replaces atomically.
+         */
+        fun writeTextSafelyUnderRoot(
+            rootfsDir: File,
+            relativePath: String,
+            content: String,
+            executable: Boolean = false,
+        ): File {
+            val cleanRel = relativePath.trim().trimStart('/')
+            require(cleanRel.isNotEmpty() && !cleanRel.split('/').any { it == ".." || it == "." }) {
+                "Unsafe relative path under rootfs: $relativePath"
+            }
+            val segments = cleanRel.split('/').filter { it.isNotEmpty() }
+            val canonicalRoot = rootfsDir.canonicalFile.toPath()
+            var dir = rootfsDir.apply { mkdirs() }
+            for (i in 0 until segments.lastIndex) {
+                val next = File(dir, segments[i])
+                val nextPath = next.toPath()
+                if (Files.isSymbolicLink(nextPath)) {
+                    Files.deleteIfExists(nextPath)
+                }
+                if (!next.exists()) {
+                    next.mkdirs()
+                }
+                if (!next.canonicalFile.toPath().startsWith(canonicalRoot)) {
+                    throw SecurityException("Parent path escapes rootfs: $relativePath")
+                }
+                dir = next
+            }
+            val target = File(dir, segments.last())
+            writeTextAtomic(target, content)
+            target.setReadable(true, false)
+            if (executable) {
+                target.setExecutable(true, false)
+            }
+            return target
+        }
+
         fun writeTextAtomic(targetFile: File, content: String) {
             val parent = targetFile.parentFile?.apply { mkdirs() }
-            val tmpFile = File(parent, ".${targetFile.name}.${System.nanoTime()}.tmp")
+            val targetPath = targetFile.toPath()
+            val tmpFile = File(parent, ".agycli_${System.nanoTime()}.tmp")
             try {
                 tmpFile.writeText(content, Charsets.UTF_8)
+                if (Files.isSymbolicLink(targetPath)) {
+                    Files.deleteIfExists(targetPath)
+                }
                 runCatching {
                     Files.move(
                         tmpFile.toPath(),
-                        targetFile.toPath(),
+                        targetPath,
                         StandardCopyOption.REPLACE_EXISTING,
                         StandardCopyOption.ATOMIC_MOVE,
                     )
                 }.recoverCatching {
                     Files.move(
                         tmpFile.toPath(),
-                        targetFile.toPath(),
+                        targetPath,
                         StandardCopyOption.REPLACE_EXISTING,
                     )
                 }.getOrElse {
+                    if (Files.isSymbolicLink(targetPath)) {
+                        Files.deleteIfExists(targetPath)
+                    }
                     targetFile.writeText(content, Charsets.UTF_8)
                 }
             } finally {
@@ -450,11 +505,13 @@ class ContainerRepairManager(
         }
 
         fun installUrlBrowserShims(rootfsDir: File) {
-            val localBin = File(rootfsDir, "usr/local/bin").apply { mkdirs() }
-            val primary = File(localBin, "agycli-open-url")
-            primary.writeText(OPEN_URL_SHIM_SCRIPT)
-            primary.setReadable(true, false)
-            primary.setExecutable(true, false)
+            val primary = writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "usr/local/bin/agycli-open-url",
+                content = OPEN_URL_SHIM_SCRIPT,
+                executable = true,
+            )
+            val localBin = primary.parentFile ?: File(rootfsDir, "usr/local/bin")
 
             for (alias in BROWSER_SHIM_NAMES) {
                 val aliasFile = File(localBin, alias)
@@ -465,9 +522,12 @@ class ContainerRepairManager(
                     }
                     Files.createSymbolicLink(aliasPath, Paths.get("agycli-open-url"))
                 }.onFailure {
-                    primary.copyTo(aliasFile, overwrite = true)
-                    aliasFile.setReadable(true, false)
-                    aliasFile.setExecutable(true, false)
+                    writeTextSafelyUnderRoot(
+                        rootfsDir = rootfsDir,
+                        relativePath = "usr/local/bin/$alias",
+                        content = OPEN_URL_SHIM_SCRIPT,
+                        executable = true,
+                    )
                 }
             }
         }
@@ -557,9 +617,12 @@ class ContainerRepairManager(
                     appendLine("unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY")
                 }
             }
-            proxyScript.writeText(content)
-            proxyScript.setReadable(true, false)
-            proxyScript.setExecutable(true, false)
+            writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "etc/profile.d/agyclibox_proxy.sh",
+                content = content,
+                executable = true,
+            )
 
             ensureIdempotentShellEnv(rootfsDir)
         }
@@ -575,7 +638,11 @@ class ContainerRepairManager(
             val tzId = timeZone.id?.trim().orEmpty()
             if (tzId.isEmpty() || tzId.contains("..")) return
             val etcDir = File(rootfsDir, "etc").apply { mkdirs() }
-            File(etcDir, "timezone").writeText("$tzId\n")
+            writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "etc/timezone",
+                content = "$tzId\n",
+            )
 
             val zoneFile = File(rootfsDir, "usr/share/zoneinfo/$tzId")
             if (zoneFile.exists() && zoneFile.isFile) {
@@ -587,7 +654,10 @@ class ContainerRepairManager(
                     }
                     Files.createSymbolicLink(localtimePath, Paths.get("/usr/share/zoneinfo/$tzId"))
                 }.onFailure {
-                    runCatching { zoneFile.copyTo(localtime, overwrite = true) }
+                    runCatching {
+                        if (Files.isSymbolicLink(localtimePath)) Files.deleteIfExists(localtimePath)
+                        zoneFile.copyTo(localtime, overwrite = true)
+                    }
                 }
             }
         }
@@ -598,24 +668,29 @@ class ContainerRepairManager(
          * `/root/.profile` and `/root/.bashrc`.
          */
         fun ensureIdempotentShellEnv(rootfsDir: File) {
-            val profileDir = File(rootfsDir, "etc/profile.d").apply { mkdirs() }
-            val envScript = File(profileDir, "agyclibox_env.sh")
-            envScript.writeText(AGYCLIBOX_ENV_PROFILE_SCRIPT)
-            envScript.setReadable(true, false)
-            envScript.setExecutable(true, false)
+            writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "etc/profile.d/agyclibox_env.sh",
+                content = AGYCLIBOX_ENV_PROFILE_SCRIPT,
+                executable = true,
+            )
 
             val rootDir = File(rootfsDir, "root").apply { mkdirs() }
 
             val profileFile = File(rootDir, ".profile")
-            if (profileFile.exists()) {
+            if (profileFile.exists() && !Files.isSymbolicLink(profileFile.toPath())) {
                 val cleanedProfile = cleanLegacyAgycliShellRc(
                     runCatching { profileFile.readText() }.getOrDefault(""),
                 )
-                profileFile.writeText(if (cleanedProfile.isEmpty()) "" else "$cleanedProfile\n")
+                writeTextSafelyUnderRoot(
+                    rootfsDir = rootfsDir,
+                    relativePath = "root/.profile",
+                    content = if (cleanedProfile.isEmpty()) "" else "$cleanedProfile\n",
+                )
             }
 
             val bashrcFile = File(rootDir, ".bashrc")
-            val existingBashrc = if (bashrcFile.exists()) {
+            val existingBashrc = if (bashrcFile.exists() && !Files.isSymbolicLink(bashrcFile.toPath())) {
                 runCatching { bashrcFile.readText() }.getOrDefault("")
             } else {
                 ""
@@ -626,7 +701,11 @@ class ContainerRepairManager(
             } else {
                 "$cleanedBashrc\n\n$BASHRC_MANAGED_BLOCK\n"
             }
-            bashrcFile.writeText(updatedBashrc)
+            writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "root/.bashrc",
+                content = updatedBashrc,
+            )
         }
 
         internal fun cleanLegacyAgycliShellRc(raw: String): String {

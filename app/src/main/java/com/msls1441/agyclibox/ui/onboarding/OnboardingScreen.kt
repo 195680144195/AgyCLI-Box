@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -56,6 +56,7 @@ import com.msls1441.agyclibox.model.SetupPhase
 import com.msls1441.agyclibox.model.SetupProgress
 import com.msls1441.agyclibox.ui.components.ContainerSetupForm
 import com.msls1441.agyclibox.ui.components.formatBytes
+import com.msls1441.agyclibox.ui.components.querySafDocumentMeta
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -113,6 +114,8 @@ fun OnboardingScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var isSetupRunning by remember { mutableStateOf(false) }
+
     val stepTitles = listOf(
         "欢迎使用",
         "存储访问权限",
@@ -151,11 +154,13 @@ fun OnboardingScreen(
                 if (step > 0) {
                     TextButton(
                         text = "上一步",
+                        enabled = !isSetupRunning,
                         onClick = { step = (step - 1).coerceAtLeast(0) },
                     )
                 } else {
                     TextButton(
                         text = "跳过引导",
+                        enabled = !isSetupRunning,
                         onClick = {
                             scope.launch {
                                 containerRepository.ensureDefaultContainer()
@@ -179,6 +184,7 @@ fun OnboardingScreen(
                 } else {
                     TextButton(
                         text = "稍后配置，直接进入",
+                        enabled = !isSetupRunning,
                         onClick = {
                             scope.launch {
                                 containerRepository.ensureDefaultContainer()
@@ -241,6 +247,7 @@ fun OnboardingScreen(
                         containerManager = containerManager,
                         backdrop = contentBackdrop,
                         contentPadding = pagePadding,
+                        onRunningChange = { isSetupRunning = it },
                         onFinish = {
                             scope.launch {
                                 settingsRepository.setOnboardingCompleted(true)
@@ -621,6 +628,7 @@ private fun InitialContainerSetupStep(
     containerManager: ContainerManager,
     backdrop: Backdrop?,
     contentPadding: PaddingValues,
+    onRunningChange: (Boolean) -> Unit,
     onFinish: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -650,16 +658,7 @@ private fun InitialContainerSetupStep(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            var displayName = "offline-rootfs.tar.gz"
-            var sizeBytes = 0L
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: displayName
-                    if (sizeIdx >= 0) sizeBytes = cursor.getLong(sizeIdx)
-                }
-            }
+            val (displayName, sizeBytes) = querySafDocumentMeta(context, uri, "offline-rootfs.tar.gz")
             selectedOfflineSpec = OfflinePackageSpec(
                 sourceUriOrPath = uri.toString(),
                 sourceType = OfflinePackageSourceType.SAF_URI,
@@ -777,45 +776,55 @@ private fun InitialContainerSetupStep(
                 } else {
                     val offlineSpec = selectedOfflineSpec
                     if (useOfflinePackage && offlineSpec == null) {
-                        setupLogs += "[Error] 请先选择离线组件包文件"
+                        val msg = "请先选择离线组件包文件"
+                        setupLogs += "[Error] $msg"
+                        logsExpanded = true
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         return@Button
                     }
                     isRunning = true
+                    onRunningChange(true)
                     setupLogs.clear()
                     scope.launch {
-                        settingsRepository.setDefaultInstallProfile(selectedProfile)
-                        settingsRepository.setDefaultMirrorSource(selectedMirror, customUrlState.text.toString())
-                        val existing = containerRepository.ensureDefaultContainer()
-                        val updated = existing.copy(
-                            name = nameState.text.toString().trim().ifEmpty { existing.name },
-                            installProfile = selectedProfile,
-                            selectedAgents = AgentRegistry.normalizeIds(selectedAgents),
-                            mirrorSource = selectedMirror,
-                            customMirrorUrl = customUrlState.text.toString().trim(),
-                        )
-                        containerRepository.upsertContainer(updated)
-                        val flow = if (useOfflinePackage && offlineSpec != null) {
-                            containerManager.importOfflinePackage(
-                                containerId = updated.id,
-                                spec = offlineSpec,
-                                profileOverride = selectedProfile,
-                                selectedAgentsOverride = selectedAgents,
+                        try {
+                            settingsRepository.setDefaultInstallProfile(selectedProfile)
+                            settingsRepository.setDefaultMirrorSource(selectedMirror, customUrlState.text.toString())
+                            val existing = containerRepository.ensureDefaultContainer()
+                            val updated = existing.copy(
+                                name = nameState.text.toString().trim().ifEmpty { existing.name },
+                                installProfile = selectedProfile,
+                                selectedAgents = AgentRegistry.normalizeIds(selectedAgents),
+                                mirrorSource = selectedMirror,
+                                customMirrorUrl = customUrlState.text.toString().trim(),
                             )
-                        } else {
-                            containerManager.setupContainerOnline(
-                                containerId = updated.id,
-                                profileOverride = selectedProfile,
-                                selectedAgentsOverride = selectedAgents,
-                            )
-                        }
-                        flow.collect { progress ->
-                            progressState = progress
-                            progress.logLine?.let { line ->
-                                setupLogs += line
+                            containerRepository.upsertContainer(updated)
+                            val flow = if (useOfflinePackage && offlineSpec != null) {
+                                containerManager.importOfflinePackage(
+                                    containerId = updated.id,
+                                    spec = offlineSpec,
+                                    profileOverride = selectedProfile,
+                                    selectedAgentsOverride = selectedAgents,
+                                )
+                            } else {
+                                containerManager.setupContainerOnline(
+                                    containerId = updated.id,
+                                    profileOverride = selectedProfile,
+                                    selectedAgentsOverride = selectedAgents,
+                                )
                             }
-                            if (progress.phase == SetupPhase.COMPLETED || progress.phase == SetupPhase.FAILED) {
-                                isRunning = false
+                            flow.collect { progress ->
+                                progressState = progress
+                                progress.logLine?.let { line ->
+                                    setupLogs += line
+                                }
                             }
+                        } catch (t: Throwable) {
+                            val err = t.message ?: t.javaClass.simpleName
+                            progressState = progressState.copy(phase = SetupPhase.FAILED, message = err)
+                            setupLogs += "[Error] $err"
+                        } finally {
+                            isRunning = false
+                            onRunningChange(false)
                         }
                     }
                 }

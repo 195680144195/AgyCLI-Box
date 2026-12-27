@@ -7,11 +7,14 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -28,6 +31,22 @@ class CrashReportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Ensure light system bar icons over our dark #0F1117 crash screen despite Theme.Material.Light parent.
+        window.statusBarColor = Color.parseColor("#0F1117")
+        window.navigationBarColor = Color.parseColor("#0F1117")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+        }
 
         val reportText = intent.getStringExtra(EXTRA_CRASH_REPORT)
             ?.takeIf { it.isNotBlank() }
@@ -47,11 +66,27 @@ class CrashReportActivity : Activity() {
             setBackgroundColor(Color.parseColor("#0F1117"))
             setPadding(dp(18), dp(18), dp(18), dp(18))
             setOnApplyWindowInsetsListener { v, insets ->
-                @Suppress("DEPRECATION")
-                val top = insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                val bottom = insets.systemWindowInsetBottom
-                v.setPadding(dp(18), dp(18) + top, dp(18), dp(18) + bottom)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val sys = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                    )
+                    v.setPadding(
+                        dp(18) + sys.left,
+                        dp(18) + sys.top,
+                        dp(18) + sys.right,
+                        dp(18) + sys.bottom,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    val top = insets.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    val bottom = insets.systemWindowInsetBottom
+                    @Suppress("DEPRECATION")
+                    val left = insets.systemWindowInsetLeft
+                    @Suppress("DEPRECATION")
+                    val right = insets.systemWindowInsetRight
+                    v.setPadding(dp(18) + left, dp(18) + top, dp(18) + right, dp(18) + bottom)
+                }
                 insets
             }
         }

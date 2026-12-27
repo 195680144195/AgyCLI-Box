@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -218,16 +219,23 @@ private fun AgyCliBoxRoot(
     var showAboutScreen by rememberSaveable { mutableStateOf(false) }
 
     var keepBrowserSheetBackdrop by remember { mutableStateOf(false) }
-    if (!pendingBrowserUrl.isNullOrBlank()) {
-        keepBrowserSheetBackdrop = true
+    val browserSheetVisible = !pendingBrowserUrl.isNullOrBlank()
+    SideEffect {
+        if (browserSheetVisible && !keepBrowserSheetBackdrop) {
+            keepBrowserSheetBackdrop = true
+        }
     }
 
     // Update check states (shared across startup auto-check, Settings, and About)
     var pendingUpdateDialog by remember { mutableStateOf<UpdateCheckOutcome.UpdateAvailable?>(null) }
     var lastRenderedUpdateDialog by remember { mutableStateOf<UpdateCheckOutcome.UpdateAvailable?>(null) }
-    if (pendingUpdateDialog != null) {
-        lastRenderedUpdateDialog = pendingUpdateDialog
+    SideEffect {
+        val currentPending = pendingUpdateDialog
+        if (currentPending != null && lastRenderedUpdateDialog !== currentPending) {
+            lastRenderedUpdateDialog = currentPending
+        }
     }
+    val effectiveUpdateDialog = pendingUpdateDialog ?: lastRenderedUpdateDialog
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var startupUpdateChecked by rememberSaveable { mutableStateOf(false) }
 
@@ -430,7 +438,7 @@ private fun AgyCliBoxRoot(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (rootOverlayBackdrop != null && (keepBrowserSheetBackdrop || lastRenderedUpdateDialog != null)) {
+                            if (rootOverlayBackdrop != null && (browserSheetVisible || keepBrowserSheetBackdrop || effectiveUpdateDialog != null)) {
                                 Modifier.layerBackdrop(rootOverlayBackdrop)
                             } else {
                                 Modifier
@@ -502,7 +510,7 @@ private fun AgyCliBoxRoot(
                 val guiMountedInTransition = tabTransition.currentState == MainTab.GUI ||
                     tabTransition.targetState == MainTab.GUI
                 val backdropForActiveTab = if (guiMountedInTransition) guiSurfaceBackdrop else backdrop
-                val globalOverlayActive = keepBrowserSheetBackdrop || lastRenderedUpdateDialog != null
+                val globalOverlayActive = browserSheetVisible || keepBrowserSheetBackdrop || effectiveUpdateDialog != null
                 val captureRootForGlobalOverlay = rootOverlayBackdrop != null &&
                     globalOverlayActive &&
                     !(guiMountedInTransition && !hasOverlayOpen)
@@ -1000,7 +1008,7 @@ private fun AgyCliBoxRoot(
 
             UpdateAvailableDialog(
                 show = pendingUpdateDialog != null,
-                update = lastRenderedUpdateDialog,
+                update = effectiveUpdateDialog,
                 backdrop = globalBackdrop,
                 onDismiss = { pendingUpdateDialog = null },
                 onDismissFinished = {

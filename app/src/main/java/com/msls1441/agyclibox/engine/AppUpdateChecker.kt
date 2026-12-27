@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.net.HttpURLConnection
@@ -260,7 +259,7 @@ object AppUpdateChecker {
         val host = targetUrl.host.lowercase()
         if (proxyConfig.noProxy.isNotBlank()) {
             val bypassed = proxyConfig.noProxy.split(',')
-                .map { it.trim().lowercase().removePrefix(".") }
+                .map { it.trim().lowercase().removePrefix("*.").removePrefix(".") }
                 .filter { it.isNotEmpty() }
                 .any { rule -> rule == "*" || host == rule || host.endsWith(".$rule") }
             if (bypassed) return null

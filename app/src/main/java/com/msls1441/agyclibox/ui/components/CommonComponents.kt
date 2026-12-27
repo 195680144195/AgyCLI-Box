@@ -1,5 +1,8 @@
 package com.msls1441.agyclibox.ui.components
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,5 +92,33 @@ fun formatBytes(bytes: Long): String {
         value /= 1024.0
         idx++
     }
-    return if (idx == 0) "${bytes} B" else String.format("%.1f %s", value, units[idx])
+    return if (idx == 0) "${bytes} B" else String.format(java.util.Locale.US, "%.1f %s", value, units[idx])
+}
+
+/**
+ * Safely queries `DISPLAY_NAME` and `SIZE` from a SAF document [Uri], catching `SecurityException`
+ * and provider errors from third-party/cloud document providers.
+ */
+fun querySafDocumentMeta(
+    context: Context,
+    uri: Uri,
+    defaultDisplayName: String,
+): Pair<String, Long> {
+    var displayName = defaultDisplayName
+    var sizeBytes = 0L
+    runCatching {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: displayName
+                }
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                }
+            }
+        }
+    }
+    return displayName to sizeBytes
 }

@@ -91,8 +91,10 @@ import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
 import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -246,10 +248,13 @@ fun WebUiTabScreen(
                         callback.onReceiveValue(null)
                     }
                 },
-                onRequestWebPermission = { request, _ ->
+                onRequestWebPermission = { request, expectedPort ->
                     val originUrl = request.origin?.toString()
                     val wantsAudio = PermissionRequest.RESOURCE_AUDIO_CAPTURE in request.resources
-                    if (!wantsAudio || !WebUiProtocolHelpers.isLocalHubUrl(originUrl, expectedPort = null)) {
+                    val allowedOrigin = expectedPort != null &&
+                        expectedPort > 0 &&
+                        WebUiProtocolHelpers.isLocalHubUrl(originUrl, expectedPort)
+                    if (!wantsAudio || !allowedOrigin) {
                         runCatching { request.deny() }
                     } else {
                         val grantedNow = ContextCompat.checkSelfPermission(
@@ -312,9 +317,14 @@ fun WebUiTabScreen(
         onToggleFullscreen(false)
     }
 
+    val canOpenNewGui = containers.size > 1 ||
+        (uiState.isContainerInstalled &&
+            activeSession?.phase != WebUiPhase.RUNNING &&
+            activeSession?.phase != WebUiPhase.STARTING)
+
     val openNewGuiAction: () -> Unit = {
         if (containers.size <= 1) {
-            scope.launch { sessionManager.restartActiveContainer() }
+            scope.launch { sessionManager.ensureStartedForActiveContainer() }
         } else {
             showContainerPicker = true
         }
@@ -370,7 +380,7 @@ fun WebUiTabScreen(
                     activeContainerId = activeContainerId,
                     activeContainerName = activeContainerName,
                     openSessions = openSessions,
-                    canOpenNew = containers.size > 1 || uiState.isContainerInstalled,
+                    canOpenNew = canOpenNewGui,
                     onOpenDrawer = { showDrawer = true },
                     onSelectSession = { containerId ->
                         scope.launch { sessionManager.switchToContainerTab(containerId) }
@@ -467,6 +477,7 @@ fun WebUiTabScreen(
                     activeSession.phase == WebUiPhase.RUNNING && webEntry != null -> {
                         WebUiWebViewHost(
                             entry = webEntry,
+                            webViewPool = webViewPool,
                             hostBackgroundArgb = surfaceArgb,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -554,7 +565,7 @@ fun WebUiTabScreen(
             activeSession = activeSession,
             openSessions = openSessions,
             isContainerInstalled = uiState.isContainerInstalled,
-            canOpenNew = containers.size > 1 || uiState.isContainerInstalled,
+            canOpenNew = canOpenNewGui,
             hasMicPermission = hasMicPermission,
             onRequestMicPermission = {
                 showDrawer = false
@@ -705,6 +716,16 @@ fun WebUiTabScreen(
     }
 
     // Multi-Container GUI Picker GlassDialog (always composed)
+    var pickerInstalledMap by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    LaunchedEffect(showContainerPicker, containers) {
+        if (showContainerPicker) {
+            pickerInstalledMap = withContext(Dispatchers.IO) {
+                containers.associate { c ->
+                    c.id to ContainerPaths.isRootfsPopulated(context.filesDir, c.id)
+                }
+            }
+        }
+    }
     GlassDialog(
         show = showContainerPicker,
         backdrop = null,
@@ -721,7 +742,7 @@ fun WebUiTabScreen(
             ) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     containers.forEachIndexed { index, container ->
-                        val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
+                        val installed = pickerInstalledMap[container.id] ?: container.rootfsInstalled
                         val sess = uiState.sessions[container.id]
                         val isCurrent = container.id == activeContainerId
                         val (stateText, stateColor) = when {
@@ -768,11 +789,14 @@ fun WebUiTabScreen(
 @Composable
 private fun WebUiWebViewHost(
     entry: WebUiWebViewPool.Entry,
+    webViewPool: WebUiWebViewPool,
     hostBackgroundArgb: Int,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(entry) {
         onDispose {
+            // Clear ActivityResultLauncher / UI callbacks so detached pooled WebViews never pin or invoke stale launchers.
+            webViewPool.clearCallbacks(entry)
             (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
         }
     }

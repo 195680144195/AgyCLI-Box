@@ -85,6 +85,7 @@ import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -207,21 +208,23 @@ fun CodeTextEditorOverlay(
         ContainerFileManager.isHtmlFile(session.entry.name)
     }
 
-    var isMarkdownPreviewMode by remember(session.entry.guestPath) {
+    val sessionKey = "${session.container.id}:${session.entry.guestPath}"
+
+    var isMarkdownPreviewMode by remember(sessionKey) {
         mutableStateOf(isMarkdownFile)
     }
 
-    var fieldValue by remember(session.entry.guestPath, session.initialContent) {
+    var fieldValue by remember(sessionKey, session.initialContent) {
         mutableStateOf(TextFieldValue(session.initialContent, TextRange(0)))
     }
-    var savedBaseline by remember(session.entry.guestPath, session.initialContent) {
+    var savedBaseline by remember(sessionKey, session.initialContent) {
         mutableStateOf(session.initialContent)
     }
 
     val initialLineStarts = remember(session.initialContent) {
         CodeSyntaxHighlighter.computeLineStartOffsets(session.initialContent)
     }
-    var isFastLargeViewMode by remember(session.entry.guestPath, session.initialContent) {
+    var isFastLargeViewMode by remember(sessionKey, session.initialContent) {
         mutableStateOf(
             session.truncated ||
                 session.initialContent.length > LARGE_FILE_FAST_VIEW_CHARS ||
@@ -236,15 +239,16 @@ fun CodeTextEditorOverlay(
     ) {
         if (isFastLargeViewMode) {
             value = withContext(Dispatchers.Default) {
-                fieldValue.text.replace("\r\n", "\n").split('\n')
+                fieldValue.text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
             }
         }
     }
 
-    val undoStack = remember(session.entry.guestPath) { mutableStateListOf<TextFieldValue>() }
-    val redoStack = remember(session.entry.guestPath) { mutableStateListOf<TextFieldValue>() }
+    val undoStack = remember(sessionKey) { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember(sessionKey) { mutableStateListOf<TextFieldValue>() }
+    var lastUndoPushMs by remember(sessionKey) { mutableStateOf(0L) }
 
-    var selectedLanguage by remember(session.entry.guestPath) { mutableStateOf(CodeLanguage.AUTO) }
+    var selectedLanguage by remember(sessionKey) { mutableStateOf(CodeLanguage.AUTO) }
     var showLineNumbers by remember { mutableStateOf(true) }
     var wordWrap by remember { mutableStateOf(true) }
     var fontSizeSp by remember { mutableIntStateOf(13) }
@@ -258,16 +262,33 @@ fun CodeTextEditorOverlay(
     var activeMatchIndex by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(findState) {
-        snapshotFlow { findState.text.toString() }.collect { findQuery = it }
+        snapshotFlow { findState.text.toString() }.collect { next ->
+            if (next.isEmpty()) {
+                findQuery = ""
+            } else {
+                delay(100L)
+                findQuery = next
+            }
+        }
     }
 
     var isSaving by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
+    var pendingExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showGoToLineDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     val anyOverlayActive = showOverflowMenu || showUnsavedDialog || showGoToLineDialog || showLanguageDialog
+    var keepOverlayBackdrop by remember { mutableStateOf(false) }
+    LaunchedEffect(anyOverlayActive) {
+        if (anyOverlayActive) {
+            keepOverlayBackdrop = true
+        } else {
+            delay(320L)
+            keepOverlayBackdrop = false
+        }
+    }
 
     val vScrollState = rememberScrollState()
     val hScrollState = rememberScrollState()
@@ -290,9 +311,19 @@ fun CodeTextEditorOverlay(
         if (fieldValue.text.contains("\r\n")) "CRLF" else "LF"
     }
 
-    val searchMatches = remember(fieldValue.text, findQuery, findIgnoreCase, showFindBar) {
-        if (!showFindBar || findQuery.isEmpty()) emptyList()
-        else CodeSyntaxHighlighter.findMatches(fieldValue.text, findQuery, findIgnoreCase)
+    val searchMatches by produceState<List<IntRange>>(
+        initialValue = emptyList(),
+        key1 = fieldValue.text,
+        key2 = findQuery,
+        key3 = findIgnoreCase to showFindBar,
+    ) {
+        value = if (!showFindBar || findQuery.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                CodeSyntaxHighlighter.findMatches(fieldValue.text, findQuery, findIgnoreCase)
+            }
+        }
     }
 
     LaunchedEffect(searchMatches.size) {
@@ -308,8 +339,21 @@ fun CodeTextEditorOverlay(
     fun applyTextMutation(nextValue: TextFieldValue, pushUndo: Boolean = true) {
         if (session.truncated) return
         if (pushUndo && nextValue.text != fieldValue.text) {
-            undoStack.add(fieldValue)
-            if (undoStack.size > 80) undoStack.removeAt(0)
+            val now = System.currentTimeMillis()
+            val lenDelta = kotlin.math.abs(nextValue.text.length - fieldValue.text.length)
+            val shouldCoalesce = undoStack.isNotEmpty() &&
+                lenDelta == 1 &&
+                (now - lastUndoPushMs) < 450L &&
+                !nextValue.text.endsWith("\n")
+            if (!shouldCoalesce) {
+                undoStack.add(fieldValue)
+                lastUndoPushMs = now
+                // Cap both entry count and aggregate character budget (~4M chars) to avoid OOM on large files.
+                var totalChars = undoStack.sumOf { it.text.length }
+                while (undoStack.size > 1 && (undoStack.size > 80 || totalChars > 4_000_000)) {
+                    totalChars -= undoStack.removeAt(0).text.length
+                }
+            }
             redoStack.clear()
         }
         fieldValue = nextValue
@@ -319,26 +363,42 @@ fun CodeTextEditorOverlay(
         if (undoStack.isEmpty()) return
         redoStack.add(fieldValue)
         fieldValue = undoStack.removeAt(undoStack.lastIndex)
+        lastUndoPushMs = 0L
     }
 
     fun performRedo() {
         if (redoStack.isEmpty()) return
         undoStack.add(fieldValue)
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
+        lastUndoPushMs = 0L
     }
 
-    fun saveDocument(closeAfter: Boolean = false) {
+    fun saveDocument(onSaved: (() -> Unit)? = null) {
         if (session.truncated || isSaving) return
+        // Capture immutable snapshot BEFORE suspending I/O so edits typed during save are never lost.
+        val snapshot = fieldValue.text
         scope.launch {
             isSaving = true
-            onSave(fieldValue.text).onSuccess {
-                savedBaseline = fieldValue.text
-                Toast.makeText(context, "已保存 ${session.entry.name}", Toast.LENGTH_SHORT).show()
-                if (closeAfter) onClose()
-            }.onFailure { err ->
-                Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
+            try {
+                onSave(snapshot).onSuccess {
+                    savedBaseline = snapshot
+                    Toast.makeText(context, "已保存 ${session.entry.name}", Toast.LENGTH_SHORT).show()
+                    onSaved?.invoke()
+                }.onFailure { err ->
+                    Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                isSaving = false
             }
-            isSaving = false
+        }
+    }
+
+    fun requestNavigateAway(action: () -> Unit) {
+        if (dirty) {
+            pendingExitAction = action
+            showUnsavedDialog = true
+        } else {
+            action()
         }
     }
 
@@ -399,11 +459,7 @@ fun CodeTextEditorOverlay(
     }
 
     fun requestClose() {
-        if (dirty) {
-            showUnsavedDialog = true
-        } else {
-            onClose()
-        }
+        requestNavigateAway(onClose)
     }
 
     BackHandler(enabled = true) {
@@ -458,7 +514,7 @@ fun CodeTextEditorOverlay(
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (pageBackdrop != null && anyOverlayActive) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+                .then(if (pageBackdrop != null && (anyOverlayActive || keepOverlayBackdrop)) Modifier.layerBackdrop(pageBackdrop) else Modifier),
             topBar = {
                 GlassTopAppBar(
                     title = if (dirty) "${session.entry.name} *" else session.entry.name,
@@ -495,7 +551,7 @@ fun CodeTextEditorOverlay(
                                     )
                                 }
                             } else if (isHtmlFile && onOpenHtmlPreview != null) {
-                                GlassIconButton(onClick = onOpenHtmlPreview) {
+                                GlassIconButton(onClick = { requestNavigateAway(onOpenHtmlPreview) }) {
                                     Icon(
                                         painter = rememberSymbolPainter(MiuixIcons.Symbol.HtmlViewer),
                                         contentDescription = "HTML 预览",
@@ -527,7 +583,7 @@ fun CodeTextEditorOverlay(
                                     }
                                 }
                                 if (dirty && !isSaving) {
-                                    GlassIconButton(onClick = { saveDocument(closeAfter = false) }) {
+                                    GlassIconButton(onClick = { saveDocument() }) {
                                         Icon(
                                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Save),
                                             contentDescription = "保存",
@@ -965,7 +1021,19 @@ fun CodeTextEditorOverlay(
                                             val fallbackStepPx = lineHeightSp.toPx()
                                             val fallbackBaselineOffset = gutterPaint.fontMetrics.let { -it.ascent }
 
-                                            for (lineIdx in lineStarts.indices) {
+                                            val startLineIdx = if (layout != null && lineStarts.size > 1) {
+                                                val topVisualLine = layout.getLineForVerticalPosition((scrollTop - topPadPx - 100f).coerceAtLeast(0f))
+                                                val topOffset = runCatching { layout.getLineStart(topVisualLine) }.getOrDefault(0)
+                                                val bs = lineStarts.binarySearch(topOffset)
+                                                val idx = if (bs >= 0) bs else (-bs - 2)
+                                                idx.coerceIn(0, lineStarts.lastIndex)
+                                            } else {
+                                                ((scrollTop - topPadPx - 100f) / fallbackStepPx.coerceAtLeast(1f))
+                                                    .toInt()
+                                                    .coerceIn(0, lineStarts.lastIndex)
+                                            }
+
+                                            for (lineIdx in startLineIdx until lineStarts.size) {
                                                 val lineTop: Float
                                                 val lineBottom: Float
                                                 val baselineY: Float
@@ -1173,7 +1241,7 @@ fun CodeTextEditorOverlay(
                 }
                 if (!isMarkdownPreviewMode) {
                     if (!session.truncated && dirty) {
-                        add(DropdownItem(text = "保存修改", onClick = { saveDocument(closeAfter = false) }))
+                        add(DropdownItem(text = "保存修改", onClick = { saveDocument() }))
                     }
                     val canReplaceNow = !session.truncated && !isFastLargeViewMode
                     add(
@@ -1228,7 +1296,7 @@ fun CodeTextEditorOverlay(
             add(
                 DropdownEntry(
                     items = listOf(
-                        DropdownItem(text = "填入路径到终端", onClick = onInsertPath),
+                        DropdownItem(text = "填入路径到终端", onClick = { requestNavigateAway(onInsertPath) }),
                         DropdownItem(text = "复制全部文本", onClick = { onCopyAll(fieldValue.text) }),
                         DropdownItem(text = "分享文件", onClick = onShare),
                         DropdownItem(text = "用其他应用打开", onClick = onOpenExternal),
@@ -1345,18 +1413,23 @@ fun CodeTextEditorOverlay(
             backdrop = pageBackdrop,
             title = "保存修改？",
             summary = "文件「${session.entry.name}」有尚未保存的更改。",
-            onDismissRequest = { showUnsavedDialog = false },
+            onDismissRequest = {
+                showUnsavedDialog = false
+                pendingExitAction = null
+            },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassDialogButton(
                     onClick = {
+                        val action = pendingExitAction ?: onClose
                         showUnsavedDialog = false
-                        saveDocument(closeAfter = true)
+                        pendingExitAction = null
+                        saveDocument(onSaved = action)
                     },
                     role = GlassDialogButtonRole.Primary,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("保存并关闭", style = MiuixTheme.textStyles.button)
+                    Text("保存并继续", style = MiuixTheme.textStyles.button)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1364,8 +1437,10 @@ fun CodeTextEditorOverlay(
                 ) {
                     GlassDialogButton(
                         onClick = {
+                            val action = pendingExitAction ?: onClose
                             showUnsavedDialog = false
-                            onClose()
+                            pendingExitAction = null
+                            action()
                         },
                         role = GlassDialogButtonRole.Destructive,
                         modifier = Modifier.weight(1f),
@@ -1373,7 +1448,10 @@ fun CodeTextEditorOverlay(
                         Text("不保存", style = MiuixTheme.textStyles.button)
                     }
                     GlassDialogButton(
-                        onClick = { showUnsavedDialog = false },
+                        onClick = {
+                            showUnsavedDialog = false
+                            pendingExitAction = null
+                        },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("取消", style = MiuixTheme.textStyles.button)

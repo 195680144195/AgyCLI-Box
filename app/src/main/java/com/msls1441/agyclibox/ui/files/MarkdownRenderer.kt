@@ -277,28 +277,29 @@ object MarkdownParser {
     private val TASK_REGEX = Regex("""^[-*+]\s+\[([ xX])]\s+(.*)$""")
     private val ORDERED_REGEX = Regex("""^(\d+)[.)]\s+(.*)$""")
     private val HTML_LINKED_IMG_REGEX =
-        Regex("""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>\s*<img\b([^>]*)/?>\s*</a>""", RegexOption.IGNORE_CASE)
+        Regex("""<a\b[^>\n]{0,256}\bhref\s*=\s*["']([^"'\n]{1,512})["'][^>\n]{0,256}>\s*<img\b([^>\n]{0,512})/?>\s*</a>""", RegexOption.IGNORE_CASE)
     private val HTML_ANCHOR_REGEX =
-        Regex("""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""<a\b[^>\n]{0,256}\bhref\s*=\s*["']([^"'\n]{1,512})["'][^>\n]{0,256}>([^<]{0,512}|(?:(?!</a\s*>).){0,512})</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val HTML_IMG_REGEX =
-        Regex("""<img\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
+        Regex("""<img\b([^>\n]{0,512})/?>""", RegexOption.IGNORE_CASE)
     private val HTML_ALT_ATTR_REGEX =
-        Regex("""\balt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+        Regex("""\balt\s*=\s*["']([^"'\n]{0,256})["']""", RegexOption.IGNORE_CASE)
     private val HTML_STRONG_REGEX =
-        Regex("""<(?:b|strong)\b[^>]*>(.*?)</(?:b|strong)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""<(?:b|strong)\b[^>\n]{0,64}>([^<]{0,512})</(?:b|strong)>""", RegexOption.IGNORE_CASE)
     private val HTML_EM_REGEX =
-        Regex("""<(?:i|em)\b[^>]*>(.*?)</(?:i|em)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""<(?:i|em)\b[^>\n]{0,64}>([^<]{0,512})</(?:i|em)>""", RegexOption.IGNORE_CASE)
     private val HTML_CODE_REGEX =
-        Regex("""<code\b[^>]*>(.*?)</code>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""<code\b[^>\n]{0,64}>([^<]{0,512})</code>""", RegexOption.IGNORE_CASE)
     private val HTML_BR_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
     private val HTML_CONTAINER_TAG_REGEX =
-        Regex("""</?(?:p|div|center|span|picture|source|details|summary|kbd|sub|sup|mark|small|table|tr|td|th|thead|tbody)\b[^>]*>""", RegexOption.IGNORE_CASE)
-    private val HTML_ANY_TAG_REGEX = Regex("""<[^>]+>""")
+        Regex("""</?(?:p|div|center|span|picture|source|details|summary|kbd|sub|sup|mark|small|table|tr|td|th|thead|tbody)\b[^>\n]{0,256}>""", RegexOption.IGNORE_CASE)
+    private val HTML_ANY_TAG_REGEX = Regex("""<[^>\n]{1,256}>""")
     private val MULTI_SPACE_REGEX = Regex("""[ \t]{2,}""")
 }
 
 /**
- * Renders parsed inline Markdown (`code`, **bold**, *italic*, ~~strike~~, [label](url)).
+ * Renders parsed inline Markdown (`code`, **bold**, *italic*, ~~strike~~, [label](url))
+ * in strict O(N) time even on adversarial inputs with many unclosed delimiters.
  */
 fun buildMarkdownInlineText(
     source: String,
@@ -308,99 +309,137 @@ fun buildMarkdownInlineText(
 ): AnnotatedString = buildAnnotatedString {
     val n = source.length
     var i = 0
+    var noMoreBacktick = false
+    var noMoreDoubleStar = false
+    var noMoreDoubleUnder = false
+    var noMoreStrike = false
+    var noMoreStar = false
+    var noMoreBracket = false
     while (i < n) {
         when {
             source[i] == '`' -> {
-                val end = source.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    val startOut = length
-                    append(source.substring(i + 1, end))
-                    addStyle(
-                        SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            background = codeBgColor,
-                            color = codeTextColor,
-                        ),
-                        startOut,
-                        length,
-                    )
-                    i = end + 1
-                } else {
-                    append(source[i++])
+                if (!noMoreBacktick) {
+                    val end = source.indexOf('`', i + 1)
+                    if (end > i + 1) {
+                        val startOut = length
+                        append(source.substring(i + 1, end))
+                        addStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                background = codeBgColor,
+                                color = codeTextColor,
+                            ),
+                            startOut,
+                            length,
+                        )
+                        i = end + 1
+                        continue
+                    } else if (end < 0) {
+                        noMoreBacktick = true
+                    }
                 }
+                append(source[i++])
             }
-            source.startsWith("**", i) || source.startsWith("__", i) -> {
-                val delim = source.substring(i, i + 2)
-                val end = source.indexOf(delim, i + 2)
-                if (end > i + 2) {
-                    val startOut = length
-                    append(source.substring(i + 2, end))
-                    addStyle(SpanStyle(fontWeight = FontWeight.Bold), startOut, length)
-                    i = end + 2
-                } else {
-                    append(source[i++])
+            source.startsWith("**", i) -> {
+                if (!noMoreDoubleStar) {
+                    val end = source.indexOf("**", i + 2)
+                    if (end > i + 2) {
+                        val startOut = length
+                        append(source.substring(i + 2, end))
+                        addStyle(SpanStyle(fontWeight = FontWeight.Bold), startOut, length)
+                        i = end + 2
+                        continue
+                    } else if (end < 0) {
+                        noMoreDoubleStar = true
+                    }
                 }
+                append(source[i++])
+            }
+            source.startsWith("__", i) -> {
+                if (!noMoreDoubleUnder) {
+                    val end = source.indexOf("__", i + 2)
+                    if (end > i + 2) {
+                        val startOut = length
+                        append(source.substring(i + 2, end))
+                        addStyle(SpanStyle(fontWeight = FontWeight.Bold), startOut, length)
+                        i = end + 2
+                        continue
+                    } else if (end < 0) {
+                        noMoreDoubleUnder = true
+                    }
+                }
+                append(source[i++])
             }
             source.startsWith("~~", i) -> {
-                val end = source.indexOf("~~", i + 2)
-                if (end > i + 2) {
-                    val startOut = length
-                    append(source.substring(i + 2, end))
-                    addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), startOut, length)
-                    i = end + 2
-                } else {
-                    append(source[i++])
+                if (!noMoreStrike) {
+                    val end = source.indexOf("~~", i + 2)
+                    if (end > i + 2) {
+                        val startOut = length
+                        append(source.substring(i + 2, end))
+                        addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), startOut, length)
+                        i = end + 2
+                        continue
+                    } else if (end < 0) {
+                        noMoreStrike = true
+                    }
                 }
+                append(source[i++])
             }
             source[i] == '*' -> {
-                val end = source.indexOf('*', i + 1)
-                if (end > i + 1) {
-                    val startOut = length
-                    append(source.substring(i + 1, end))
-                    addStyle(SpanStyle(fontStyle = FontStyle.Italic), startOut, length)
-                    i = end + 1
-                } else {
-                    append(source[i++])
+                if (!noMoreStar) {
+                    val end = source.indexOf('*', i + 1)
+                    if (end > i + 1) {
+                        val startOut = length
+                        append(source.substring(i + 1, end))
+                        addStyle(SpanStyle(fontStyle = FontStyle.Italic), startOut, length)
+                        i = end + 1
+                        continue
+                    } else if (end < 0) {
+                        noMoreStar = true
+                    }
                 }
+                append(source[i++])
             }
             source[i] == '[' -> {
-                val closeBracket = source.indexOf(']', i + 1)
-                if (closeBracket > i + 1 && closeBracket + 1 < n && source[closeBracket + 1] == '(') {
-                    val closeParen = source.indexOf(')', closeBracket + 2)
-                    if (closeParen > closeBracket + 2) {
-                        val label = source.substring(i + 1, closeBracket)
-                        val url = source.substring(closeBracket + 2, closeParen).trim()
-                        val startOut = length
-                        append(label)
-                        if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-                            addLink(
-                                LinkAnnotation.Url(
-                                    url = url,
-                                    styles = TextLinkStyles(
-                                        style = SpanStyle(
-                                            color = linkColor,
-                                            textDecoration = TextDecoration.Underline,
-                                            fontWeight = FontWeight.Medium,
+                if (!noMoreBracket) {
+                    val closeBracket = source.indexOf(']', i + 1)
+                    if (closeBracket < 0) {
+                        noMoreBracket = true
+                    } else if (closeBracket > i + 1 && closeBracket + 1 < n && source[closeBracket + 1] == '(') {
+                        val closeParen = source.indexOf(')', closeBracket + 2)
+                        if (closeParen > closeBracket + 2) {
+                            val label = source.substring(i + 1, closeBracket)
+                            val url = source.substring(closeBracket + 2, closeParen).trim()
+                            val startOut = length
+                            append(label)
+                            if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                                addLink(
+                                    LinkAnnotation.Url(
+                                        url = url,
+                                        styles = TextLinkStyles(
+                                            style = SpanStyle(
+                                                color = linkColor,
+                                                textDecoration = TextDecoration.Underline,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
                                         ),
                                     ),
-                                ),
-                                startOut,
-                                length,
-                            )
-                        } else {
-                            addStyle(
-                                SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-                                startOut,
-                                length,
-                            )
+                                    startOut,
+                                    length,
+                                )
+                            } else {
+                                addStyle(
+                                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+                                    startOut,
+                                    length,
+                                )
+                            }
+                            i = closeParen + 1
+                            continue
                         }
-                        i = closeParen + 1
-                    } else {
-                        append(source[i++])
                     }
-                } else {
-                    append(source[i++])
                 }
+                append(source[i++])
             }
             else -> append(source[i++])
         }
@@ -420,13 +459,11 @@ fun MarkdownReaderView(
 ) {
     val context = LocalContext.current
     val blocks by produceState<List<MarkdownBlock>?>(
-        initialValue = if (markdown.length <= 24_000) MarkdownParser.parseBlocks(markdown) else null,
+        initialValue = null,
         key1 = markdown,
     ) {
-        if (markdown.length > 24_000) {
-            value = withContext(Dispatchers.Default) {
-                MarkdownParser.parseBlocks(markdown)
-            }
+        value = withContext(Dispatchers.Default) {
+            MarkdownParser.parseBlocks(markdown)
         }
     }
 

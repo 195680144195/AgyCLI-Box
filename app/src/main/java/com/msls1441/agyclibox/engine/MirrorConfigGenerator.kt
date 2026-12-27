@@ -2,6 +2,7 @@ package com.msls1441.agyclibox.engine
 
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.MirrorSource
+import java.net.URI
 
 /**
  * Generates Ubuntu 24.04 LTS (noble) APT mirror configurations using the native
@@ -17,10 +18,27 @@ object MirrorConfigGenerator {
         "# Ubuntu 24.04 (noble) sources are managed via /etc/apt/sources.list.d/ubuntu.sources by AgyCLI Box.\n" +
             "# Add any third-party APT repositories below if needed.\n"
 
+    private val SAFE_SUITE_REGEX = Regex("^[a-z0-9][a-z0-9-]{0,31}$")
+
     fun normalizeMirrorUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return MirrorSource.UBUNTU_OFFICIAL.aptBaseUrl
+        // Reject newlines, whitespace, control characters, and non-http(s) schemes to prevent deb822 injection.
+        if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) {
+            return MirrorSource.UBUNTU_OFFICIAL.aptBaseUrl
+        }
+        val parsed = runCatching { URI(trimmed) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        val host = parsed?.host
+        if (parsed == null || (scheme != "http" && scheme != "https") || host.isNullOrBlank()) {
+            return MirrorSource.UBUNTU_OFFICIAL.aptBaseUrl
+        }
         return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+    }
+
+    fun sanitizeSuite(rawSuite: String): String {
+        val trimmed = rawSuite.trim().lowercase()
+        return if (SAFE_SUITE_REGEX.matches(trimmed)) trimmed else DEFAULT_SUITE
     }
 
     fun resolveMirrorUrl(mirrorSource: MirrorSource, customMirrorUrl: String = ""): String =
@@ -34,16 +52,17 @@ object MirrorConfigGenerator {
         suite: String = DEFAULT_SUITE,
     ): String {
         val uri = normalizeMirrorUrl(mirrorUrl)
+        val safeSuite = sanitizeSuite(suite)
         return buildString {
             appendLine("Types: deb")
             appendLine("URIs: $uri")
-            appendLine("Suites: $suite $suite-updates $suite-backports")
+            appendLine("Suites: $safeSuite $safeSuite-updates $safeSuite-backports")
             appendLine("Components: main restricted universe multiverse")
             appendLine("Signed-By: $KEYRING_PATH")
             appendLine()
             appendLine("Types: deb")
             appendLine("URIs: $uri")
-            appendLine("Suites: $suite-security")
+            appendLine("Suites: $safeSuite-security")
             appendLine("Components: main restricted universe multiverse")
             append("Signed-By: $KEYRING_PATH")
         }
@@ -54,11 +73,12 @@ object MirrorConfigGenerator {
         suite: String = DEFAULT_SUITE,
     ): String {
         val uri = normalizeMirrorUrl(mirrorUrl)
+        val safeSuite = sanitizeSuite(suite)
         return buildString {
-            appendLine("deb $uri $suite main restricted universe multiverse")
-            appendLine("deb $uri $suite-updates main restricted universe multiverse")
-            appendLine("deb $uri $suite-backports main restricted universe multiverse")
-            append("deb $uri $suite-security main restricted universe multiverse")
+            appendLine("deb $uri $safeSuite main restricted universe multiverse")
+            appendLine("deb $uri $safeSuite-updates main restricted universe multiverse")
+            appendLine("deb $uri $safeSuite-backports main restricted universe multiverse")
+            append("deb $uri $safeSuite-security main restricted universe multiverse")
         }
     }
 

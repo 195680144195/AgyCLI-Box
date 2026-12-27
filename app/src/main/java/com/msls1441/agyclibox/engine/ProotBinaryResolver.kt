@@ -95,9 +95,14 @@ object ProotBinaryResolver {
                 if (!hostDir.exists()) hostDir.mkdirs()
             }
             runCatching {
-                val guestRel = mount.guestPath.trimStart('/')
+                val normalizedGuest = ContainerFileManager.normalizeGuestPath(mount.guestPath)
+                val guestRel = normalizedGuest.trimStart('/')
                 if (guestRel.isNotEmpty()) {
-                    File(rootfs, guestRel).mkdirs()
+                    val rootfsPath = rootfs.toPath().normalize()
+                    val candidate = rootfsPath.resolve(guestRel).normalize()
+                    if (candidate.startsWith(rootfsPath) && !Files.isSymbolicLink(candidate)) {
+                        candidate.toFile().mkdirs()
+                    }
                 }
             }
         }

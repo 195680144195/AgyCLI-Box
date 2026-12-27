@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -50,6 +51,7 @@ import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -188,6 +190,15 @@ fun AgySettingsEditorScreen(
         showRemoteHostDialog ||
         showCliRemoteHostDialog ||
         showAddPluginDialog
+    var keepDialogBackdrop by remember { mutableStateOf(false) }
+    LaunchedEffect(anyDialogActive) {
+        if (anyDialogActive) {
+            keepDialogBackdrop = true
+        } else {
+            delay(320L)
+            keepDialogBackdrop = false
+        }
+    }
 
     LaunchedEffect(currentContainer?.id, selectedConfigTarget, reloadNonce) {
         val target = currentContainer ?: return@LaunchedEffect
@@ -405,13 +416,32 @@ fun AgySettingsEditorScreen(
             onClose()
             return
         }
-        if (isRawMode && AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText).isFailure) {
-            parseError = AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
-                .exceptionOrNull()?.message ?: "JSON 语法有误"
-            showInvalidExitDialog = true
-            return
+        if (isRawMode) {
+            val check = AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
+            if (check.isFailure) {
+                parseError = check.exceptionOrNull()?.message ?: "JSON 语法有误"
+                showInvalidExitDialog = true
+                return
+            }
         }
         performSave(restartAfterSave = false, closeAfterSave = true)
+    }
+
+    fun autoSaveBeforeSwitch(afterSwitch: () -> Unit) {
+        if (currentContainer == null || !dirty) {
+            afterSwitch()
+            return
+        }
+        if (isRawMode) {
+            val check = AgyWebUiConfigManager.validateAndFormatRawJson(rawJsonText)
+            if (check.isFailure) {
+                parseError = check.exceptionOrNull()?.message ?: "JSON 语法有误"
+                Toast.makeText(context, "当前 JSON 有语法错误，请修正后再切换", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        performSave(restartAfterSave = false, closeAfterSave = false)
+        afterSwitch()
     }
 
     BackHandler(enabled = true) { handleBackWithAutoSave() }
@@ -419,7 +449,7 @@ fun AgySettingsEditorScreen(
     Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .then(if (pageBackdrop != null && anyDialogActive) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+            .then(if (pageBackdrop != null && (anyDialogActive || keepDialogBackdrop)) Modifier.layerBackdrop(pageBackdrop) else Modifier),
         topBar = {
             GlassTopAppBar(
                 title = "Antigravity 配置",
@@ -502,7 +532,7 @@ fun AgySettingsEditorScreen(
                                     onSelectedIndexChange = { nextIdx ->
                                         val chosen = agents.getOrNull(nextIdx) ?: return@GlassDropdownPreference
                                         if (chosen.id != AgentRegistry.ID_AGY) {
-                                            onSelectAgent(chosen.id)
+                                            autoSaveBeforeSwitch { onSelectAgent(chosen.id) }
                                         }
                                     },
                                 )
@@ -527,7 +557,10 @@ fun AgySettingsEditorScreen(
                                     summary = selectedConfigTarget.guestPath,
                                     backdrop = contentBackdrop,
                                     onSelectedIndexChange = { nextIdx ->
-                                        selectedContainerId = installedContainers[nextIdx].id
+                                        val nextId = installedContainers[nextIdx].id
+                                        if (nextId != currentContainer.id) {
+                                            autoSaveBeforeSwitch { selectedContainerId = nextId }
+                                        }
                                     },
                                 )
                             }
@@ -1271,6 +1304,8 @@ private fun AgyRawJsonCard(
     onCopy: () -> Unit,
 ) {
     val textFieldState = rememberTextFieldState(rawJsonText)
+    val latestRawJson by rememberUpdatedState(rawJsonText)
+    val latestOnTextChange by rememberUpdatedState(onTextChange)
     LaunchedEffect(rawJsonText) {
         if (textFieldState.text.toString() != rawJsonText) {
             textFieldState.edit { replace(0, length, rawJsonText) }
@@ -1278,8 +1313,8 @@ private fun AgyRawJsonCard(
     }
     LaunchedEffect(textFieldState) {
         snapshotFlow { textFieldState.text.toString() }.collect { current ->
-            if (current != rawJsonText) {
-                onTextChange(current)
+            if (current != latestRawJson) {
+                latestOnTextChange(current)
             }
         }
     }

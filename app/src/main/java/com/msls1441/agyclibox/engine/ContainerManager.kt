@@ -2,6 +2,7 @@ package com.msls1441.agyclibox.engine
 
 import android.content.Context
 import android.net.Uri
+import com.msls1441.agyclibox.BuildConfig
 import com.msls1441.agyclibox.data.ContainerRepository
 import com.msls1441.agyclibox.data.SettingsRepository
 import com.msls1441.agyclibox.model.AgentRegistry
@@ -124,7 +125,7 @@ class ContainerManager(
         }
         val targetName = "ubuntu-24.04-arm64-base.$ext"
         val targetFile = File(cacheDir, targetName)
-        val tempFile = File(cacheDir, "$targetName.tmp")
+        val tempFile = File.createTempFile("rootfs-cache-", ".tmp", cacheDir)
 
         // Remove stale caches with different extensions so we only keep one clean base archive.
         cacheDir.listFiles()?.forEach { existing ->
@@ -134,11 +135,20 @@ class ContainerManager(
         }
 
         if (archiveFile.canonicalFile != targetFile.canonicalFile) {
-            archiveFile.copyTo(tempFile, overwrite = true)
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
-                tempFile.delete()
+            try {
+                archiveFile.copyTo(tempFile, overwrite = true)
+                runCatching {
+                    Files.move(tempFile.toPath(), targetFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }.getOrElse {
+                    if (!tempFile.renameTo(targetFile)) {
+                        tempFile.copyTo(targetFile, overwrite = true)
+                    }
+                }
+            } finally {
+                if (tempFile.exists()) tempFile.delete()
             }
+        } else if (tempFile.exists()) {
+            tempFile.delete()
         }
 
         val meta = RootfsCacheMeta(
@@ -289,7 +299,7 @@ class ContainerManager(
                     logLine = "[Clone] Copied ${copyResult.entriesCopied} entries (${copyResult.symlinksCreated} symlinks, ${copyResult.bytesCopied / (1024 * 1024)} MB).",
                 ),
             )
-            prepareContainerEnvironment(effectiveCreated)
+            prepareContainerEnvironmentSuspend(effectiveCreated)
 
             emitProgress(
                 SetupProgress(
@@ -352,7 +362,7 @@ class ContainerManager(
             return@withContext Result.failure(IllegalStateException("Container rootfs is not installed"))
         }
 
-        val paths = prepareContainerEnvironment(container)
+        val paths = prepareContainerEnvironmentSuspend(container)
         val installedAgents = resolveInstalledAgentsCached(container, forceRescan = false)
         val currentStatus = containerRepository.getStatus(containerId)
         containerRepository.updateStatus(
@@ -370,6 +380,8 @@ class ContainerManager(
 
     suspend fun stopContainer(containerId: String) {
         processRunner.destroyProcessesForContainer(containerId)
+        terminalSessionCounts.remove(containerId)
+        webUiSessionCounts.remove(containerId)
         val currentStatus = containerRepository.getStatus(containerId)
         val installed = ContainerPaths.isRootfsPopulated(context.filesDir, containerId)
         containerRepository.updateStatus(
@@ -378,9 +390,15 @@ class ContainerManager(
                 activeSessionCount = 0,
             ),
         )
-        val runningCount = containerRepository.statuses.value.values.count { it.state == ContainerState.RUNNING }
-        if (runningCount == 0) {
+        val runningContainers = containerRepository.statuses.value.values.filter { it.state == ContainerState.RUNNING }
+        if (runningContainers.isEmpty()) {
             ContainerKeepAliveService.stop(context)
+        } else {
+            val fallbackId = runningContainers.first().containerId
+            val fallbackContainer = containerRepository.getContainer(fallbackId)
+            if (fallbackContainer != null) {
+                syncKeepAliveService(fallbackContainer)
+            }
         }
     }
 
@@ -635,7 +653,11 @@ class ContainerManager(
             installProfile = targetProfile,
             selectedAgents = targetAgents,
         )
-        containerRepository.upsertContainer(effectiveContainer)
+        containerRepository.updateInstallConfig(
+            containerId = containerId,
+            installProfile = targetProfile,
+            selectedAgents = targetAgents,
+        )
 
         suspend fun emitProgress(progress: SetupProgress) {
             _setupProgress.value = progress
@@ -869,23 +891,24 @@ class ContainerManager(
                 )
             }
 
-            // Persist rootfs archive in local cache BEFORE extraction so future containers skip download.
-            val cachedArchive = runCatching {
-                saveRootfsToCache(downloadedFile, downloadedSourceLabel)
-            }.getOrElse { downloadedFile }
-            if (cachedArchive.canonicalFile != downloadedFile.canonicalFile) {
-                downloadedFile.delete()
-            }
-
+            // Extract first so corrupted/HTML responses are never promoted into persistent rootfs-cache.
             extractAndProvision(
                 container = effectiveContainer,
-                rootfsArchive = cachedArchive,
+                rootfsArchive = downloadedFile,
                 isOffline = false,
                 offlineAgyHostFile = null,
                 runProvisioning = true,
                 emitProgress = { emitProgress(it) },
                 emitAsync = emitAsync,
             )
+
+            // Promote verified archive into persistent local cache so future containers skip download.
+            val cachedArchive = runCatching {
+                saveRootfsToCache(downloadedFile, downloadedSourceLabel)
+            }.getOrNull()
+            if (cachedArchive != null && cachedArchive.canonicalFile != downloadedFile.canonicalFile) {
+                downloadedFile.delete()
+            }
         } catch (t: Throwable) {
             val err = t.message ?: t.javaClass.simpleName
             containerRepository.updateStatus(
@@ -954,7 +977,11 @@ class ContainerManager(
 
         val mergedSelected = AgentRegistry.normalizeIds(container.selectedAgents + targetAgents)
         val effectiveContainer = container.copy(selectedAgents = mergedSelected)
-        containerRepository.upsertContainer(effectiveContainer)
+        containerRepository.updateInstallConfig(
+            containerId = containerId,
+            installProfile = null,
+            selectedAgents = mergedSelected,
+        )
 
         try {
             val settings = settingsRepository.getSnapshot()
@@ -1069,7 +1096,11 @@ class ContainerManager(
             installProfile = targetProfile,
             selectedAgents = targetAgents,
         )
-        containerRepository.upsertContainer(effectiveContainer)
+        containerRepository.updateInstallConfig(
+            containerId = containerId,
+            installProfile = targetProfile,
+            selectedAgents = targetAgents,
+        )
 
         suspend fun emitProgress(progress: SetupProgress) {
             _setupProgress.value = progress
@@ -1255,6 +1286,10 @@ class ContainerManager(
                 mkdirs()
             }
             val dest = File(agyStagingDir, "agy")
+            val destPath = dest.toPath()
+            if (Files.isSymbolicLink(destPath)) {
+                Files.deleteIfExists(destPath)
+            }
             offlineAgyHostFile.copyTo(dest, overwrite = true)
             dest.setExecutable(true, false)
             offlineAgyGuestPath = "/tmp/agy-offline/agy"
@@ -1271,7 +1306,7 @@ class ContainerManager(
             ),
         )
 
-        prepareContainerEnvironment(container)
+        prepareContainerEnvironmentSuspend(container)
 
         if (runProvisioning) {
             if (!ProotBinaryResolver.hasValidBinaries(context)) {
@@ -1624,7 +1659,7 @@ class ContainerManager(
                     val dest = File(prootLibsDir, targetName)
                     runCatching { Files.deleteIfExists(dest.toPath()) }
                     file.copyTo(dest, overwrite = true)
-                    dest.setExecutable(true, false)
+                    dest.setExecutable(true, true)
                 }
             }
         } finally {
@@ -1686,6 +1721,9 @@ class ContainerManager(
             }
             onProgress(downloaded, total)
             dest
+        } catch (t: Throwable) {
+            runCatching { if (dest.exists()) dest.delete() }
+            throw t
         } finally {
             conn.disconnect()
         }
@@ -1729,8 +1767,13 @@ class ContainerManager(
         var currentUrl = urlString
         for (hop in 0..maxHops) {
             val conn = openConnection(currentUrl, proxyConfig)
-            conn.connect()
-            val code = conn.responseCode
+            val code = try {
+                conn.connect()
+                conn.responseCode
+            } catch (t: Throwable) {
+                runCatching { conn.disconnect() }
+                throw t
+            }
             if (code == HttpURLConnection.HTTP_MOVED_PERM ||
                 code == HttpURLConnection.HTTP_MOVED_TEMP ||
                 code == HttpURLConnection.HTTP_SEE_OTHER ||
@@ -1742,7 +1785,16 @@ class ContainerManager(
                 if (location.isNullOrBlank()) {
                     throw IllegalStateException("HTTP $code redirect missing Location header from $currentUrl")
                 }
-                currentUrl = URL(URL(currentUrl), location).toString()
+                val currentParsed = URL(currentUrl)
+                val nextParsed = URL(currentParsed, location)
+                val nextScheme = nextParsed.protocol.lowercase()
+                if (nextScheme != "http" && nextScheme != "https") {
+                    throw SecurityException("Blocked redirect to unsupported scheme: $nextScheme")
+                }
+                if (currentParsed.protocol.equals("https", ignoreCase = true) && nextScheme == "http") {
+                    throw SecurityException("Blocked HTTPS to HTTP redirect downgrade: $nextParsed")
+                }
+                currentUrl = nextParsed.toString()
                 continue
             }
             return conn
@@ -1757,7 +1809,7 @@ class ContainerManager(
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         conn.instanceFollowRedirects = false
-        conn.setRequestProperty("User-Agent", "AgyCLIBox/1.1.0 (Linux; arm64)")
+        conn.setRequestProperty("User-Agent", "AgyCLIBox/${BuildConfig.VERSION_NAME} (Linux; arm64)")
         return conn
     }
 
@@ -1793,7 +1845,7 @@ class ContainerManager(
     private fun isHostBypassedByNoProxy(host: String, noProxy: String): Boolean {
         if (noProxy.isBlank()) return false
         return noProxy.split(',')
-            .map { it.trim().lowercase().removePrefix(".") }
+            .map { it.trim().lowercase().removePrefix("*.").removePrefix(".") }
             .filter { it.isNotEmpty() }
             .any { rule ->
                 rule == "*" || host == rule || host.endsWith(".$rule")

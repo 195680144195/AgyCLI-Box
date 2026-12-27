@@ -151,7 +151,7 @@ public final class TerminalRenderer {
 
             for (int column = 0; column < columns; ) {
                 final char charAtIndex = line[currentCharIndex];
-                final boolean charIsHighsurrogate = Character.isHighSurrogate(charAtIndex);
+                final boolean charIsHighsurrogate = Character.isHighSurrogate(charAtIndex) && (currentCharIndex + 1 < line.length);
                 final int charsForCodePoint = charIsHighsurrogate ? 2 : 1;
                 final int codePoint = charIsHighsurrogate ? Character.toCodePoint(charAtIndex, line[currentCharIndex + 1]) : charAtIndex;
                 final int codePointWcWidth = WcWidth.width(codePoint);

@@ -1,8 +1,13 @@
 package com.msls1441.agyclibox.ui.files
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -58,6 +63,8 @@ import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
+import java.io.FileInputStream
+import java.net.URI
 
 data class HtmlViewerSession(
     val container: ContainerConfig,
@@ -95,6 +102,11 @@ fun HtmlFileViewerOverlay(
         loadError = null
         val result = withContext(Dispatchers.IO) {
             runCatching {
+                val maxHtmlBytes = 6L * 1024L * 1024L
+                val fileSize = session.hostFile.length()
+                require(fileSize <= maxHtmlBytes) {
+                    "HTML 文件过大 (${formatBytes(fileSize)})，超过内置预览 6 MB 上限，请使用外部浏览器或文本高速查看打开。"
+                }
                 session.hostFile.readText(Charsets.UTF_8)
             }
         }
@@ -119,8 +131,12 @@ fun HtmlFileViewerOverlay(
         onDispose {
             runCatching {
                 webViewRef?.apply {
+                    onPause()
                     stopLoading()
+                    webChromeClient = null
+                    webViewClient = WebViewClient()
                     loadUrl("about:blank")
+                    clearHistory()
                     removeAllViews()
                     destroy()
                 }
@@ -138,7 +154,16 @@ fun HtmlFileViewerOverlay(
                     expandable = false,
                     backdrop = null,
                     navigationIcon = {
-                        GlassIconButton(onClick = onClose) {
+                        GlassIconButton(
+                            onClick = {
+                                val wv = webViewRef
+                                if (wv != null && wv.canGoBack()) {
+                                    wv.goBack()
+                                } else {
+                                    onClose()
+                                }
+                            },
+                        ) {
                             Icon(
                                 painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
                                 contentDescription = "返回",
@@ -221,9 +246,12 @@ fun HtmlFileViewerOverlay(
                         }
                     }
                 } else if (content != null) {
+                    val parentCanonicalDir = remember(session.hostFile.absolutePath) {
+                        session.hostFile.parentFile?.canonicalFile
+                    }
                     val baseDirUrl = remember(session.hostFile.absolutePath) {
-                        val parent = session.hostFile.parentFile?.absolutePath ?: "/"
-                        "file://$parent/"
+                        val rawUri = session.hostFile.parentFile?.toURI()?.toASCIIString() ?: "file:///"
+                        if (rawUri.endsWith("/")) rawUri else "$rawUri/"
                     }
                     val loadKey = "$reloadNonce:${session.hostFile.absolutePath}"
                     var lastLoadedKey by remember { mutableStateOf("") }
@@ -244,14 +272,81 @@ fun HtmlFileViewerOverlay(
                                     loadWithOverviewMode = true
                                     builtInZoomControls = true
                                     displayZoomControls = false
-                                    allowFileAccess = true
-                                    allowContentAccess = true
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    // Sandbox preview: block raw file:// / content:// access and cross-file reads.
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    @Suppress("DEPRECATION")
+                                    allowFileAccessFromFileURLs = false
+                                    @Suppress("DEPRECATION")
+                                    allowUniversalAccessFromFileURLs = false
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        isAlgorithmicDarkeningAllowed = isDark
+                                    }
                                 }
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        if (request?.isForMainFrame == false) return false
+                                        val url = request?.url?.toString() ?: return true
+                                        // Block file://, content://, intent://, javascript: main-frame escapes
+                                        return !(url.startsWith("about:", ignoreCase = true) ||
+                                            url.startsWith("data:", ignoreCase = true))
+                                    }
+
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): WebResourceResponse? {
+                                        val reqUrl = request?.url?.toString() ?: return null
+                                        if (reqUrl.startsWith("file://", ignoreCase = true)) {
+                                            val root = parentCanonicalDir ?: return WebResourceResponse("text/plain", "UTF-8", null)
+                                            val target = runCatching { File(URI(reqUrl)).canonicalFile }.getOrNull()
+                                            if (target == null ||
+                                                !target.toPath().startsWith(root.toPath()) ||
+                                                !target.isFile
+                                            ) {
+                                                return WebResourceResponse("text/plain", "UTF-8", null)
+                                            }
+                                            val mime = com.msls1441.agyclibox.engine.ContainerFileManager.guessMimeType(target.name)
+                                            return runCatching {
+                                                WebResourceResponse(mime, "UTF-8", FileInputStream(target))
+                                            }.getOrNull()
+                                        }
+                                        return null
+                                    }
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         isPageLoading = false
                                         pageProgress = 100
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            isPageLoading = false
+                                            loadError = error?.description?.toString()?.ifBlank { null }
+                                                ?: "HTML 页面渲染出错"
+                                        }
+                                    }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?,
+                                    ): Boolean {
+                                        runCatching {
+                                            (view?.parent as? ViewGroup)?.removeView(view)
+                                            view?.destroy()
+                                        }
+                                        if (webViewRef === view) webViewRef = null
+                                        isPageLoading = false
+                                        loadError = "WebView 渲染进程异常终止，请点击刷新或使用外部浏览器打开。"
+                                        return true
                                     }
                                 }
                                 webChromeClient = object : WebChromeClient() {
@@ -267,6 +362,10 @@ fun HtmlFileViewerOverlay(
                         },
                         update = { wv ->
                             webViewRef = wv
+                            wv.setBackgroundColor(pageBg.toArgb())
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                wv.settings.isAlgorithmicDarkeningAllowed = isDark
+                            }
                             if (lastLoadedKey != loadKey) {
                                 lastLoadedKey = loadKey
                                 isPageLoading = true

@@ -2,7 +2,6 @@ package com.msls1441.agyclibox.ui.container
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,6 +79,7 @@ import com.msls1441.agyclibox.ui.components.TerminalTabIcon
 import com.msls1441.agyclibox.ui.components.agentColorFor
 import com.msls1441.agyclibox.ui.components.agentIconFor
 import com.msls1441.agyclibox.ui.components.formatBytes
+import com.msls1441.agyclibox.ui.components.querySafDocumentMeta
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
@@ -359,8 +359,13 @@ fun ContainersScreen(
 
     LaunchedEffect(pendingAgentManagerContainerId, containers) {
         val id = pendingAgentManagerContainerId ?: return@LaunchedEffect
-        onConsumePendingAgentManager()
-        containers.firstOrNull { it.id == id }?.let { agentManagerCandidate = it }
+        val matched = containers.firstOrNull { it.id == id }
+        if (matched != null) {
+            agentManagerCandidate = matched
+            onConsumePendingAgentManager()
+        } else if (containers.isNotEmpty()) {
+            onConsumePendingAgentManager()
+        }
     }
 
     val offlinePackagePicker = rememberLauncherForActivityResult(
@@ -374,16 +379,7 @@ fun ContainersScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            var displayName = "offline-package.tar.gz"
-            var sizeBytes = 0L
-            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: displayName
-                    if (sizeIdx >= 0) sizeBytes = c.getLong(sizeIdx)
-                }
-            }
+            val (displayName, sizeBytes) = querySafDocumentMeta(context, uri, "offline-package.tar.gz")
             val spec = OfflinePackageSpec(
                 sourceUriOrPath = uri.toString(),
                 sourceType = OfflinePackageSourceType.SAF_URI,

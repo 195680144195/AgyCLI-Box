@@ -184,7 +184,18 @@ object ProotCommandBuilder {
             env["AGYCLI_SHARED_DIR"] = shared.guestPath.trim()
         }
 
-        env.putAll(container.envVars)
+        // Filter reserved PRoot/loader keys so container.envVars cannot hijack or break PRoot execution.
+        for ((k, v) in container.envVars) {
+            val upper = k.trim().uppercase()
+            if (upper.isEmpty() ||
+                upper.startsWith("PROOT_") ||
+                upper == "LD_PRELOAD" ||
+                upper == "LD_LIBRARY_PATH"
+            ) {
+                continue
+            }
+            env[k] = v
+        }
         env.putAll(extraEnv)
         return env
     }

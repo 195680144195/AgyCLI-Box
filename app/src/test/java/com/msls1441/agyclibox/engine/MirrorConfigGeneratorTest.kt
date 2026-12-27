@@ -62,6 +62,23 @@ class MirrorConfigGeneratorTest {
     }
 
     @Test
+    fun `normalizeMirrorUrl and sanitizeSuite reject newline injection and unsafe schemes`() {
+        val injected = "https://mirror.example.com/ubuntu-ports/\nTrusted: yes"
+        assertEquals(
+            MirrorSource.UBUNTU_OFFICIAL.aptBaseUrl,
+            MirrorConfigGenerator.normalizeMirrorUrl(injected),
+        )
+        assertEquals(
+            MirrorSource.UBUNTU_OFFICIAL.aptBaseUrl,
+            MirrorConfigGenerator.normalizeMirrorUrl("file:///etc/passwd"),
+        )
+        assertEquals(
+            MirrorConfigGenerator.DEFAULT_SUITE,
+            MirrorConfigGenerator.sanitizeSuite("noble\nTrusted: yes"),
+        )
+    }
+
+    @Test
     fun `candidateRootfsUrls prioritizes selected mirror then falls back across mirrors`() {
         val container = ContainerConfig(
             id = "c-aliyun",

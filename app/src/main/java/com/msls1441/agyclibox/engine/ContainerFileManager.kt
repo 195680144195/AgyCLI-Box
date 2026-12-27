@@ -326,11 +326,34 @@ object ContainerFileManager {
             throw IllegalStateException("检测到二进制文件，请使用外部应用打开 (${file.length()} bytes)")
         }
         val totalBytes = file.length()
+        val isTruncated = totalBytes > limit
+        val safeSlice = if (isTruncated) trimIncompleteTrailingUtf8(slice) else slice
         TextFileContent(
-            content = slice.toString(Charsets.UTF_8),
-            truncated = totalBytes > limit,
+            content = safeSlice.toString(Charsets.UTF_8),
+            truncated = isTruncated,
             totalBytes = totalBytes,
         )
+    }
+
+    private fun trimIncompleteTrailingUtf8(bytes: ByteArray): ByteArray {
+        if (bytes.isEmpty()) return bytes
+        var end = bytes.size
+        var contCount = 0
+        while (end > 0 && (bytes[end - 1].toInt() and 0xC0) == 0x80 && contCount < 3) {
+            end--
+            contCount++
+        }
+        if (end == 0) return bytes
+        val lead = bytes[end - 1].toInt() and 0xFF
+        val expectedLen = when {
+            lead and 0x80 == 0 -> 1
+            lead and 0xE0 == 0xC0 -> 2
+            lead and 0xF0 == 0xE0 -> 3
+            lead and 0xF8 == 0xF0 -> 4
+            else -> 1
+        }
+        val actualLen = bytes.size - (end - 1)
+        return if (actualLen < expectedLen) bytes.copyOf(end - 1) else bytes
     }
 
     suspend fun writeTextFile(
@@ -368,16 +391,24 @@ object ContainerFileManager {
         if (Files.isDirectory(targetPath, LinkOption.NOFOLLOW_LINKS)) {
             throw IllegalArgumentException("目标是目录，无法写入文本: $normalized")
         }
+        val existingPerms = if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+            runCatching { Files.getPosixFilePermissions(targetPath, LinkOption.NOFOLLOW_LINKS) }.getOrNull()
+        } else {
+            null
+        }
         val parent = targetFile.parentFile
         parent?.mkdirs()
         val tempFile = if (parent != null) {
-            File(parent, ".${targetFile.name}.agycli.tmp.${System.nanoTime()}")
+            File(parent, ".agycli_${System.nanoTime()}.tmp")
         } else {
             null
         }
         if (tempFile != null) {
             try {
                 tempFile.writeText(content, Charsets.UTF_8)
+                if (existingPerms != null) {
+                    runCatching { Files.setPosixFilePermissions(tempFile.toPath(), existingPerms) }
+                }
                 val moved = runCatching {
                     Files.move(
                         tempFile.toPath(),
@@ -386,11 +417,21 @@ object ContainerFileManager {
                         StandardCopyOption.ATOMIC_MOVE,
                     )
                     true
+                }.recoverCatching {
+                    Files.move(
+                        tempFile.toPath(),
+                        targetPath,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    true
                 }.getOrElse {
                     tempFile.renameTo(targetFile)
                 }
                 if (!moved) {
                     targetFile.writeText(content, Charsets.UTF_8)
+                    if (existingPerms != null) {
+                        runCatching { Files.setPosixFilePermissions(targetPath, existingPerms) }
+                    }
                 }
             } finally {
                 if (tempFile.exists()) {
@@ -646,29 +687,25 @@ object ContainerFileManager {
                 extraMounts = extraMounts,
             )
             require(sourceFile.exists() && sourceFile.isFile) { "只能打开普通文件: $normalized" }
-
-            val canonicalSource = sourceFile.canonicalFile
-            val filesRoot = context.filesDir.canonicalFile
-            val cacheRoot = context.cacheDir.canonicalFile
-            val isDirectlyShared = canonicalSource.toPath().startsWith(filesRoot.toPath()) ||
-                canonicalSource.toPath().startsWith(cacheRoot.toPath())
-
-            val shareableFile = if (isDirectlyShared) {
-                canonicalSource
-            } else {
-                val previewBase = File(context.cacheDir, "open-preview").apply { mkdirs() }
-                // Clean preview subdirs older than 24 hours to prevent unbounded cache growth.
-                val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
-                previewBase.listFiles()?.forEach { old ->
-                    if (old.lastModified() < cutoff) {
-                        SafeFileWalker.deleteTreeSafely(old)
-                    }
-                }
-                val batchDir = File(previewBase, System.currentTimeMillis().toString()).apply { mkdirs() }
-                val cachedCopy = File(batchDir, sourceFile.name)
-                sourceFile.copyTo(cachedCopy, overwrite = true)
-                cachedCopy
+            val maxPreviewBytes = 256L * 1024L * 1024L
+            require(sourceFile.length() <= maxPreviewBytes) {
+                "文件超过 256 MB，请先导出到手机目录再使用外部应用打开"
             }
+
+            // Always stage into cacheDir/open-preview/ so FileProvider never exposes raw filesDir/datastore.
+            val previewBase = File(context.cacheDir, "open-preview").apply { mkdirs() }
+            val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+            previewBase.listFiles()?.forEach { old ->
+                if (old.lastModified() < cutoff) {
+                    SafeFileWalker.deleteTreeSafely(old)
+                }
+            }
+            val batchDir = File(
+                previewBase,
+                "${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(8)}",
+            ).apply { mkdirs() }
+            val shareableFile = File(batchDir, sourceFile.name)
+            sourceFile.copyTo(shareableFile, overwrite = true)
 
             val uri = FileProvider.getUriForFile(
                 context,
@@ -1071,10 +1108,26 @@ object ContainerFileManager {
 
         val sharedDir = File(targetMount.hostPath.trim()).apply { mkdirs() }
         val destFile = File(sharedDir, sourceFile.name)
-        if (sourceFile.canonicalFile == destFile.canonicalFile) {
+        val destPath = destFile.toPath()
+        if (!Files.isSymbolicLink(destPath) && destFile.exists() && sourceFile.canonicalFile == destFile.canonicalFile) {
             return@runCatching destFile
         }
-        sourceFile.copyTo(destFile, overwrite = true)
+        // Defend against dangling symlinks planted inside the guest-writable shared directory.
+        val tempFile = File(sharedDir, ".agycli_exp_${System.nanoTime()}.tmp")
+        try {
+            sourceFile.copyTo(tempFile, overwrite = true)
+            if (Files.isSymbolicLink(destPath)) {
+                Files.deleteIfExists(destPath)
+            }
+            runCatching {
+                Files.move(tempFile.toPath(), destPath, StandardCopyOption.REPLACE_EXISTING)
+            }.getOrElse {
+                if (Files.isSymbolicLink(destPath)) Files.deleteIfExists(destPath)
+                tempFile.copyTo(destFile, overwrite = true)
+            }
+        } finally {
+            if (tempFile.exists()) tempFile.delete()
+        }
         destFile
     }
 

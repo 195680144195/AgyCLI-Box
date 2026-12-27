@@ -131,7 +131,11 @@ public class TextSelectionHandleView extends View {
         mIsDragging = false;
 
         if (mHandle != null) {
-            mHandle.dismiss();
+            try {
+                mHandle.dismiss();
+            } catch (IllegalArgumentException ignored) {
+                // Window token may already be detached during tab switch or activity teardown.
+            }
 
             // We remove handle from its parent, otherwise it may still be shown in some cases even after the dismiss call
             removeFromParent();

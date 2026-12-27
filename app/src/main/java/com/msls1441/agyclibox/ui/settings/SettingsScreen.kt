@@ -2,7 +2,6 @@ package com.msls1441.agyclibox.ui.settings
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +63,7 @@ import com.msls1441.agyclibox.terminal.FontDownloadProgress
 import com.msls1441.agyclibox.terminal.TerminalFontCategory
 import com.msls1441.agyclibox.terminal.TerminalFontManager
 import com.msls1441.agyclibox.ui.components.formatBytes
+import com.msls1441.agyclibox.ui.components.querySafDocumentMeta
 import com.msls1441.agyclibox.ui.onboarding.PermissionHelpers
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.CancellationException
@@ -220,13 +220,7 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) {
-            var displayName = "custom-font.ttf"
-            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: displayName
-                }
-            }
+            val (displayName, _) = querySafDocumentMeta(context, uri, "custom-font.ttf")
             scope.launch {
                 val res = TerminalFontManager.importLocalFont(context, uri, displayName)
                 res.onSuccess { cleanName ->
@@ -259,16 +253,7 @@ fun SettingsScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            var displayName = "offline-package.tar.gz"
-            var sizeBytes = 0L
-            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) displayName = c.getString(nameIdx) ?: displayName
-                    if (sizeIdx >= 0) sizeBytes = c.getLong(sizeIdx)
-                }
-            }
+            val (displayName, sizeBytes) = querySafDocumentMeta(context, uri, "offline-package.tar.gz")
             val spec = OfflinePackageSpec(
                 sourceUriOrPath = uri.toString(),
                 sourceType = OfflinePackageSourceType.SAF_URI,
@@ -686,15 +671,16 @@ fun SettingsScreen(
         }
     }
 
-    // 1. Clone Container GlassDialog
-    var cloneSourceIdx by remember(installedContainers) {
+    // 1. Clone Container GlassDialog — key on installed IDs only so background status ticks never wipe edits
+    val installedIds = remember(installedContainers) { installedContainers.map { it.id } }
+    var cloneSourceIdx by remember(installedIds) {
         mutableIntStateOf(
             installedContainers.indexOfFirst { it.id == activeContainer?.id }.coerceAtLeast(0),
         )
     }
     val cloneNewNameState = rememberTextFieldState("")
     var activateAfterClone by remember { mutableStateOf(true) }
-    LaunchedEffect(showCloneDialog, installedContainers) {
+    LaunchedEffect(showCloneDialog) {
         if (showCloneDialog && installedContainers.isNotEmpty()) {
             val idx = installedContainers.indexOfFirst { it.id == activeContainer?.id }.coerceAtLeast(0)
             cloneSourceIdx = idx
@@ -793,13 +779,22 @@ fun SettingsScreen(
                             )
                             showCloneProgressDialog = true
                             scope.launch {
-                                containerManager.cloneContainer(
-                                    sourceContainerId = targetSourceId,
-                                    newName = targetNewName,
-                                    activate = targetActivate,
-                                ).collect { progress ->
-                                    cloneProgress = progress
-                                    progress.logLine?.let { cloneLogs += it }
+                                try {
+                                    containerManager.cloneContainer(
+                                        sourceContainerId = targetSourceId,
+                                        newName = targetNewName,
+                                        activate = targetActivate,
+                                    ).collect { progress ->
+                                        cloneProgress = progress
+                                        progress.logLine?.let { cloneLogs += it }
+                                    }
+                                    if (cloneProgress.phase != SetupPhase.COMPLETED && cloneProgress.phase != SetupPhase.FAILED) {
+                                        cloneProgress = cloneProgress.copy(phase = SetupPhase.COMPLETED, progressFraction = 1f)
+                                    }
+                                } catch (t: Throwable) {
+                                    val err = t.message ?: t.javaClass.simpleName
+                                    cloneProgress = cloneProgress.copy(phase = SetupPhase.FAILED, message = err)
+                                    cloneLogs += "[Error] $err"
                                 }
                             }
                         },
@@ -906,6 +901,12 @@ fun SettingsScreen(
             if (isSyncingMirror) {
                 LinearProgressIndicator()
             }
+            val mirrorLogScroll = rememberScrollState()
+            LaunchedEffect(mirrorSyncLogs.size) {
+                if (mirrorSyncLogs.isNotEmpty()) {
+                    mirrorLogScroll.scrollTo(mirrorLogScroll.maxValue)
+                }
+            }
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 insideMargin = PaddingValues(12.dp),
@@ -917,7 +918,7 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(190.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(mirrorLogScroll),
                 )
             }
             GlassDialogButton(
@@ -972,8 +973,16 @@ fun SettingsScreen(
                 }
                 GlassDialogButton(
                     onClick = {
+                        val candidate = customMirrorUrlState.text.toString().trim()
+                        val valid = (candidate.startsWith("http://", ignoreCase = true) ||
+                            candidate.startsWith("https://", ignoreCase = true)) &&
+                            candidate.none { it.isWhitespace() || it.code < 0x20 }
+                        if (!valid) {
+                            Toast.makeText(context, "请输入有效的 http:// 或 https:// 镜像源 URL", Toast.LENGTH_SHORT).show()
+                            return@GlassDialogButton
+                        }
                         showCustomMirrorDialog = false
-                        triggerMirrorSync(MirrorSource.CUSTOM, customMirrorUrlState.text.toString())
+                        triggerMirrorSync(MirrorSource.CUSTOM, candidate)
                     },
                     role = GlassDialogButtonRole.Primary,
                     modifier = Modifier.weight(1f),

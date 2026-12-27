@@ -155,19 +155,24 @@ object CodeSyntaxHighlighter {
         replacement: String,
         ignoreCase: Boolean = true,
     ): Pair<String, Int> {
-        val matches = findMatches(text, query, ignoreCase)
-        if (matches.isEmpty()) return text to 0
+        if (query.isEmpty() || text.isEmpty()) return text to 0
         val sb = StringBuilder(text.length)
         var cursor = 0
-        for (range in matches) {
-            sb.append(text, cursor, range.first)
+        var count = 0
+        val step = query.length
+        while (cursor <= text.length - step) {
+            val found = text.indexOf(query, startIndex = cursor, ignoreCase = ignoreCase)
+            if (found < 0) break
+            sb.append(text, cursor, found)
             sb.append(replacement)
-            cursor = range.last + 1
+            cursor = found + step
+            count++
         }
+        if (count == 0) return text to 0
         if (cursor < text.length) {
             sb.append(text, cursor, text.length)
         }
-        return sb.toString() to matches.size
+        return sb.toString() to count
     }
 
     fun tokenize(
@@ -302,47 +307,61 @@ object CodeSyntaxHighlighter {
             } else if (trimmed.startsWith(">")) {
                 tokens += SyntaxToken(lineStart, lineEnd, SyntaxTokenType.COMMENT)
             } else {
-                // Inline markdown highlights: `code`, **bold**, [link](url)
-                var p = lineStart
-                while (p < lineEnd) {
-                    when (text[p]) {
+                // Linear-time O(N) inline markdown highlights within current line: `code`, **bold**, [link](url)
+                var relP = 0
+                val lineLen = line.length
+                var noMoreBacktick = false
+                var noMoreBold = false
+                var noMoreBracket = false
+                while (relP < lineLen) {
+                    when (line[relP]) {
                         '`' -> {
-                            val close = text.indexOf('`', p + 1)
-                            if (close in (p + 1) until lineEnd) {
-                                tokens += SyntaxToken(p, close + 1, SyntaxTokenType.STRING)
-                                p = close + 1
-                            } else {
-                                p++
+                            if (!noMoreBacktick) {
+                                val close = line.indexOf('`', relP + 1)
+                                if (close > relP) {
+                                    tokens += SyntaxToken(lineStart + relP, lineStart + close + 1, SyntaxTokenType.STRING)
+                                    relP = close + 1
+                                    continue
+                                } else {
+                                    noMoreBacktick = true
+                                }
                             }
+                            relP++
                         }
                         '*' -> {
-                            if (p + 1 < lineEnd && text[p + 1] == '*') {
-                                val close = text.indexOf("**", p + 2)
-                                if (close in (p + 2) until lineEnd) {
-                                    tokens += SyntaxToken(p, close + 2, SyntaxTokenType.KEYWORD)
-                                    p = close + 2
+                            if (!noMoreBold && relP + 1 < lineLen && line[relP + 1] == '*') {
+                                val close = line.indexOf("**", relP + 2)
+                                if (close > relP + 1) {
+                                    tokens += SyntaxToken(lineStart + relP, lineStart + close + 2, SyntaxTokenType.KEYWORD)
+                                    relP = close + 2
                                     continue
+                                } else {
+                                    noMoreBold = true
                                 }
                             }
-                            p++
+                            relP++
                         }
                         '[' -> {
-                            val closeBracket = text.indexOf(']', p + 1)
-                            if (closeBracket in (p + 1) until lineEnd &&
-                                closeBracket + 1 < lineEnd &&
-                                text[closeBracket + 1] == '('
-                            ) {
-                                val closeParen = text.indexOf(')', closeBracket + 2)
-                                if (closeParen in (closeBracket + 2) until lineEnd) {
-                                    tokens += SyntaxToken(p, closeBracket + 1, SyntaxTokenType.PROPERTY)
-                                    tokens += SyntaxToken(closeBracket + 1, closeParen + 1, SyntaxTokenType.FUNCTION)
-                                    p = closeParen + 1
-                                    continue
+                            if (!noMoreBracket) {
+                                val closeBracket = line.indexOf(']', relP + 1)
+                                if (closeBracket < 0) {
+                                    noMoreBracket = true
+                                } else if (closeBracket > relP &&
+                                    closeBracket + 1 < lineLen &&
+                                    line[closeBracket + 1] == '('
+                                ) {
+                                    val closeParen = line.indexOf(')', closeBracket + 2)
+                                    if (closeParen > closeBracket + 1) {
+                                        tokens += SyntaxToken(lineStart + relP, lineStart + closeBracket + 1, SyntaxTokenType.PROPERTY)
+                                        tokens += SyntaxToken(lineStart + closeBracket + 1, lineStart + closeParen + 1, SyntaxTokenType.FUNCTION)
+                                        relP = closeParen + 1
+                                        continue
+                                    }
                                 }
                             }
-                            p++
+                            relP++
                         }
-                        else -> p++
+                        else -> relP++
                     }
                 }
             }

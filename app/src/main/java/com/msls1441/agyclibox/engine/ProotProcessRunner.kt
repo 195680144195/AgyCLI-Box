@@ -5,6 +5,7 @@ import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.model.ProxyConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.File
@@ -38,18 +39,15 @@ class ProotProcessRunner(private val context: Context) {
         containerId: String,
         assetPath: String,
     ): File {
-        val stagingDir = ContainerPaths.guestScriptsStagingDir(context.filesDir, containerId).apply {
-            mkdirs()
-        }
+        val rootfs = ContainerPaths.rootfsDir(context.filesDir, containerId)
         val fileName = assetPath.substringAfterLast('/')
-        val outFile = File(stagingDir, fileName)
-        context.assets.open(assetPath).use { input ->
-            outFile.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-        outFile.setExecutable(true, false)
-        return outFile
+        val scriptContent = context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        return ContainerRepairManager.writeTextSafelyUnderRoot(
+            rootfsDir = rootfs,
+            relativePath = "tmp/agycli-scripts/$fileName",
+            content = scriptContent,
+            executable = true,
+        )
     }
 
     suspend fun runScript(
@@ -101,22 +99,35 @@ class ProotProcessRunner(private val context: Context) {
         containerId: String? = null,
         onLog: ((String) -> Unit)? = null,
     ): ExecutionResult = withContext(Dispatchers.IO) {
-        val lines = mutableListOf<String>()
+        val lines = ArrayDeque<String>()
         val pb = ProcessBuilder(launch.command)
         pb.redirectErrorStream(true)
         pb.environment().clear()
         pb.environment().putAll(launch.environment)
 
         val process = pb.start()
-        val trackedSet = containerId?.let { id ->
-            activeProcesses.computeIfAbsent(id) { Collections.synchronizedSet(HashSet()) }
+        // Close stdin immediately so non-interactive commands don't leak FDs or hang waiting for input.
+        runCatching { process.outputStream.close() }
+        if (containerId != null) {
+            activeProcesses.compute(containerId) { _, existing ->
+                val set = existing ?: Collections.synchronizedSet(HashSet())
+                set.add(process)
+                set
+            }
         }
-        trackedSet?.add(process)
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { process.destroyForcibly() }
+            }
+        }
         try {
             BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
-                    lines += line
+                    if (lines.size >= MAX_OUTPUT_LINES) {
+                        lines.removeFirst()
+                    }
+                    lines.addLast(line)
                     onLog?.invoke(line)
                 }
             }
@@ -125,7 +136,7 @@ class ProotProcessRunner(private val context: Context) {
                 process.waitFor(3, TimeUnit.SECONDS)
             }
             val exitCode = runCatching { process.exitValue() }.getOrDefault(-1)
-            ExecutionResult(exitCode = exitCode, outputLines = lines)
+            ExecutionResult(exitCode = exitCode, outputLines = lines.toList())
         } catch (ce: CancellationException) {
             runCatching { process.destroyForcibly() }
             throw ce
@@ -133,7 +144,19 @@ class ProotProcessRunner(private val context: Context) {
             runCatching { process.destroyForcibly() }
             throw t
         } finally {
-            trackedSet?.remove(process)
+            cancelHandle?.dispose()
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
+            if (containerId != null) {
+                activeProcesses.computeIfPresent(containerId) { _, set ->
+                    set.remove(process)
+                    if (set.isEmpty()) null else set
+                }
+            }
         }
+    }
+
+    companion object {
+        private const val MAX_OUTPUT_LINES = 2_000
     }
 }

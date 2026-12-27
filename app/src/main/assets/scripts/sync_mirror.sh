@@ -14,6 +14,16 @@ export TMPDIR=/tmp TEMP=/tmp TMP=/tmp
 MIRROR_URL="${1:-${AGY_MIRROR_URL:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/}}"
 SUITE="${AGY_UBUNTU_SUITE:-noble}"
 
+# Validate URL and suite to prevent APT deb822 stanza injection
+if [[ ! "$MIRROR_URL" =~ ^https?://[^[:space:]]+$ ]]; then
+    echo "[AgyCLI-Mirror] ERROR: Invalid mirror URL rejected." >&2
+    exit 1
+fi
+if [[ ! "$SUITE" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+    echo "[AgyCLI-Mirror] ERROR: Invalid Ubuntu suite rejected." >&2
+    exit 1
+fi
+
 # Strip trailing slash for consistent formatting, then append single slash
 MIRROR_URL="${MIRROR_URL%/}/"
 

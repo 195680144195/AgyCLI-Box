@@ -247,4 +247,39 @@ class ContainerFileManagerTest {
         assertFalse(ContainerFileManager.isLikelyTextFile("photo.png"))
         assertEquals("image/png", ContainerFileManager.guessMimeType("photo.png"))
     }
+
+    @Test
+    fun `writeTextFile preserves executable permissions and readTextForEdit avoids split UTF-8`() {
+        val filesDir = tempFolder.newFolder("files-perms")
+        val rootfs = ContainerPaths.rootfsDir(filesDir, "c-perm")
+        File(rootfs, "root").mkdirs()
+        val container = ContainerConfig(id = "c-perm", name = "PermTest", mounts = emptyList())
+
+        val script = File(rootfs, "root/run.sh").apply {
+            writeText("#!/bin/sh\necho hi\n")
+            setExecutable(true, false)
+        }
+        assertTrue(script.canExecute())
+
+        ContainerFileManager.writeTextFile(
+            filesDir = filesDir,
+            container = container,
+            guestPath = "/root/run.sh",
+            content = "#!/bin/sh\necho updated\n",
+        ).getOrThrow()
+        assertTrue(File(rootfs, "root/run.sh").canExecute())
+
+        // Write a 3-byte Chinese character repeatedly and read with a 10-byte cap (splits 4th char)
+        val utf8File = File(rootfs, "root/cn.txt")
+        utf8File.writeText("你好世界测试", Charsets.UTF_8)
+        val truncated = ContainerFileManager.readTextForEdit(
+            filesDir = filesDir,
+            container = container,
+            guestPath = "/root/cn.txt",
+            maxBytes = 10,
+        ).getOrThrow()
+        assertTrue(truncated.truncated)
+        assertEquals("你好世", truncated.content)
+        assertFalse(truncated.content.contains('\uFFFD'))
+    }
 }

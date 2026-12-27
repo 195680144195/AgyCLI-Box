@@ -164,7 +164,7 @@ public final class TerminalView extends View {
 
                     @Override
                     public void run() {
-                        if (mouseTrackingAtStartOfFling != mEmulator.isMouseTrackingActive()) {
+                        if (mEmulator == null || mouseTrackingAtStartOfFling != mEmulator.isMouseTrackingActive()) {
                             mScroller.abortAnimation();
                             return;
                         }
@@ -551,8 +551,8 @@ public final class TerminalView extends View {
                 return true;
             } else if (event.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) {
                 ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-                ClipData clipData = clipboard.getPrimaryClip();
-                if (clipData != null) {
+                ClipData clipData = clipboard != null ? clipboard.getPrimaryClip() : null;
+                if (clipData != null && clipData.getItemCount() > 0) {
                     CharSequence paste = clipData.getItemAt(0).coerceToText(getContext());
                     if (!TextUtils.isEmpty(paste)) mEmulator.paste(paste.toString());
                 }
@@ -1230,9 +1230,11 @@ public final class TerminalView extends View {
         super.onDetachedFromWindow();
 
         if (mTextSelectionCursorController != null) {
-            // Might solve the following exception
-            // android.view.WindowLeaked: Activity com.termux.app.TermuxActivity has leaked window android.widget.PopupWindow
-            stopTextSelectionMode();
+            // Bypass 300ms hide debounce on detach to prevent PopupWindow WindowLeaked.
+            mTextSelectionCursorController.forceHide();
+            if (mClient != null) {
+                mClient.copyModeChanged(false);
+            }
 
             getViewTreeObserver().removeOnTouchModeChangeListener(mTextSelectionCursorController);
             mTextSelectionCursorController.onDetached();

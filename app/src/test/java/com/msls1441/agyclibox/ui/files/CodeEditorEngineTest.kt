@@ -157,4 +157,20 @@ class CodeEditorEngineTest {
             com.msls1441.agyclibox.engine.ContainerFileManager.classifyFileOpenMode("release.apk"),
         )
     }
+
+    @Test
+    fun `replaceAllMatches handles over 5000 occurrences and markdown tokenizer stays linear on unclosed delimiters`() {
+        val many = "a ".repeat(6000)
+        val (replaced, count) = CodeSyntaxHighlighter.replaceAllMatches(many, "a", "b", ignoreCase = false)
+        assertEquals(6000, count)
+        assertFalse(replaced.contains('a'))
+
+        val adversarialMd = "`".repeat(8000) + "**".repeat(4000) + "[".repeat(4000)
+        val startMs = System.currentTimeMillis()
+        CodeSyntaxHighlighter.tokenize(adversarialMd, CodeLanguage.MARKDOWN)
+        val normalized = MarkdownParser.normalizeInlineHtml("<a href=\"x\">".repeat(1000))
+        val elapsedMs = System.currentTimeMillis() - startMs
+        assertTrue("Expected linear-time handling, took ${elapsedMs}ms", elapsedMs < 2000L)
+        assertTrue(normalized.isNotEmpty())
+    }
 }

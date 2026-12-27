@@ -16,12 +16,14 @@ import com.msls1441.agyclibox.AgyCliBoxApp
 import com.msls1441.agyclibox.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * ForegroundService keeping PRoot Ubuntu containers and terminal sessions alive in background
@@ -45,13 +47,18 @@ class ContainerKeepAliveService : Service() {
         when (intent.action) {
             ACTION_STOP -> {
                 if (intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) {
+                    // Await DataStore commit before stopSelf() cancels serviceScope.
                     serviceScope.launch {
-                        runCatching {
-                            AgyCliBoxApp.instance.settingsRepository.setKeepAlive(enabled = false)
+                        withContext(NonCancellable) {
+                            runCatching {
+                                AgyCliBoxApp.instance.settingsRepository.setKeepAlive(enabled = false)
+                            }
                         }
+                        stopServiceGracefully()
                     }
+                } else {
+                    stopServiceGracefully()
                 }
-                stopServiceGracefully()
                 return START_NOT_STICKY
             }
             else -> {
@@ -60,11 +67,6 @@ class ContainerKeepAliveService : Service() {
                 val activeSessions = intent.getIntExtra(EXTRA_ACTIVE_SESSIONS, 0)
                 val useWakeLock = intent.getBooleanExtra(EXTRA_WAKELOCK, false)
                 val useWifiLock = intent.getBooleanExtra(EXTRA_WIFILOCK, false)
-
-                if (activeContainers <= 0 && activeSessions <= 0) {
-                    stopServiceGracefully()
-                    return START_NOT_STICKY
-                }
 
                 val startedForeground = runCatching {
                     val notification = buildNotification(
@@ -84,7 +86,9 @@ class ContainerKeepAliveService : Service() {
                     }
                 }.isSuccess
 
-                if (!startedForeground) {
+                // Must still satisfy startForeground() before stopping on Android 12–15
+                // to avoid ForegroundServiceDidNotStartInTimeException.
+                if (!startedForeground || (activeContainers <= 0 && activeSessions <= 0)) {
                     stopServiceGracefully()
                     return START_NOT_STICKY
                 }
@@ -149,7 +153,7 @@ class ContainerKeepAliveService : Service() {
         val contentText = "容器: $containerName · 运行中 $activeContainers 个 · 终端会话 $activeSessions 个"
 
         return NotificationCompat.Builder(this, AgyCliBoxApp.KEEPALIVE_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_terminal)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(contentText)
             .setOngoing(true)
@@ -173,9 +177,7 @@ class ContainerKeepAliveService : Service() {
                         setReferenceCounted(false)
                     }
                 }
-                if (wakeLock?.isHeld == false) {
-                    wakeLock?.acquire()
-                }
+                wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
             }
         } else {
             runCatching {
@@ -223,6 +225,7 @@ class ContainerKeepAliveService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 1441
+        private const val WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
         const val ACTION_START_OR_UPDATE = "com.msls1441.agyclibox.action.KEEPALIVE_START"
         const val ACTION_STOP = "com.msls1441.agyclibox.action.KEEPALIVE_STOP"
 
@@ -244,6 +247,10 @@ class ContainerKeepAliveService : Service() {
             wakeLock: Boolean = false,
             wifiLock: Boolean = false,
         ) {
+            if (activeContainers <= 0 && activeSessions <= 0) {
+                stop(context)
+                return
+            }
             val intent = Intent(context, ContainerKeepAliveService::class.java).apply {
                 action = ACTION_START_OR_UPDATE
                 putExtra(EXTRA_CONTAINER_NAME, activeContainerName)

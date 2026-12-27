@@ -48,6 +48,16 @@ class ContainerPathsTest {
         ContainerPaths.sanitizeContainerId("a/b")
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun `sanitizeContainerId rejects single dot`() {
+        ContainerPaths.sanitizeContainerId(".")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `sanitizeContainerId rejects leading dot`() {
+        ContainerPaths.sanitizeContainerId(".hidden")
+    }
+
     @Test
     fun `isRootfsPopulated and isAgyInstalled reflect guest files`() {
         val filesDir = tempFolder.newFolder("files-check")

@@ -77,7 +77,9 @@ import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
 import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -536,6 +538,16 @@ fun TerminalTabScreen(
     }
 
     // HyperOS 4 GlassDialog for Multi-Container New Terminal Picker
+    var pickerInstalledMap by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    LaunchedEffect(showContainerPickerDialog, containers) {
+        if (showContainerPickerDialog) {
+            pickerInstalledMap = withContext(Dispatchers.IO) {
+                containers.associate { c ->
+                    c.id to ContainerPaths.isRootfsPopulated(context.filesDir, c.id)
+                }
+            }
+        }
+    }
     GlassDialog(
         show = showContainerPickerDialog,
         backdrop = null,
@@ -552,7 +564,7 @@ fun TerminalTabScreen(
             ) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     containers.forEachIndexed { index, container ->
-                        val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
+                        val installed = pickerInstalledMap[container.id] ?: container.rootfsInstalled
                         ArrowPreference(
                             title = "${index + 1}. ${container.name}",
                             summary = container.installProfile.displayName,

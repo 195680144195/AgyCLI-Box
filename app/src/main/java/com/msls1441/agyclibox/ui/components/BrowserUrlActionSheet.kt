@@ -152,14 +152,19 @@ fun BrowserUrlActionSheet(
                         val target = displayUrl
                         onDismiss()
                         if (target.isNotBlank()) {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    },
-                                )
-                            }.onFailure {
-                                Toast.makeText(context, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
+                            val parsedScheme = runCatching { URI(target).scheme?.lowercase() }.getOrNull()
+                            if (parsedScheme == "http" || parsedScheme == "https" || parsedScheme == "mailto") {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        },
+                                    )
+                                }.onFailure {
+                                    Toast.makeText(context, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                Toast.makeText(context, "已拦截不受支持的链接协议", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },

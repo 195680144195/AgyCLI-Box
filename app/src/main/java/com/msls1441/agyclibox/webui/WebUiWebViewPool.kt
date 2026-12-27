@@ -55,6 +55,7 @@ class WebUiWebViewPool {
         var onRequestFileChooser: ((Intent, ValueCallback<Array<Uri>>) -> Unit)? = null
         var onRequestWebPermission: ((PermissionRequest, Int?) -> Unit)? = null
         var onCancelWebPermission: ((PermissionRequest) -> Unit)? = null
+        val activePopupCatchers = mutableListOf<WebView>()
     }
 
     private val entries = LinkedHashMap<String, Entry>()
@@ -107,8 +108,8 @@ class WebUiWebViewPool {
                 javaScriptCanOpenWindowsAutomatically = true
                 setSupportMultipleWindows(true)
                 allowFileAccess = false
-                allowContentAccess = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 // Prevent OEM/HyperOS algorithmic dark-mode inversion from fighting the WebUI theme
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     isAlgorithmicDarkeningAllowed = false
@@ -119,7 +120,7 @@ class WebUiWebViewPool {
         runCatching {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
-            cm.setAcceptThirdPartyCookies(webView, true)
+            cm.setAcceptThirdPartyCookies(webView, false)
         }
 
         val entry = Entry(containerId = containerId, webView = webView).apply {
@@ -144,7 +145,8 @@ class WebUiWebViewPool {
                     return false
                 }
                 if (url.startsWith("http://", ignoreCase = true) ||
-                    url.startsWith("https://", ignoreCase = true)
+                    url.startsWith("https://", ignoreCase = true) ||
+                    url.startsWith("mailto:", ignoreCase = true)
                 ) {
                     entry.onOpenExternalUrl?.invoke(url)
                     return true
@@ -155,7 +157,7 @@ class WebUiWebViewPool {
                 ) {
                     return false
                 }
-                entry.onOpenExternalUrl?.invoke(url)
+                // Block untrusted non-http(s) schemes (intent://, file://, javascript://, etc.)
                 return true
             }
 
@@ -311,9 +313,15 @@ class WebUiWebViewPool {
                 isUserGesture: Boolean,
                 resultMsg: Message?,
             ): Boolean {
+                if (!isUserGesture) return false
                 val hostView = view ?: return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val popupCatcher = WebView(hostView.context).apply {
+                val popupCatcher = WebView(hostView.context)
+                fun disposePopup() {
+                    entry.activePopupCatchers.remove(popupCatcher)
+                    popupCatcher.post { destroyWebViewSafely(popupCatcher) }
+                }
+                popupCatcher.apply {
                     setBackgroundColor(AndroidColor.TRANSPARENT)
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
@@ -324,15 +332,21 @@ class WebUiWebViewPool {
                             if (!targetUrl.isNullOrBlank()) {
                                 if (WebUiProtocolHelpers.isLocalHubUrl(targetUrl, entry.expectedPort)) {
                                     entry.webView.loadUrl(targetUrl)
-                                } else {
+                                } else if (targetUrl.startsWith("http://", ignoreCase = true) ||
+                                    targetUrl.startsWith("https://", ignoreCase = true) ||
+                                    targetUrl.startsWith("mailto:", ignoreCase = true)
+                                ) {
                                     entry.onOpenExternalUrl?.invoke(targetUrl)
                                 }
                             }
-                            runCatching { popupView?.destroy() }
+                            disposePopup()
                             return true
                         }
                     }
                 }
+                entry.activePopupCatchers.add(popupCatcher)
+                // Guarantee popupCatcher cleanup even if target page opens about:blank and never navigates.
+                popupCatcher.postDelayed({ disposePopup() }, POPUP_CATCHER_TIMEOUT_MS)
                 transport.webView = popupCatcher
                 resultMsg.sendToTarget()
                 return true
@@ -390,9 +404,20 @@ class WebUiWebViewPool {
         }
     }
 
+    fun clearCallbacks(entry: Entry) {
+        entry.onOpenExternalUrl = null
+        entry.onRequestFileChooser = null
+        entry.onRequestWebPermission = null
+        entry.onCancelWebPermission = null
+    }
+
     fun evict(containerId: String) {
         val removed = entries.remove(containerId) ?: return
         removed.isDestroyed = true
+        clearCallbacks(removed)
+        val popups = removed.activePopupCatchers.toList()
+        removed.activePopupCatchers.clear()
+        popups.forEach { destroyWebViewSafely(it) }
         destroyWebViewSafely(removed.webView)
     }
 
@@ -401,6 +426,10 @@ class WebUiWebViewPool {
         entries.clear()
         snapshot.forEach {
             it.isDestroyed = true
+            clearCallbacks(it)
+            val popups = it.activePopupCatchers.toList()
+            it.activePopupCatchers.clear()
+            popups.forEach { p -> destroyWebViewSafely(p) }
             destroyWebViewSafely(it.webView)
         }
     }
@@ -422,6 +451,7 @@ class WebUiWebViewPool {
         private const val LOG_TAG = "AgyWebUI"
         private const val MAX_INITIAL_LOAD_RETRIES = 4
         private const val RETRY_DELAY_MS = 700L
+        private const val POPUP_CATCHER_TIMEOUT_MS = 5_000L
         private const val MAX_CONSOLE_LOGS = 80
 
         /**

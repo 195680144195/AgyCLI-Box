@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -51,6 +52,7 @@ import com.msls1441.agyclibox.model.ContainerState
 import com.msls1441.agyclibox.model.ContainerStatus
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -219,6 +221,15 @@ private fun CodexConfigEditorScreen(
     var showModelDialog by remember { mutableStateOf(false) }
     var showProviderDialog by remember { mutableStateOf(false) }
     val anyDialogActive = showModelDialog || showProviderDialog
+    var keepDialogBackdrop by remember { mutableStateOf(false) }
+    LaunchedEffect(anyDialogActive) {
+        if (anyDialogActive) {
+            keepDialogBackdrop = true
+        } else {
+            delay(320L)
+            keepDialogBackdrop = false
+        }
+    }
 
     LaunchedEffect(currentContainer?.id, reloadNonce) {
         val target = currentContainer ?: return@LaunchedEffect
@@ -293,12 +304,21 @@ private fun CodexConfigEditorScreen(
         }
     }
 
+    fun autoSaveBeforeSwitch(afterSwitch: () -> Unit) {
+        if (currentContainer == null || !dirty) {
+            afterSwitch()
+        } else {
+            performSave(restartAfterSave = false, closeAfterSave = false)
+            afterSwitch()
+        }
+    }
+
     BackHandler(enabled = true) { handleBackWithAutoSave() }
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .then(if (pageBackdrop != null && anyDialogActive) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+            .then(if (pageBackdrop != null && (anyDialogActive || keepDialogBackdrop)) Modifier.layerBackdrop(pageBackdrop) else Modifier),
         topBar = {
             GlassTopAppBar(
                 title = "Codex CLI 配置",
@@ -374,7 +394,7 @@ private fun CodexConfigEditorScreen(
                                 onSelectedIndexChange = { nextIdx ->
                                     val chosen = agents.getOrNull(nextIdx) ?: return@GlassDropdownPreference
                                     if (chosen.id != AgentRegistry.ID_CODEX) {
-                                        onSelectAgent(chosen.id)
+                                        autoSaveBeforeSwitch { onSelectAgent(chosen.id) }
                                     }
                                 },
                             )
@@ -387,7 +407,10 @@ private fun CodexConfigEditorScreen(
                                     summary = "/root/.codex/config.toml",
                                     backdrop = contentBackdrop,
                                     onSelectedIndexChange = { nextIdx ->
-                                        selectedContainerId = installedContainers[nextIdx].id
+                                        val nextId = installedContainers[nextIdx].id
+                                        if (nextId != currentContainer.id) {
+                                            autoSaveBeforeSwitch { selectedContainerId = nextId }
+                                        }
                                     },
                                 )
                             }
@@ -662,6 +685,15 @@ private fun ClaudeSettingsEditorScreen(
         showAuthTokenDialog ||
         lastAddRuleBucket != null ||
         showInvalidExitDialog
+    var keepDialogBackdrop by remember { mutableStateOf(false) }
+    LaunchedEffect(anyDialogActive) {
+        if (anyDialogActive) {
+            keepDialogBackdrop = true
+        } else {
+            delay(320L)
+            keepDialogBackdrop = false
+        }
+    }
 
     LaunchedEffect(currentContainer?.id, reloadNonce) {
         val target = currentContainer ?: return@LaunchedEffect
@@ -764,12 +796,29 @@ private fun ClaudeSettingsEditorScreen(
         performSave(restartAfterSave = false, closeAfterSave = true)
     }
 
+    fun autoSaveBeforeSwitch(afterSwitch: () -> Unit) {
+        if (currentContainer == null || !dirty) {
+            afterSwitch()
+            return
+        }
+        if (isRawMode) {
+            val check = ClaudeSettingsManager.validateAndFormatRawJson(rawJsonText)
+            if (check.isFailure) {
+                parseError = check.exceptionOrNull()?.message ?: "JSON 语法有误"
+                Toast.makeText(context, "当前 JSON 有语法错误，请修正后再切换", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        performSave(restartAfterSave = false, closeAfterSave = false)
+        afterSwitch()
+    }
+
     BackHandler(enabled = true) { handleBackWithAutoSave() }
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .then(if (pageBackdrop != null && anyDialogActive) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+            .then(if (pageBackdrop != null && (anyDialogActive || keepDialogBackdrop)) Modifier.layerBackdrop(pageBackdrop) else Modifier),
         topBar = {
             GlassTopAppBar(
                 title = "Claude Code 配置",
@@ -842,7 +891,7 @@ private fun ClaudeSettingsEditorScreen(
                                 onSelectedIndexChange = { nextIdx ->
                                     val chosen = agents.getOrNull(nextIdx) ?: return@GlassDropdownPreference
                                     if (chosen.id != AgentRegistry.ID_CLAUDE) {
-                                        onSelectAgent(chosen.id)
+                                        autoSaveBeforeSwitch { onSelectAgent(chosen.id) }
                                     }
                                 },
                             )
@@ -855,7 +904,10 @@ private fun ClaudeSettingsEditorScreen(
                                     summary = "/root/.claude/settings.json",
                                     backdrop = contentBackdrop,
                                     onSelectedIndexChange = { nextIdx ->
-                                        selectedContainerId = installedContainers[nextIdx].id
+                                        val nextId = installedContainers[nextIdx].id
+                                        if (nextId != currentContainer.id) {
+                                            autoSaveBeforeSwitch { selectedContainerId = nextId }
+                                        }
                                     },
                                 )
                             }
@@ -1184,6 +1236,8 @@ internal fun RawConfigEditorCard(
     onReload: () -> Unit,
 ) {
     val textFieldState = rememberTextFieldState(text)
+    val latestText by rememberUpdatedState(text)
+    val latestOnTextChange by rememberUpdatedState(onTextChange)
     LaunchedEffect(text) {
         if (textFieldState.text.toString() != text) {
             textFieldState.edit { replace(0, length, text) }
@@ -1191,8 +1245,8 @@ internal fun RawConfigEditorCard(
     }
     LaunchedEffect(textFieldState) {
         snapshotFlow { textFieldState.text.toString() }.collect { current ->
-            if (current != text) {
-                onTextChange(current)
+            if (current != latestText) {
+                latestOnTextChange(current)
             }
         }
     }

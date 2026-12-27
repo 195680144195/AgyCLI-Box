@@ -213,7 +213,16 @@ object CodexConfigManager {
             }
         }
 
+        var multilineDelimiter: String? = null
         for (line in lines) {
+            if (multilineDelimiter != null) {
+                out += line
+                if (line.contains(multilineDelimiter)) {
+                    multilineDelimiter = null
+                }
+                continue
+            }
+
             val trimmed = line.trim()
             val secMatch = sectionRegex.matchEntire(trimmed)
             if (secMatch != null) {
@@ -239,6 +248,11 @@ object CodexConfigManager {
                 continue
             }
 
+            val eqIdx = line.indexOf('=')
+            val rhs = if (eqIdx >= 0) line.substring(eqIdx + 1) else ""
+            val opensDoubleMl = rhs.contains("\"\"\"") && rhs.indexOf("\"\"\"") == rhs.lastIndexOf("\"\"\"")
+            val opensSingleMl = !opensDoubleMl && rhs.contains("'''") && rhs.indexOf("'''") == rhs.lastIndexOf("'''")
+
             val kvMatch = kvRegex.matchEntire(trimmed)
             if (kvMatch != null && currentSection.isEmpty()) {
                 val key = kvMatch.groupValues[1].trim()
@@ -248,6 +262,8 @@ object CodexConfigManager {
                     if (value.isNotEmpty()) {
                         out += "$key = ${quoteTomlString(value)}"
                     }
+                    if (opensDoubleMl) multilineDelimiter = "\"\"\""
+                    else if (opensSingleMl) multilineDelimiter = "'''"
                     continue
                 }
             } else if (kvMatch != null && currentSection == "features") {
@@ -261,6 +277,8 @@ object CodexConfigManager {
                 }
             }
 
+            if (opensDoubleMl) multilineDelimiter = "\"\"\""
+            else if (opensSingleMl) multilineDelimiter = "'''"
             out += line
         }
 
@@ -348,8 +366,26 @@ object CodexConfigManager {
     }
 
     private fun quoteTomlString(value: String): String {
-        val escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
-        return "\"$escaped\""
+        val sb = StringBuilder(value.length + 4)
+        sb.append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> sb.append("\\\\")
+                '"' -> sb.append("\\\"")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                else -> if (ch.code < 0x20 || ch.code == 0x7F) {
+                    sb.append(String.format(java.util.Locale.US, "\\u%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+        sb.append('"')
+        return sb.toString()
     }
 }
 

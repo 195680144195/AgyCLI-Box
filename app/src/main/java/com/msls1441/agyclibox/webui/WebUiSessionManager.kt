@@ -65,6 +65,7 @@ class WebUiSessionManager(
 
     private val managedProcesses = ConcurrentHashMap<String, ManagedWebUiProcess>()
     private val startJobs = ConcurrentHashMap<String, Job>()
+    private val processRegistrationLock = Any()
     private val revisionCounter = AtomicLong(0L)
     private val recentAutoOpenedUrls = ConcurrentHashMap<String, Long>()
     private var explicitSelectedContainerId: String? = null
@@ -228,16 +229,21 @@ class WebUiSessionManager(
         // Launch detached on sessionManager.scope so Composable LaunchedEffect key changes
         // (e.g. activeContainerId null->id, containers.size update, or switching tabs) NEVER
         // cancel an in-flight PRoot `agy --hub` startup or restart.
+        var previousJobToJoin: Job? = null
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                previousJobToJoin?.let { prev ->
+                    runCatching { prev.join() }
+                }
                 startForContainerBody(container, targetRevision)
             } finally {
                 startJobs.remove(container.id, job)
             }
         }
         if (forceRestart) {
-            startJobs.put(container.id, job)?.cancel()
+            previousJobToJoin = startJobs.put(container.id, job)
+            previousJobToJoin?.cancel()
             job.start()
         } else {
             while (true) {
@@ -398,19 +404,26 @@ class WebUiSessionManager(
             return
         }
 
-        // If the user closed/stopped this tab while PRoot was still spinning up, abort cleanly.
-        if (_uiState.value.sessions[container.id]?.revision != revision) {
-            withContext(Dispatchers.IO) { destroyProcessGracefully(process) }
-            return
-        }
-
+        // Atomically verify revision and register process so a racing stop/restart can never
+        // orphan or be overwritten by a stale process handle.
         val managed = ManagedWebUiProcess(
             containerId = container.id,
             port = port,
             process = process,
             revision = revision,
         )
-        managedProcesses[container.id] = managed
+        val registered = synchronized(processRegistrationLock) {
+            if (_uiState.value.sessions[container.id]?.revision != revision) {
+                false
+            } else {
+                managedProcesses[container.id] = managed
+                true
+            }
+        }
+        if (!registered) {
+            withContext(NonCancellable + Dispatchers.IO) { destroyProcessGracefully(process) }
+            return
+        }
         containerManager.notifyWebUiSessionStateChanged(container.id, isRunning = true)
 
         updateContainerSession(container.id) { current ->
@@ -448,8 +461,9 @@ class WebUiSessionManager(
                     while (isActive) {
                         val rawLine = reader.readLine() ?: break
                         val cleanLine = WebUiProtocolHelpers.stripAnsi(rawLine).trimEnd()
-                        if (cleanLine.isNotBlank()) {
-                            collectedLogs.add(cleanLine)
+                        val safeLogLine = TOKEN_REDACT_REGEX.replace(cleanLine, "#t=<redacted>")
+                        if (safeLogLine.isNotBlank()) {
+                            collectedLogs.add(safeLogLine)
                             if (collectedLogs.size > MAX_LOG_LINES) {
                                 collectedLogs.removeAt(0)
                             }
@@ -575,32 +589,31 @@ class WebUiSessionManager(
         if (cancelStartJob) {
             startJobs.remove(containerId)?.cancel()
         }
-        val managed = managedProcesses.remove(containerId)
+        val managed = synchronized(processRegistrationLock) {
+            // Update UI revision atomically with map removal so any in-flight start job fails registration.
+            if (updateToIdle) {
+                val stopRevision = revisionCounter.incrementAndGet()
+                val containerName = _uiState.value.sessions[containerId]?.containerName.orEmpty()
+                updateContainerSession(containerId) { current ->
+                    current.copy(
+                        containerName = containerName.ifEmpty { current.containerName },
+                        phase = WebUiPhase.IDLE,
+                        hubUrl = null,
+                        port = null,
+                        statusMessage = "WebUI 已停止",
+                        errorKind = WebUiErrorKind.NONE,
+                        errorDetail = null,
+                        revision = stopRevision,
+                        userStopped = true,
+                    )
+                }
+            }
+            managedProcesses.remove(containerId)
+        }
         if (managed != null) {
             managed.intentionallyStopped.set(true)
             managed.timeoutJob?.cancel()
             managed.readerJob?.cancel()
-        }
-        // Update UI state synchronously BEFORE awaiting PRoot teardown so closing a tab takes
-        // effect immediately and cannot orphan `managed.process` on caller cancellation.
-        if (updateToIdle) {
-            val stopRevision = revisionCounter.incrementAndGet()
-            val containerName = _uiState.value.sessions[containerId]?.containerName.orEmpty()
-            updateContainerSession(containerId) { current ->
-                current.copy(
-                    containerName = containerName.ifEmpty { current.containerName },
-                    phase = WebUiPhase.IDLE,
-                    hubUrl = null,
-                    port = null,
-                    statusMessage = "WebUI 已停止",
-                    errorKind = WebUiErrorKind.NONE,
-                    errorDetail = null,
-                    revision = stopRevision,
-                    userStopped = true,
-                )
-            }
-        }
-        if (managed != null) {
             if (asyncProcessCleanup) {
                 scope.launch(Dispatchers.IO) {
                     destroyProcessGracefully(managed.process)
@@ -699,6 +712,7 @@ class WebUiSessionManager(
     }
 
     private fun destroyProcessGracefully(process: Process) {
+        runCatching { process.outputStream.close() }
         runCatching {
             process.destroy()
             if (!process.waitFor(400, TimeUnit.MILLISECONDS)) {
@@ -706,10 +720,13 @@ class WebUiSessionManager(
                 process.waitFor(1, TimeUnit.SECONDS)
             }
         }
+        runCatching { process.inputStream.close() }
+        runCatching { process.errorStream.close() }
     }
 
     companion object {
         private const val STARTUP_TIMEOUT_MS = 60_000L
         private const val MAX_LOG_LINES = 60
+        private val TOKEN_REDACT_REGEX = Regex("""#t=[A-Za-z0-9._~-]+""")
     }
 }

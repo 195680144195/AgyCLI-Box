@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -78,6 +80,7 @@ class TerminalSessionManager(
     private val autoStartedContainers = ConcurrentHashMap.newKeySet<String>()
     private val inFlightAutoStartContainers = ConcurrentHashMap.newKeySet<String>()
     private val userClosedOrStoppedContainers = ConcurrentHashMap.newKeySet<String>()
+    private val containerOpenMutexes = ConcurrentHashMap<String, Mutex>()
     private val recentAutoOpenedUrls = ConcurrentHashMap<String, Long>()
 
     init {
@@ -156,32 +159,37 @@ class TerminalSessionManager(
         launchAgy: Boolean = false,
         launchAgentId: String? = null,
     ) {
-        userClosedOrStoppedContainers.remove(containerId)
-        val container = containerRepository.getContainer(containerId)
-            ?: containerRepository.ensureDefaultContainer()
-        val installed = ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
-        if (!installed) {
-            tabStore.setActiveContainer(container, isInstalled = false, crossContainerShare = latestCrossContainerShare)
-            return
-        }
+        val mutex = containerOpenMutexes.computeIfAbsent(containerId) { Mutex() }
+        mutex.withLock {
+            userClosedOrStoppedContainers.remove(containerId)
+            val container = containerRepository.getContainer(containerId)
+                ?: containerRepository.ensureDefaultContainer()
+            val installed = withContext(Dispatchers.IO) {
+                ContainerPaths.isRootfsPopulated(context.filesDir, container.id)
+            }
+            if (!installed) {
+                tabStore.setActiveContainer(container, isInstalled = false, crossContainerShare = latestCrossContainerShare)
+                return@withLock
+            }
 
-        val settingsSnapshot = settingsRepository.getSnapshot()
-        val effectiveAgentId = launchAgentId ?: if (launchAgy) AgentRegistry.ID_AGY else null
-        val launchCmd = effectiveAgentId?.let { resolveAgentLaunchCommand(it, container, settingsSnapshot) }
+            val settingsSnapshot = settingsRepository.getSnapshot()
+            val effectiveAgentId = launchAgentId ?: if (launchAgy) AgentRegistry.ID_AGY else null
+            val launchCmd = effectiveAgentId?.let { resolveAgentLaunchCommand(it, container, settingsSnapshot) }
 
-        val existingForContainer = tabStore.state.value.tabsForContainer(container.id)
-        if (existingForContainer.isEmpty()) {
-            openNewTab(
-                containerOverride = container,
-                initialCommand = launchCmd,
-            )
-        } else {
-            val targetId = tabStore.state.value.activeTabId
-                ?.takeIf { id -> existingForContainer.any { it.tabId == id } }
-                ?: existingForContainer.last().tabId
-            switchTab(targetId)
-            if (effectiveAgentId != null) {
-                launchAgentInActiveSession(effectiveAgentId)
+            val existingForContainer = tabStore.state.value.tabsForContainer(container.id)
+            if (existingForContainer.isEmpty()) {
+                openNewTab(
+                    containerOverride = container,
+                    initialCommand = launchCmd,
+                )
+            } else {
+                val targetId = tabStore.state.value.activeTabId
+                    ?.takeIf { id -> existingForContainer.any { it.tabId == id } }
+                    ?: existingForContainer.last().tabId
+                switchTab(targetId)
+                if (effectiveAgentId != null) {
+                    launchAgentInActiveSession(effectiveAgentId)
+                }
             }
         }
     }

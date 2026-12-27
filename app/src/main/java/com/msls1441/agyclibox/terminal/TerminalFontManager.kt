@@ -63,6 +63,7 @@ object TerminalFontManager {
 
     const val ID_BUILTIN_DEFAULT = "builtin_default"
     const val ID_CUSTOM_LOCAL = "custom_local"
+    private const val MAX_IMPORT_FONT_BYTES = 32L * 1024L * 1024L
     const val BUILTIN_FONT_ASSET = "fonts/JetBrainsMono-Regular.ttf"
 
     val PRESETS: List<TerminalFontSpec> = listOf(
@@ -457,7 +458,17 @@ object TerminalFontManager {
                 ?: return@withContext Result.failure(IllegalStateException("无法读取所选字体文件"))
             input.use { src ->
                 FileOutputStream(tmpFile).use { out ->
-                    src.copyTo(out, bufferSize = 32 * 1024)
+                    val buf = ByteArray(32 * 1024)
+                    var totalCopied = 0L
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n <= 0) break
+                        totalCopied += n
+                        if (totalCopied > MAX_IMPORT_FONT_BYTES) {
+                            return@withContext Result.failure(IllegalArgumentException("字体文件超过 32 MB 限制"))
+                        }
+                        out.write(buf, 0, n)
+                    }
                 }
             }
             if (!hasValidFontHeader(tmpFile)) {
@@ -576,7 +587,15 @@ object TerminalFontManager {
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location")
                         ?: throw IllegalStateException("HTTP $code 缺少重定向地址")
-                    currentUrl = URL(url, loc).toString()
+                    val nextUrl = URL(url, loc)
+                    val nextProto = nextUrl.protocol.lowercase()
+                    if (nextProto != "http" && nextProto != "https") {
+                        throw SecurityException("不支持的重定向协议：$nextProto")
+                    }
+                    if (url.protocol.equals("https", ignoreCase = true) && nextProto == "http") {
+                        throw SecurityException("已拦截 HTTPS 到 HTTP 的不安全降级重定向")
+                    }
+                    currentUrl = nextUrl.toString()
                     redirects++
                     continue
                 }
@@ -616,7 +635,7 @@ object TerminalFontManager {
         if (!proxyConfig.enabled) return null
         val host = url.host.lowercase()
         val bypassed = proxyConfig.noProxy.split(',')
-            .map { it.trim().lowercase().removePrefix(".") }
+            .map { it.trim().lowercase().removePrefix("*.").removePrefix(".") }
             .filter { it.isNotEmpty() }
             .any { rule -> rule == "*" || host == rule || host.endsWith(".$rule") }
         if (bypassed) return Proxy.NO_PROXY

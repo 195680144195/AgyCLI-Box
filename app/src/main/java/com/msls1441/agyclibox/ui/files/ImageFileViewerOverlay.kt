@@ -2,6 +2,8 @@ package com.msls1441.agyclibox.ui.files
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -38,6 +40,7 @@ import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
@@ -101,8 +104,9 @@ fun ImageFileViewerOverlay(
     var currentIndex by remember(session) {
         mutableIntStateOf(session.initialIndex.coerceIn(0, (session.items.size - 1).coerceAtLeast(0)))
     }
-    val currentItem = session.items.getOrNull(currentIndex) ?: run {
-        onClose()
+    val currentItem = session.items.getOrNull(currentIndex)
+    if (currentItem == null) {
+        LaunchedEffect(Unit) { onClose() }
         return
     }
 
@@ -114,6 +118,15 @@ fun ImageFileViewerOverlay(
     var isLoading by remember(currentItem.hostFile.absolutePath) { mutableStateOf(true) }
     var decodeError by remember(currentItem.hostFile.absolutePath) { mutableStateOf<String?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var keepMenuBackdrop by remember { mutableStateOf(false) }
+    LaunchedEffect(showOverflowMenu) {
+        if (showOverflowMenu) {
+            keepMenuBackdrop = true
+        } else {
+            delay(320L)
+            keepMenuBackdrop = false
+        }
+    }
 
     var scale by remember(currentIndex) { mutableFloatStateOf(1f) }
     var offset by remember(currentIndex) { mutableStateOf(Offset.Zero) }
@@ -152,7 +165,7 @@ fun ImageFileViewerOverlay(
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (pageBackdrop != null && showOverflowMenu) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+                .then(if (pageBackdrop != null && (showOverflowMenu || keepMenuBackdrop)) Modifier.layerBackdrop(pageBackdrop) else Modifier),
             topBar = {
                 GlassTopAppBar(
                     title = currentItem.entry.name,
@@ -252,6 +265,29 @@ fun ImageFileViewerOverlay(
             },
             floatingToolbarPosition = ToolbarPosition.BottomCenter,
         ) { innerPadding ->
+            fun clampPanOffset(candidate: Offset, targetScale: Float): Offset {
+                val vw = viewportSize.width.toFloat()
+                val vh = viewportSize.height.toFloat()
+                if (vw <= 0f || vh <= 0f || targetScale <= 1.01f) return Offset.Zero
+                val bmp = decoded?.bitmap
+                val fittedW: Float
+                val fittedH: Float
+                if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+                    val fitRatio = minOf(vw / bmp.width.toFloat(), vh / bmp.height.toFloat())
+                    fittedW = bmp.width * fitRatio
+                    fittedH = bmp.height * fitRatio
+                } else {
+                    fittedW = vw
+                    fittedH = vh
+                }
+                val maxX = ((fittedW * targetScale - vw) / 2f).coerceAtLeast(0f)
+                val maxY = ((fittedH * targetScale - vh) / 2f).coerceAtLeast(0f)
+                return Offset(
+                    x = candidate.x.coerceIn(-maxX, maxX),
+                    y = candidate.y.coerceIn(-maxY, maxY),
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -259,33 +295,37 @@ fun ImageFileViewerOverlay(
                     .padding(innerPadding)
                     .clipToBounds()
                     .onSizeChanged { viewportSize = it }
-                    .pointerInput(currentIndex) {
+                    .pointerInput(currentIndex, decoded) {
                         detectTapGestures(
-                            onDoubleTap = {
+                            onDoubleTap = { tapPos ->
                                 if (scale > 1.2f) {
                                     scale = 1f
                                     offset = Offset.Zero
                                 } else {
-                                    scale = 2.5f
-                                    offset = Offset.Zero
+                                    val targetScale = 2.5f
+                                    val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+                                    val focal = tapPos - center
+                                    val nextOffset = -focal * (targetScale - 1f)
+                                    scale = targetScale
+                                    offset = clampPanOffset(nextOffset, targetScale)
                                 }
                             },
                         )
                     }
-                    .pointerInput(currentIndex) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                    .pointerInput(currentIndex, decoded) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val prevScale = scale
+                            val nextScale = (prevScale * zoom).coerceIn(1f, 5f)
                             if (nextScale <= 1.01f) {
                                 scale = 1f
                                 offset = Offset.Zero
                             } else {
-                                val maxX = ((viewportSize.width * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
-                                val maxY = ((viewportSize.height * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+                                val focal = centroid - center
+                                val zoomRatio = nextScale / prevScale
+                                val nextOffset = (offset - focal) * zoomRatio + focal + pan
                                 scale = nextScale
-                                offset = Offset(
-                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                )
+                                offset = clampPanOffset(nextOffset, nextScale)
                             }
                         }
                     },
@@ -386,7 +426,39 @@ private fun decodeSampledImage(file: File, maxDimensionPx: Int): Result<DecodedI
         inSampleSize = inSample
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    val bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+    val rawBitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
         ?: throw IllegalStateException("图片解码失败")
-    DecodedImageResult(bitmap = bitmap, originalWidth = origW, originalHeight = origH)
+    val orientation = runCatching {
+        ExifInterface(file.absolutePath).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL,
+        )
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = Matrix().apply {
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(270f); postScale(-1f, 1f) }
+        }
+    }
+    val bitmap = if (!matrix.isIdentity) {
+        val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+        if (rotated !== rawBitmap) rawBitmap.recycle()
+        rotated
+    } else {
+        rawBitmap
+    }
+    val swapped = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+        orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+        orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+        orientation == ExifInterface.ORIENTATION_TRANSVERSE
+    DecodedImageResult(
+        bitmap = bitmap,
+        originalWidth = if (swapped) origH else origW,
+        originalHeight = if (swapped) origW else origH,
+    )
 }

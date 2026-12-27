@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,7 @@ import com.msls1441.agyclibox.model.AgentRegistry
 import com.msls1441.agyclibox.model.AgentSpec
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Antigravity CLI (`agy`) icon: crisp 4-point orbital star.
@@ -217,6 +219,16 @@ fun AgentStatusChip(
     onClick: (() -> Unit)? = null,
 ) {
     val tint = Color(spec.accentColorArgb)
+    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val readableTextTint = if (isDark) {
+        tint
+    } else {
+        when (spec.id) {
+            AgentRegistry.ID_CODEX -> Color(0xFF047857)
+            AgentRegistry.ID_CLAUDE -> Color(0xFFB44C2F)
+            else -> tint
+        }
+    }
     Row(
         modifier = modifier
             .clip(CircleShape)
@@ -230,14 +242,14 @@ fun AgentStatusChip(
         Icon(
             imageVector = agentIconFor(spec.id),
             contentDescription = null,
-            tint = tint,
+            tint = readableTextTint,
             modifier = Modifier.size(13.dp),
         )
         Text(
             text = if (suffix.isNotEmpty()) "${spec.shortName} $suffix" else spec.shortName,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = tint,
+            color = readableTextTint,
             maxLines = 1,
         )
     }

@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,7 @@ import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.theme.LocalGlassBlurEnabled
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -261,25 +263,28 @@ fun ContainerFileBrowserScreen(
 
     var selectedEntryForActions by remember { mutableStateOf<ContainerFileEntry?>(null) }
     var lastSelectedEntryForActions by remember { mutableStateOf<ContainerFileEntry?>(null) }
-    if (selectedEntryForActions != null) lastSelectedEntryForActions = selectedEntryForActions
 
     var renameTarget by remember { mutableStateOf<ContainerFileEntry?>(null) }
     var lastRenameTarget by remember { mutableStateOf<ContainerFileEntry?>(null) }
-    if (renameTarget != null) lastRenameTarget = renameTarget
 
     var deleteTargets by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
     var lastDeleteTargets by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
-    if (deleteTargets.isNotEmpty()) lastDeleteTargets = deleteTargets
 
     var detailsInfo by remember { mutableStateOf<ContainerFileDetails?>(null) }
     var lastDetailsInfo by remember { mutableStateOf<ContainerFileDetails?>(null) }
-    if (detailsInfo != null) lastDetailsInfo = detailsInfo
 
     var pendingExportEntry by remember { mutableStateOf<ContainerFileEntry?>(null) }
 
     var extensionlessPromptTarget by remember { mutableStateOf<Pair<ContainerConfig, ContainerFileEntry>?>(null) }
     var lastExtensionlessTarget by remember { mutableStateOf<Pair<ContainerConfig, ContainerFileEntry>?>(null) }
-    if (extensionlessPromptTarget != null) lastExtensionlessTarget = extensionlessPromptTarget
+
+    SideEffect {
+        selectedEntryForActions?.let { if (lastSelectedEntryForActions !== it) lastSelectedEntryForActions = it }
+        renameTarget?.let { if (lastRenameTarget !== it) lastRenameTarget = it }
+        if (deleteTargets.isNotEmpty() && lastDeleteTargets != deleteTargets) lastDeleteTargets = deleteTargets
+        detailsInfo?.let { if (lastDetailsInfo !== it) lastDetailsInfo = it }
+        extensionlessPromptTarget?.let { if (lastExtensionlessTarget !== it) lastExtensionlessTarget = it }
+    }
 
     var activeEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
     var lastRenderedEditor by remember { mutableStateOf<CodeEditorSession?>(null) }
@@ -293,11 +298,25 @@ fun ContainerFileBrowserScreen(
         showViewOptionsSheet ||
         showCreateFolderDialog ||
         showCreateFileDialog ||
+        selectedEntryForActions != null ||
         lastSelectedEntryForActions != null ||
+        renameTarget != null ||
         lastRenameTarget != null ||
+        deleteTargets.isNotEmpty() ||
         lastDeleteTargets.isNotEmpty() ||
+        detailsInfo != null ||
         lastDetailsInfo != null ||
+        extensionlessPromptTarget != null ||
         lastExtensionlessTarget != null
+    var keepOverlayBackdrop by remember { mutableStateOf(false) }
+    LaunchedEffect(anySheetOrDialogActive) {
+        if (anySheetOrDialogActive) {
+            keepOverlayBackdrop = true
+        } else {
+            delay(320L)
+            keepOverlayBackdrop = false
+        }
+    }
 
     val listState = rememberLazyListState()
     val directoryScrollCache = remember { mutableMapOf<String, Pair<Int, Int>>() }
@@ -504,20 +523,23 @@ fun ContainerFileBrowserScreen(
             val uris = ArrayList<Uri>()
             val mimeTypes = HashSet<String>()
             var lastErr: String? = null
-            for (item in filesOnly) {
-                ContainerFileManager.prepareFileForExternalOpen(
-                    context = context,
-                    container = container,
-                    guestPath = item.guestPath,
-                    extraMounts = extraMounts,
-                ).onSuccess { (uri, mime) ->
-                    uris.add(uri)
-                    mimeTypes.add(mime)
-                }.onFailure { err ->
-                    lastErr = err.message
+            try {
+                for (item in filesOnly) {
+                    ContainerFileManager.prepareFileForExternalOpen(
+                        context = context,
+                        container = container,
+                        guestPath = item.guestPath,
+                        extraMounts = extraMounts,
+                    ).onSuccess { (uri, mime) ->
+                        uris.add(uri)
+                        mimeTypes.add(mime)
+                    }.onFailure { err ->
+                        lastErr = err.message
+                    }
                 }
+            } finally {
+                isBusyOperation = false
             }
-            isBusyOperation = false
             if (uris.isEmpty()) {
                 Toast.makeText(context, "准备分享失败：${lastErr ?: "未知错误"}", Toast.LENGTH_LONG).show()
                 return@launch
@@ -679,12 +701,20 @@ fun ContainerFileBrowserScreen(
         val res = ContainerFileManager.listDirectory(context, target, currentPath, extraMounts)
         res.onSuccess { list ->
             entries = list
+            if (selectedGuestPaths.isNotEmpty()) {
+                val validPaths = list.mapTo(HashSet()) { it.guestPath }
+                val pruned = selectedGuestPaths.filterTo(LinkedHashSet()) { it in validPaths }
+                if (pruned.size != selectedGuestPaths.size) {
+                    selectedGuestPaths = pruned
+                }
+            }
             val dirKey = "${target.id}:$currentPath"
             if (dirKey != lastLoadedDirKey) {
                 lastLoadedDirKey = dirKey
+                val visibleCount = if (showHiddenFiles) list.size else list.count { !it.name.startsWith(".") }
                 val savedPos = directoryScrollCache[dirKey]
-                val restoredScrolled = if (savedPos != null) {
-                    val safeIndex = savedPos.first.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+                val restoredScrolled = if (savedPos != null && visibleCount > 0) {
+                    val safeIndex = savedPos.first.coerceIn(0, (visibleCount - 1).coerceAtLeast(0))
                     val safeOffset = savedPos.second.coerceAtLeast(0)
                     listState.scrollToItem(safeIndex, safeOffset)
                     safeIndex > 0 || safeOffset > 0
@@ -721,22 +751,25 @@ fun ContainerFileBrowserScreen(
             isBusyOperation = true
             var successCount = 0
             var failMessage: String? = null
-            uris.forEachIndexed { idx, uri ->
-                val name = ContainerFileManager.resolveDisplayName(context, uri)
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: "imported-${System.currentTimeMillis()}-$idx"
-                val res = ContainerFileManager.importFromUri(
-                    context = context,
-                    container = target,
-                    targetDirGuestPath = importDir,
-                    sourceUri = uri,
-                    displayName = name,
-                    extraMounts = extraMounts,
-                )
-                if (res.isSuccess) successCount++ else failMessage = res.exceptionOrNull()?.message
+            try {
+                uris.forEachIndexed { idx, uri ->
+                    val name = ContainerFileManager.resolveDisplayName(context, uri)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: "imported-${System.currentTimeMillis()}-$idx"
+                    val res = ContainerFileManager.importFromUri(
+                        context = context,
+                        container = target,
+                        targetDirGuestPath = importDir,
+                        sourceUri = uri,
+                        displayName = name,
+                        extraMounts = extraMounts,
+                    )
+                    if (res.isSuccess) successCount++ else failMessage = res.exceptionOrNull()?.message
+                }
+            } finally {
+                isBusyOperation = false
             }
-            isBusyOperation = false
             refreshNonce++
             val toastMsg = if (failMessage == null) {
                 "已导入 $successCount 个文件到 $importDir"
@@ -785,7 +818,7 @@ fun ContainerFileBrowserScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = searchBarAlpha.value }
-                .then(if (pageBackdrop != null && anySheetOrDialogActive) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+                .then(if (pageBackdrop != null && (anySheetOrDialogActive || keepOverlayBackdrop)) Modifier.layerBackdrop(pageBackdrop) else Modifier),
             topBar = {
                 GlassTopAppBar(
                     title = if (inMultiSelect) "已选 ${selectedGuestPaths.size} 项" else "容器文件",
@@ -1051,31 +1084,34 @@ fun ContainerFileBrowserScreen(
                                         isBusyOperation = true
                                         var ok = 0
                                         var lastErr: String? = null
-                                        for (item in clip.entries) {
-                                            val res = if (clip.op == ClipboardOp.COPY) {
-                                                ContainerFileManager.copyEntry(
-                                                    context = context,
-                                                    sourceContainer = clip.sourceContainer,
-                                                    sourceGuestPath = item.guestPath,
-                                                    targetContainer = currentContainer,
-                                                    targetDirGuestPath = currentPath,
-                                                    sourceExtraMounts = extraMounts,
-                                                    targetExtraMounts = extraMounts,
-                                                )
-                                            } else {
-                                                ContainerFileManager.moveEntry(
-                                                    context = context,
-                                                    sourceContainer = clip.sourceContainer,
-                                                    sourceGuestPath = item.guestPath,
-                                                    targetContainer = currentContainer,
-                                                    targetDirGuestPath = currentPath,
-                                                    sourceExtraMounts = extraMounts,
-                                                    targetExtraMounts = extraMounts,
-                                                )
+                                        try {
+                                            for (item in clip.entries) {
+                                                val res = if (clip.op == ClipboardOp.COPY) {
+                                                    ContainerFileManager.copyEntry(
+                                                        context = context,
+                                                        sourceContainer = clip.sourceContainer,
+                                                        sourceGuestPath = item.guestPath,
+                                                        targetContainer = currentContainer,
+                                                        targetDirGuestPath = currentPath,
+                                                        sourceExtraMounts = extraMounts,
+                                                        targetExtraMounts = extraMounts,
+                                                    )
+                                                } else {
+                                                    ContainerFileManager.moveEntry(
+                                                        context = context,
+                                                        sourceContainer = clip.sourceContainer,
+                                                        sourceGuestPath = item.guestPath,
+                                                        targetContainer = currentContainer,
+                                                        targetDirGuestPath = currentPath,
+                                                        sourceExtraMounts = extraMounts,
+                                                        targetExtraMounts = extraMounts,
+                                                    )
+                                                }
+                                                if (res.isSuccess) ok++ else lastErr = res.exceptionOrNull()?.message
                                             }
-                                            if (res.isSuccess) ok++ else lastErr = res.exceptionOrNull()?.message
+                                        } finally {
+                                            isBusyOperation = false
                                         }
-                                        isBusyOperation = false
                                         if (clip.op == ClipboardOp.CUT && lastErr == null) {
                                             clipboard = null
                                         }
@@ -1311,8 +1347,10 @@ fun ContainerFileBrowserScreen(
         // Native HyperOS 4 GlassSearchOverlay for current directory
         val searchListState = rememberLazyListState()
         var searchSnapshotEntries by remember { mutableStateOf<List<ContainerFileEntry>>(emptyList()) }
-        if (showSearchOverlay) {
-            searchSnapshotEntries = displayedEntries
+        SideEffect {
+            if (showSearchOverlay && searchSnapshotEntries != displayedEntries) {
+                searchSnapshotEntries = displayedEntries
+            }
         }
         val searchTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
             GlassSearchOverlayDefaults.BarHeight +
@@ -2394,6 +2432,10 @@ fun ContainerFileBrowserScreen(
                             val nextName = renameState.text.toString().trim()
                             if (nextName.isEmpty()) {
                                 renameErr = "名称不能为空"
+                                return@GlassDialogButton
+                            }
+                            if (nextName == renameEntry.name) {
+                                renameTarget = null
                                 return@GlassDialogButton
                             }
                             scope.launch {

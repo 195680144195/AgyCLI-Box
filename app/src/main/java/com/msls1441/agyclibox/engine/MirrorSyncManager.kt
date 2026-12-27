@@ -86,22 +86,28 @@ class MirrorSyncManager(
 
     companion object {
         fun writeAptSourcesFiles(rootfsDir: File, mirrorUrl: String) {
-            val sourcesDir = File(rootfsDir, "etc/apt/sources.list.d").apply { mkdirs() }
-            val ubuntuSources = File(sourcesDir, "ubuntu.sources")
-            ubuntuSources.writeText(MirrorConfigGenerator.generateDeb822UbuntuSources(mirrorUrl))
+            val safeMirrorUrl = MirrorConfigGenerator.normalizeMirrorUrl(mirrorUrl)
+            ContainerRepairManager.writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "etc/apt/sources.list.d/ubuntu.sources",
+                content = MirrorConfigGenerator.generateDeb822UbuntuSources(safeMirrorUrl),
+            )
 
             val legacySources = File(rootfsDir, "etc/apt/sources.list")
-            legacySources.parentFile?.mkdirs()
-            val existingLegacy = if (legacySources.exists()) {
+            val existingLegacy = if (legacySources.exists() && !java.nio.file.Files.isSymbolicLink(legacySources.toPath())) {
                 runCatching { legacySources.readText() }.getOrDefault("")
             } else {
                 ""
             }
             val cleanedLegacy = MirrorConfigGenerator.stripDuplicateUbuntuSourcesFromLegacyList(
                 existingContent = existingLegacy,
-                mirrorUrl = mirrorUrl,
+                mirrorUrl = safeMirrorUrl,
             )
-            legacySources.writeText(cleanedLegacy)
+            ContainerRepairManager.writeTextSafelyUnderRoot(
+                rootfsDir = rootfsDir,
+                relativePath = "etc/apt/sources.list",
+                content = cleanedLegacy,
+            )
         }
     }
 }

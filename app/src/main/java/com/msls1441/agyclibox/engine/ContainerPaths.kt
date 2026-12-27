@@ -15,7 +15,14 @@ object ContainerPaths {
 
     fun sanitizeContainerId(containerId: String): String {
         val trimmed = containerId.trim()
-        require(trimmed.isNotEmpty() && SAFE_ID_REGEX.matches(trimmed) && !trimmed.contains("..")) {
+        require(
+            trimmed.isNotEmpty() &&
+                trimmed != "." &&
+                !trimmed.startsWith(".") &&
+                !trimmed.endsWith(".") &&
+                SAFE_ID_REGEX.matches(trimmed) &&
+                !trimmed.contains(".."),
+        ) {
             "Invalid containerId: '$containerId'"
         }
         return trimmed

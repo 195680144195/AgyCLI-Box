@@ -58,8 +58,9 @@ install_agent_agy() {
     log "--- [agy] Installing Google Antigravity CLI ---"
     local offline_bin="${AGY_OFFLINE_BIN:-/tmp/agy-offline/agy}"
 
-    if [ -f "$offline_bin" ] && [ -s "$offline_bin" ]; then
+    if [ -f "$offline_bin" ] && [ ! -L "$offline_bin" ] && [ -s "$offline_bin" ]; then
         log "[agy] Installing from pre-staged binary ($offline_bin)..."
+        rm -f /root/.local/bin/agy
         cp -f "$offline_bin" /root/.local/bin/agy
         chmod 755 /root/.local/bin/agy
         rm -f "$offline_bin"
@@ -174,8 +175,17 @@ install_codex_package_tarball() {
     [ -f "$stage_dir/codex-resources/bwrap" ] && chmod 755 "$stage_dir/codex-resources/bwrap" || true
     ln -sf "bin/codex" "$stage_dir/codex"
 
-    rm -rf "$target_dir"
-    mv "$stage_dir" "$target_dir"
+    local backup_dir="${target_dir}.old.$$"
+    rm -rf "$backup_dir"
+    if [ -d "$target_dir" ]; then
+        mv "$target_dir" "$backup_dir"
+    fi
+    if ! mv "$stage_dir" "$target_dir"; then
+        [ -d "$backup_dir" ] && mv "$backup_dir" "$target_dir" || true
+        rm -rf "$stage_dir"
+        return 1
+    fi
+    rm -rf "$backup_dir"
     ln -sfn "$target_dir" "$standalone_root/current"
     ln -sfn "$standalone_root/current/bin/codex" /root/.local/bin/codex
     ln -sfn /root/.local/bin/codex /usr/local/bin/codex

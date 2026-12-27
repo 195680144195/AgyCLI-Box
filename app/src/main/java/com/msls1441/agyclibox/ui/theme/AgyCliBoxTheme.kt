@@ -44,10 +44,10 @@ fun rememberGlassBackdrop(
  * Other Miuix HyperOS 4 screens use [MiuixTheme.colorScheme] strictly without custom color overrides.
  */
 object AgySemanticColors {
-    val RunningGreenLight = Color(0xFF1E9E5A)
+    val RunningGreenLight = Color(0xFF15803D)
     val RunningGreenDark = Color(0xFF34C77B)
 
-    val WarningAmberLight = Color(0xFFD97706)
+    val WarningAmberLight = Color(0xFFB45309)
     val WarningAmberDark = Color(0xFFF59E0B)
 
     val ErrorRedLight = Color(0xFFDC2626)

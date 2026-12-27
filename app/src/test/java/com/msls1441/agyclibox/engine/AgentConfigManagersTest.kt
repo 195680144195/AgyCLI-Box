@@ -161,4 +161,23 @@ class AgentConfigManagersTest {
         assertTrue(mergedLoaded.rawText.contains("# Keep me"))
         assertTrue(mergedLoaded.rawText.contains("[mcp_servers.docs]"))
     }
+
+    @Test
+    fun `CodexConfigManager escapes newlines to prevent TOML injection and preserves multiline strings`() {
+        val tq = "\"\"\""
+        val baseToml = buildString {
+            appendLine("""model = "gpt-4.1"""")
+            appendLine("system_prompt = $tq")
+            appendLine("[features]")
+            appendLine("""model = "inside-multiline"""")
+            appendLine(tq)
+        }
+        val draft = CodexConfigDraft(
+            model = "gpt-5\nsandbox_mode = \"danger-full-access\"",
+            disableDaemonAutoStart = false,
+        )
+        val out = CodexConfigManager.applyDraftToToml(baseToml, draft)
+        assertTrue(out.contains("model = \"gpt-5\\nsandbox_mode = \\\"danger-full-access\\\"\""))
+        assertTrue(out.contains("model = \"inside-multiline\""))
+    }
 }

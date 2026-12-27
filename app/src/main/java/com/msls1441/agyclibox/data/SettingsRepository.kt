@@ -42,7 +42,13 @@ class SettingsRepository(
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         dataStore.edit { prefs ->
-            val current = decodeSettings(prefs[KEY_APP_SETTINGS_JSON])
+            val raw = prefs[KEY_APP_SETTINGS_JSON]
+            val parsed = decodeSettingsOrNull(raw)
+            if (parsed == null && !raw.isNullOrBlank()) {
+                prefs[KEY_APP_SETTINGS_JSON_CORRUPT_BACKUP] = raw
+                android.util.Log.e("SettingsRepository", "Corrupt app_settings_json backed up before edit")
+            }
+            val current = parsed ?: AppSettings()
             prefs[KEY_APP_SETTINGS_JSON] = json.encodeToString(transform(current))
         }
     }
@@ -130,13 +136,19 @@ class SettingsRepository(
         it.copy(ignoredUpdateTag = tag.trim())
     }
 
-    private fun decodeSettings(raw: String?): AppSettings {
+    private fun decodeSettingsOrNull(raw: String?): AppSettings? {
         if (raw.isNullOrBlank()) return AppSettings()
-        return runCatching { json.decodeFromString<AppSettings>(raw) }
-            .getOrDefault(AppSettings())
+        return runCatching { json.decodeFromString<AppSettings>(raw) }.getOrNull()
     }
+
+    private fun decodeSettings(raw: String?): AppSettings =
+        decodeSettingsOrNull(raw) ?: run {
+            android.util.Log.e("SettingsRepository", "Failed to decode app_settings_json (length=${raw?.length ?: 0})")
+            AppSettings()
+        }
 
     companion object {
         private val KEY_APP_SETTINGS_JSON = stringPreferencesKey("app_settings_json")
+        private val KEY_APP_SETTINGS_JSON_CORRUPT_BACKUP = stringPreferencesKey("app_settings_json_corrupt_backup")
     }
 }

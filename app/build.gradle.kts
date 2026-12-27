@@ -96,7 +96,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.compose.material3)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.miuix.ui)
@@ -143,7 +142,18 @@ apkTargets.forEach { (taskName, apkFileProvider) ->
             val buildToolsDir = File(sdkDir, "build-tools")
                 .listFiles()
                 ?.filter { it.isDirectory && File(it, "zipalign").exists() && File(it, "apksigner").exists() }
-                ?.maxByOrNull { it.name }
+                ?.maxWithOrNull(
+                    Comparator { a, b ->
+                        val ap = a.name.split('.', '-').map { it.toIntOrNull() ?: 0 }
+                        val bp = b.name.split('.', '-').map { it.toIntOrNull() ?: 0 }
+                        val maxLen = maxOf(ap.size, bp.size)
+                        for (i in 0 until maxLen) {
+                            val cmp = (ap.getOrElse(i) { 0 }).compareTo(bp.getOrElse(i) { 0 })
+                            if (cmp != 0) return@Comparator cmp
+                        }
+                        a.name.compareTo(b.name)
+                    },
+                )
                 ?: error("No build-tools with zipalign & apksigner found in $sdkDir")
             val zipalign = File(buildToolsDir, "zipalign").absolutePath
             val apksigner = File(buildToolsDir, "apksigner").absolutePath

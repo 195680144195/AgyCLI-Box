@@ -277,6 +277,19 @@ class ContainerRepository(
         }
     }
 
+    suspend fun updateInstallConfig(
+        containerId: String,
+        installProfile: InstallProfile?,
+        selectedAgents: List<String>,
+    ) {
+        mutateContainer(containerId) { c ->
+            c.copy(
+                installProfile = installProfile ?: c.installProfile,
+                selectedAgents = AgentRegistry.normalizeIds(selectedAgents),
+            )
+        }
+    }
+
     suspend fun markInstalled(
         containerId: String,
         rootfsInstalled: Boolean,
@@ -304,18 +317,30 @@ class ContainerRepository(
         transform: (ContainerConfig) -> ContainerConfig,
     ) {
         dataStore.edit { prefs ->
-            val current = decodeContainers(prefs[KEY_CONTAINERS_JSON]).map { c ->
+            val raw = prefs[KEY_CONTAINERS_JSON]
+            val parsed = decodeContainersOrNull(raw)
+            if (parsed == null && !raw.isNullOrBlank()) {
+                // Preserve corrupt JSON backup before writing to avoid silent total metadata loss.
+                prefs[KEY_CONTAINERS_JSON_CORRUPT_BACKUP] = raw
+                android.util.Log.e("ContainerRepository", "Corrupt containers_json backed up before edit")
+            }
+            val current = (parsed ?: emptyList()).map { c ->
                 if (c.id == containerId) transform(c) else c
             }
             prefs[KEY_CONTAINERS_JSON] = json.encodeToString(current)
         }
     }
 
-    private fun decodeContainers(raw: String?): List<ContainerConfig> {
+    private fun decodeContainersOrNull(raw: String?): List<ContainerConfig>? {
         if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<ContainerConfig>>(raw) }
-            .getOrDefault(emptyList())
+        return runCatching { json.decodeFromString<List<ContainerConfig>>(raw) }.getOrNull()
     }
+
+    private fun decodeContainers(raw: String?): List<ContainerConfig> =
+        decodeContainersOrNull(raw) ?: run {
+            android.util.Log.e("ContainerRepository", "Failed to decode containers_json (length=${raw?.length ?: 0})")
+            emptyList()
+        }
 
     private fun generateContainerId(name: String): String {
         val slug = name.lowercase()
@@ -330,6 +355,7 @@ class ContainerRepository(
     companion object {
         const val DEFAULT_CONTAINER_ID = "default-ubuntu"
         private val KEY_CONTAINERS_JSON = stringPreferencesKey("containers_json")
+        private val KEY_CONTAINERS_JSON_CORRUPT_BACKUP = stringPreferencesKey("containers_json_corrupt_backup")
         private val KEY_ACTIVE_CONTAINER_ID = stringPreferencesKey("active_container_id")
 
         val DefaultJson = Json {
