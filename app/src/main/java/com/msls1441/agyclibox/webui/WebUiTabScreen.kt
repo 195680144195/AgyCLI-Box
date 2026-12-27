@@ -481,7 +481,7 @@ fun WebUiTabScreen(
                             }
                         }
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = webEntry.isPageLoading && !webEntry.hasRenderedFirstPage,
                             enter = fadeIn(),
                             exit = fadeOut(),
