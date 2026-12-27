@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -76,7 +75,9 @@ import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
 import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
+import com.msls1441.agyclibox.ui.components.LiquidGlassSessionTabPill
 import com.msls1441.agyclibox.ui.theme.AgySemanticColors
+import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,10 +90,10 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -613,10 +614,20 @@ private fun TerminalSessionTabStrip(
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MiuixTheme.colorScheme.surface,
+    val barBackdrop = rememberGlassBackdrop()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MiuixTheme.colorScheme.surface),
     ) {
+        if (barBackdrop != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MiuixTheme.colorScheme.surface)
+                    .layerBackdrop(barBackdrop),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -628,7 +639,7 @@ private fun TerminalSessionTabStrip(
             GlassIconButton(
                 onClick = onOpenDrawer,
                 size = 36.dp,
-                backdrop = null,
+                backdrop = barBackdrop,
             ) {
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Menu),
@@ -648,7 +659,6 @@ private fun TerminalSessionTabStrip(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                val tabColors = GlassTabRowDefaults.neutralColors()
                 val tabListState = rememberLazyListState()
                 val selectedIdx = uiState.tabs.indexOfFirst { it.tabId == uiState.activeTabId }
                 LaunchedEffect(selectedIdx, uiState.tabs.size) {
@@ -667,50 +677,18 @@ private fun TerminalSessionTabStrip(
                         key = { it.tabId },
                     ) { tab ->
                         val selected = tab.tabId == uiState.activeTabId
-                        val bgColor = if (selected) tabColors.selectedContainerColor else tabColors.restingContainerColor
-                        val fgColor = if (selected) tabColors.selectedContentColor else tabColors.contentColor
                         val label = if (showContainerTagInTabs && tab.containerName.isNotBlank()) {
                             "${tab.title} · ${tab.containerName}"
                         } else {
                             tab.title
                         }
-                        Surface(
-                            onClick = { onSelectTab(tab.tabId) },
-                            shape = CircleShape,
-                            color = bgColor,
-                            contentColor = fgColor,
-                            modifier = Modifier.height(GlassTabRowDefaults.NeutralHeight),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MiuixTheme.textStyles.body2,
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                    color = fgColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 156.dp),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = { onCloseTab(tab.tabId) }),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                                        contentDescription = "关闭 $label",
-                                        tint = fgColor.copy(alpha = if (selected) 0.85f else 0.72f),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        }
+                        LiquidGlassSessionTabPill(
+                            label = label,
+                            selected = selected,
+                            backdrop = barBackdrop,
+                            onSelect = { onSelectTab(tab.tabId) },
+                            onClose = { onCloseTab(tab.tabId) },
+                        )
                     }
                 }
             }
@@ -719,7 +697,7 @@ private fun TerminalSessionTabStrip(
                 GlassIconButton(
                     onClick = onNewTab,
                     size = 36.dp,
-                    backdrop = null,
+                    backdrop = barBackdrop,
                 ) {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),

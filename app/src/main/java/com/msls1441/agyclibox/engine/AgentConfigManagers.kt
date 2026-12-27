@@ -142,13 +142,33 @@ object CodexConfigManager {
         val kvRegex = Regex("""^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+?)\s*$""")
         val sectionRegex = Regex("""^\s*\[([^\[\]]+)]\s*(?:#.*)?$""")
 
+        var multilineDelimiter: String? = null
         for (rawLine in raw.lineSequence()) {
+            if (multilineDelimiter != null) {
+                if (rawLine.contains(multilineDelimiter)) {
+                    multilineDelimiter = null
+                }
+                continue
+            }
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
 
             val secMatch = sectionRegex.matchEntire(trimmed)
             if (secMatch != null) {
                 currentSection = secMatch.groupValues[1].trim()
+                continue
+            }
+
+            val eqIdx = rawLine.indexOf('=')
+            val rhs = if (eqIdx >= 0) rawLine.substring(eqIdx + 1) else ""
+            val opensDoubleMl = rhs.contains("\"\"\"") && rhs.indexOf("\"\"\"") == rhs.lastIndexOf("\"\"\"")
+            val opensSingleMl = !opensDoubleMl && rhs.contains("'''") && rhs.indexOf("'''") == rhs.lastIndexOf("'''")
+            if (opensDoubleMl) {
+                multilineDelimiter = "\"\"\""
+                continue
+            }
+            if (opensSingleMl) {
+                multilineDelimiter = "'''"
                 continue
             }
 
@@ -214,11 +234,15 @@ object CodexConfigManager {
         }
 
         var multilineDelimiter: String? = null
+        var dropMultilineLines = false
         for (line in lines) {
             if (multilineDelimiter != null) {
-                out += line
+                if (!dropMultilineLines) {
+                    out += line
+                }
                 if (line.contains(multilineDelimiter)) {
                     multilineDelimiter = null
+                    dropMultilineLines = false
                 }
                 continue
             }
@@ -262,8 +286,13 @@ object CodexConfigManager {
                     if (value.isNotEmpty()) {
                         out += "$key = ${quoteTomlString(value)}"
                     }
-                    if (opensDoubleMl) multilineDelimiter = "\"\"\""
-                    else if (opensSingleMl) multilineDelimiter = "'''"
+                    if (opensDoubleMl) {
+                        multilineDelimiter = "\"\"\""
+                        dropMultilineLines = true
+                    } else if (opensSingleMl) {
+                        multilineDelimiter = "'''"
+                        dropMultilineLines = true
+                    }
                     continue
                 }
             } else if (kvMatch != null && currentSection == "features") {
@@ -277,8 +306,13 @@ object CodexConfigManager {
                 }
             }
 
-            if (opensDoubleMl) multilineDelimiter = "\"\"\""
-            else if (opensSingleMl) multilineDelimiter = "'''"
+            if (opensDoubleMl) {
+                multilineDelimiter = "\"\"\""
+                dropMultilineLines = false
+            } else if (opensSingleMl) {
+                multilineDelimiter = "'''"
+                dropMultilineLines = false
+            }
             out += line
         }
 

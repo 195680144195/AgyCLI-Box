@@ -1,6 +1,8 @@
 package com.msls1441.agyclibox.ui.files
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -11,6 +13,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.msls1441.agyclibox.engine.ContainerFileEntry
@@ -62,9 +66,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
-import java.net.URI
 
 data class HtmlViewerSession(
     val container: ContainerConfig,
@@ -86,6 +90,7 @@ fun HtmlFileViewerOverlay(
     onInsertPath: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val context = LocalContext.current
     val pageBg = MiuixTheme.colorScheme.surface
 
     var htmlContent by remember(session.hostFile.absolutePath) { mutableStateOf<String?>(null) }
@@ -290,29 +295,76 @@ fun HtmlFileViewerOverlay(
                                         request: WebResourceRequest?,
                                     ): Boolean {
                                         if (request?.isForMainFrame == false) return false
-                                        val url = request?.url?.toString() ?: return true
-                                        // Block file://, content://, intent://, javascript: main-frame escapes
-                                        return !(url.startsWith("about:", ignoreCase = true) ||
-                                            url.startsWith("data:", ignoreCase = true))
+                                        val reqUri = request?.url ?: return true
+                                        val scheme = reqUri.scheme?.lowercase()
+                                        if (scheme == "about" || scheme == "data") {
+                                            return false
+                                        }
+                                        if (scheme == "http" || scheme == "https" || scheme == "mailto") {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, reqUri).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    },
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(context, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
+                                            }
+                                            return true
+                                        }
+                                        if (scheme == "file") {
+                                            val root = parentCanonicalDir ?: return true
+                                            val rawPath = reqUri.path ?: return true
+                                            val target = runCatching { File(rawPath).canonicalFile }.getOrNull()
+                                            val isAllowedHtml = target != null &&
+                                                target.isFile &&
+                                                target.toPath().startsWith(root.toPath()) &&
+                                                (target.extension.equals("html", ignoreCase = true) ||
+                                                    target.extension.equals("htm", ignoreCase = true))
+                                            return !isAllowedHtml
+                                        }
+                                        // Block content://, intent://, javascript: main-frame escapes
+                                        return true
                                     }
 
                                     override fun shouldInterceptRequest(
                                         view: WebView?,
                                         request: WebResourceRequest?,
                                     ): WebResourceResponse? {
-                                        val reqUrl = request?.url?.toString() ?: return null
-                                        if (reqUrl.startsWith("file://", ignoreCase = true)) {
-                                            val root = parentCanonicalDir ?: return WebResourceResponse("text/plain", "UTF-8", null)
-                                            val target = runCatching { File(URI(reqUrl)).canonicalFile }.getOrNull()
+                                        val reqUri = request?.url ?: return null
+                                        if (reqUri.scheme.equals("file", ignoreCase = true)) {
+                                            val blocked = {
+                                                WebResourceResponse(
+                                                    "text/plain",
+                                                    "UTF-8",
+                                                    403,
+                                                    "Forbidden",
+                                                    emptyMap(),
+                                                    ByteArrayInputStream(ByteArray(0)),
+                                                )
+                                            }
+                                            val root = parentCanonicalDir ?: return blocked()
+                                            // Use Uri.path so ?query and #fragment never crash File(URI).
+                                            val rawPath = reqUri.path ?: return blocked()
+                                            val target = runCatching { File(rawPath).canonicalFile }.getOrNull()
                                             if (target == null ||
                                                 !target.toPath().startsWith(root.toPath()) ||
                                                 !target.isFile
                                             ) {
-                                                return WebResourceResponse("text/plain", "UTF-8", null)
+                                                return blocked()
                                             }
                                             val mime = com.msls1441.agyclibox.engine.ContainerFileManager.guessMimeType(target.name)
+                                            val isTextual = mime.startsWith("text/") ||
+                                                mime == "application/javascript" ||
+                                                mime == "application/json" ||
+                                                mime == "application/xml" ||
+                                                mime == "image/svg+xml"
                                             return runCatching {
-                                                WebResourceResponse(mime, "UTF-8", FileInputStream(target))
+                                                WebResourceResponse(
+                                                    mime,
+                                                    if (isTextual) "UTF-8" else null,
+                                                    FileInputStream(target),
+                                                )
                                             }.getOrNull()
                                         }
                                         return null

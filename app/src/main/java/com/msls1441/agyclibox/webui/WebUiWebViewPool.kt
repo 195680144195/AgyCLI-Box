@@ -51,6 +51,7 @@ class WebUiWebViewPool {
         var pageErrorMessage by mutableStateOf<String?>(null)
         var consoleLogs by mutableStateOf<List<String>>(emptyList())
 
+        var callbackOwner: Any? = null
         var onOpenExternalUrl: ((String) -> Unit)? = null
         var onRequestFileChooser: ((Intent, ValueCallback<Array<Uri>>) -> Unit)? = null
         var onRequestWebPermission: ((PermissionRequest, Int?) -> Unit)? = null
@@ -292,7 +293,7 @@ class WebUiWebViewPool {
                 val callback = entry.onRequestFileChooser
                 if (callback == null) {
                     filePathCallback.onReceiveValue(null)
-                    return false
+                    return true
                 }
                 val intent = runCatching {
                     fileChooserParams?.createIntent()
@@ -317,10 +318,13 @@ class WebUiWebViewPool {
                 val hostView = view ?: return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 val popupCatcher = WebView(hostView.context)
+                lateinit var timeoutRunnable: Runnable
                 fun disposePopup() {
-                    entry.activePopupCatchers.remove(popupCatcher)
+                    if (!entry.activePopupCatchers.remove(popupCatcher)) return
+                    popupCatcher.removeCallbacks(timeoutRunnable)
                     popupCatcher.post { destroyWebViewSafely(popupCatcher) }
                 }
+                timeoutRunnable = Runnable { disposePopup() }
                 popupCatcher.apply {
                     setBackgroundColor(AndroidColor.TRANSPARENT)
                     webViewClient = object : WebViewClient() {
@@ -346,7 +350,7 @@ class WebUiWebViewPool {
                 }
                 entry.activePopupCatchers.add(popupCatcher)
                 // Guarantee popupCatcher cleanup even if target page opens about:blank and never navigates.
-                popupCatcher.postDelayed({ disposePopup() }, POPUP_CATCHER_TIMEOUT_MS)
+                popupCatcher.postDelayed(timeoutRunnable, POPUP_CATCHER_TIMEOUT_MS)
                 transport.webView = popupCatcher
                 resultMsg.sendToTarget()
                 return true
@@ -404,7 +408,29 @@ class WebUiWebViewPool {
         }
     }
 
+    fun attachCallbacks(
+        entry: Entry,
+        owner: Any,
+        onOpenExternalUrl: (String) -> Unit,
+        onRequestFileChooser: (Intent, ValueCallback<Array<Uri>>) -> Unit,
+        onRequestWebPermission: (PermissionRequest, Int?) -> Unit,
+        onCancelWebPermission: (PermissionRequest) -> Unit,
+    ) {
+        entry.callbackOwner = owner
+        entry.onOpenExternalUrl = onOpenExternalUrl
+        entry.onRequestFileChooser = onRequestFileChooser
+        entry.onRequestWebPermission = onRequestWebPermission
+        entry.onCancelWebPermission = onCancelWebPermission
+    }
+
+    fun clearCallbacksIfOwner(entry: Entry, owner: Any) {
+        if (entry.callbackOwner === owner) {
+            clearCallbacks(entry)
+        }
+    }
+
     fun clearCallbacks(entry: Entry) {
+        entry.callbackOwner = null
         entry.onOpenExternalUrl = null
         entry.onRequestFileChooser = null
         entry.onRequestWebPermission = null

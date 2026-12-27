@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -257,25 +258,37 @@ private fun CodexConfigEditorScreen(
         }
     }
 
-    fun performSave(restartAfterSave: Boolean, closeAfterSave: Boolean = false) {
+    fun performSave(
+        restartAfterSave: Boolean,
+        closeAfterSave: Boolean = false,
+        onSaved: (() -> Unit)? = null,
+    ) {
         val target = currentContainer ?: run {
             if (closeAfterSave) onClose()
+            onSaved?.invoke()
             return
         }
+        // Snapshot mutable state before launching IO so switching containers cannot cross-contaminate.
+        val snapRawMode = isRawMode
+        val snapRawText = rawTomlText
+        val snapBaseToml = baseToml
+        val snapDraft = draft
         scope.launch {
             val file = CodexConfigManager.configFileForContainer(context.filesDir, target.id)
             val result = withContext(Dispatchers.IO) {
-                if (isRawMode) {
-                    CodexConfigManager.saveRawToml(file, rawTomlText)
+                if (snapRawMode) {
+                    CodexConfigManager.saveRawToml(file, snapRawText)
                 } else {
-                    CodexConfigManager.saveDraft(file, baseToml, draft)
+                    CodexConfigManager.saveDraft(file, snapBaseToml, snapDraft)
                 }
             }
             result.onSuccess { saved ->
-                baseToml = saved.rawText
-                draft = saved.draft
-                rawTomlText = saved.rawText
-                dirty = false
+                if (currentContainer?.id == target.id) {
+                    baseToml = saved.rawText
+                    draft = saved.draft
+                    rawTomlText = saved.rawText
+                    dirty = false
+                }
                 when {
                     restartAfterSave -> {
                         Toast.makeText(context, "已保存 config.toml，正在重启「${target.name}」会话", Toast.LENGTH_SHORT).show()
@@ -285,6 +298,10 @@ private fun CodexConfigEditorScreen(
                     closeAfterSave -> {
                         Toast.makeText(context, "已自动保存配置，重启 codex 后生效", Toast.LENGTH_SHORT).show()
                         onClose()
+                    }
+                    onSaved != null -> {
+                        Toast.makeText(context, "已自动保存 ${target.name} 的配置", Toast.LENGTH_SHORT).show()
+                        onSaved()
                     }
                     else -> {
                         Toast.makeText(context, "已保存到 ${target.name}，重启 codex 后生效", Toast.LENGTH_SHORT).show()
@@ -308,8 +325,7 @@ private fun CodexConfigEditorScreen(
         if (currentContainer == null || !dirty) {
             afterSwitch()
         } else {
-            performSave(restartAfterSave = false, closeAfterSave = false)
-            afterSwitch()
+            performSave(restartAfterSave = false, closeAfterSave = false, onSaved = afterSwitch)
         }
     }
 
@@ -677,12 +693,15 @@ private fun ClaudeSettingsEditorScreen(
     var showAuthTokenDialog by remember { mutableStateOf(false) }
     var addRuleBucket by remember { mutableStateOf<ClaudeRuleBucket?>(null) }
     var lastAddRuleBucket by remember { mutableStateOf<ClaudeRuleBucket?>(null) }
-    if (addRuleBucket != null) lastAddRuleBucket = addRuleBucket
+    SideEffect {
+        addRuleBucket?.let { if (lastAddRuleBucket != it) lastAddRuleBucket = it }
+    }
     var showInvalidExitDialog by remember { mutableStateOf(false) }
 
     val anyDialogActive = showModelDialog ||
         showApiBaseDialog ||
         showAuthTokenDialog ||
+        addRuleBucket != null ||
         lastAddRuleBucket != null ||
         showInvalidExitDialog
     var keepDialogBackdrop by remember { mutableStateOf(false) }
@@ -735,26 +754,37 @@ private fun ClaudeSettingsEditorScreen(
         }
     }
 
-    fun performSave(restartAfterSave: Boolean, closeAfterSave: Boolean = false) {
+    fun performSave(
+        restartAfterSave: Boolean,
+        closeAfterSave: Boolean = false,
+        onSaved: (() -> Unit)? = null,
+    ) {
         val target = currentContainer ?: run {
             if (closeAfterSave) onClose()
+            onSaved?.invoke()
             return
         }
+        val snapRawMode = isRawMode
+        val snapRawJson = rawJsonText
+        val snapBaseJson = baseJson
+        val snapDraft = draft
         scope.launch {
             val file = ClaudeSettingsManager.settingsFileForContainer(context.filesDir, target.id)
             val result = withContext(Dispatchers.IO) {
-                if (isRawMode) {
-                    ClaudeSettingsManager.saveRawJson(file, rawJsonText)
+                if (snapRawMode) {
+                    ClaudeSettingsManager.saveRawJson(file, snapRawJson)
                 } else {
-                    ClaudeSettingsManager.saveDraft(file, baseJson, draft)
+                    ClaudeSettingsManager.saveDraft(file, snapBaseJson, snapDraft)
                 }
             }
             result.onSuccess { saved ->
-                baseJson = saved.baseJson
-                draft = saved.draft
-                rawJsonText = saved.rawText
-                parseError = null
-                dirty = false
+                if (currentContainer?.id == target.id) {
+                    baseJson = saved.baseJson
+                    draft = saved.draft
+                    rawJsonText = saved.rawText
+                    parseError = null
+                    dirty = false
+                }
                 when {
                     restartAfterSave -> {
                         Toast.makeText(context, "已保存 settings.json，正在重启「${target.name}」会话", Toast.LENGTH_SHORT).show()
@@ -764,6 +794,10 @@ private fun ClaudeSettingsEditorScreen(
                     closeAfterSave -> {
                         Toast.makeText(context, "已自动保存配置，重启 claude 后生效", Toast.LENGTH_SHORT).show()
                         onClose()
+                    }
+                    onSaved != null -> {
+                        Toast.makeText(context, "已自动保存 ${target.name} 的配置", Toast.LENGTH_SHORT).show()
+                        onSaved()
                     }
                     else -> {
                         Toast.makeText(context, "已保存到 ${target.name}，重启 claude 后生效", Toast.LENGTH_SHORT).show()
@@ -809,8 +843,7 @@ private fun ClaudeSettingsEditorScreen(
                 return
             }
         }
-        performSave(restartAfterSave = false, closeAfterSave = false)
-        afterSwitch()
+        performSave(restartAfterSave = false, closeAfterSave = false, onSaved = afterSwitch)
     }
 
     BackHandler(enabled = true) { handleBackWithAutoSave() }
@@ -1147,7 +1180,7 @@ private fun ClaudeSettingsEditorScreen(
         },
     )
 
-    val activeBucket = lastAddRuleBucket
+    val activeBucket = addRuleBucket ?: lastAddRuleBucket
     TextValuePickerDialog(
         show = addRuleBucket != null,
         backdrop = pageBackdrop,

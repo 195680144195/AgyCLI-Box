@@ -1563,7 +1563,7 @@ fun ContainerFileBrowserScreen(
     // =============================================================================================
 
     // 1. Extensionless file type chooser GlassBottomSheet
-    val extTarget = lastExtensionlessTarget
+    val extTarget = extensionlessPromptTarget ?: lastExtensionlessTarget
     GlassBottomSheet(
         show = extensionlessPromptTarget != null,
         backdrop = pageBackdrop,
@@ -1993,7 +1993,7 @@ fun ContainerFileBrowserScreen(
     }
 
     // 7. File / Directory Actions GlassBottomSheet
-    val actionEntry = lastSelectedEntryForActions
+    val actionEntry = selectedEntryForActions ?: lastSelectedEntryForActions
     GlassBottomSheet(
         show = selectedEntryForActions != null && currentContainer != null,
         backdrop = pageBackdrop,
@@ -2315,7 +2315,7 @@ fun ContainerFileBrowserScreen(
     }
 
     // 8. Properties Details GlassDialog
-    val details = lastDetailsInfo
+    val details = detailsInfo ?: lastDetailsInfo
     GlassDialog(
         show = detailsInfo != null,
         backdrop = pageBackdrop,
@@ -2383,7 +2383,7 @@ fun ContainerFileBrowserScreen(
     }
 
     // 9. Rename GlassDialog
-    val renameEntry = lastRenameTarget
+    val renameEntry = renameTarget ?: lastRenameTarget
     val renameState = rememberTextFieldState("")
     var renameErr by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(renameTarget?.guestPath) {
@@ -2464,7 +2464,7 @@ fun ContainerFileBrowserScreen(
     }
 
     // 10. Single or Batch Delete Confirmation GlassDialog
-    val delList = lastDeleteTargets
+    val delList = deleteTargets.ifEmpty { lastDeleteTargets }
     val delTitle = when (delList.size) {
         0 -> null
         1 -> "确认删除「${delList.first().name}」？"

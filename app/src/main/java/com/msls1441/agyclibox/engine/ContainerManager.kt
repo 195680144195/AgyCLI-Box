@@ -891,23 +891,31 @@ class ContainerManager(
                 )
             }
 
-            // Extract first so corrupted/HTML responses are never promoted into persistent rootfs-cache.
-            extractAndProvision(
-                container = effectiveContainer,
-                rootfsArchive = downloadedFile,
-                isOffline = false,
-                offlineAgyHostFile = null,
-                runProvisioning = true,
-                emitProgress = { emitProgress(it) },
-                emitAsync = emitAsync,
-            )
-
-            // Promote verified archive into persistent local cache so future containers skip download.
-            val cachedArchive = runCatching {
-                saveRootfsToCache(downloadedFile, downloadedSourceLabel)
-            }.getOrNull()
-            if (cachedArchive != null && cachedArchive.canonicalFile != downloadedFile.canonicalFile) {
-                downloadedFile.delete()
+            // Extract first so corrupted/HTML responses are never promoted into persistent rootfs-cache;
+            // promote inside onArchiveVerified right after extraction succeeds (before COMPLETED),
+            // and always clean up temporary download files in finally.
+            var cachedArchive: File? = null
+            try {
+                extractAndProvision(
+                    container = effectiveContainer,
+                    rootfsArchive = downloadedFile,
+                    isOffline = false,
+                    offlineAgyHostFile = null,
+                    runProvisioning = true,
+                    emitProgress = { emitProgress(it) },
+                    emitAsync = emitAsync,
+                    onArchiveVerified = {
+                        cachedArchive = runCatching {
+                            saveRootfsToCache(downloadedFile, downloadedSourceLabel)
+                        }.getOrNull()
+                    },
+                )
+            } finally {
+                val keepAsCache = cachedArchive != null && cachedArchive!!.canonicalFile == downloadedFile.canonicalFile
+                val isPreexistingCache = downloadedFile.parentFile?.canonicalFile == ContainerPaths.rootfsCacheDir(context.filesDir).canonicalFile
+                if (!keepAsCache && !isPreexistingCache && downloadedFile.exists()) {
+                    runCatching { downloadedFile.delete() }
+                }
             }
         } catch (t: Throwable) {
             val err = t.message ?: t.javaClass.simpleName
@@ -1245,6 +1253,7 @@ class ContainerManager(
         runProvisioning: Boolean,
         emitProgress: suspend (SetupProgress) -> Unit,
         emitAsync: (SetupProgress) -> Unit,
+        onArchiveVerified: (() -> Unit)? = null,
     ) {
         val rootfsDir = ContainerPaths.rootfsDir(context.filesDir, container.id)
         if (rootfsDir.exists()) {
@@ -1278,6 +1287,7 @@ class ContainerManager(
                 ),
             )
         }
+        onArchiveVerified?.invoke()
 
         // Stage offline agy binary AFTER rootfsDir extraction so it is not deleted by rootfsDir.deleteRecursively().
         var offlineAgyGuestPath: String? = null

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -174,7 +175,9 @@ fun AgySettingsEditorScreen(
     var showUsageIndicatorsDialog by remember { mutableStateOf(false) }
     var addRuleBucket by remember { mutableStateOf<RuleBucket?>(null) }
     var lastAddRuleBucket by remember { mutableStateOf<RuleBucket?>(null) }
-    if (addRuleBucket != null) lastAddRuleBucket = addRuleBucket
+    SideEffect {
+        addRuleBucket?.let { if (lastAddRuleBucket != it) lastAddRuleBucket = it }
+    }
     var showAddWorkspaceDialog by remember { mutableStateOf(false) }
     var showInvalidExitDialog by remember { mutableStateOf(false) }
     var showRemoteHostDialog by remember { mutableStateOf(false) }
@@ -184,6 +187,7 @@ fun AgySettingsEditorScreen(
     val anyDialogActive = showModelDialog ||
         showEditorCmdDialog ||
         showUsageIndicatorsDialog ||
+        addRuleBucket != null ||
         lastAddRuleBucket != null ||
         showAddWorkspaceDialog ||
         showInvalidExitDialog ||
@@ -286,10 +290,12 @@ fun AgySettingsEditorScreen(
         restartAfterSave: Boolean,
         closeAfterSave: Boolean = false,
         nextTargetAfterSave: AgyConfigTarget? = null,
+        onSaved: (() -> Unit)? = null,
     ) {
         val target = currentContainer ?: run {
             if (nextTargetAfterSave != null) selectedConfigTarget = nextTargetAfterSave
             if (closeAfterSave) onClose()
+            onSaved?.invoke()
             return
         }
         val activeTarget = selectedConfigTarget
@@ -326,27 +332,29 @@ fun AgySettingsEditorScreen(
                 }
             }
             result.onSuccess { savedObj ->
-                when (savedObj) {
-                    is com.msls1441.agyclibox.engine.LoadedAgySettings -> {
-                        fileExists = savedObj.fileExists
-                        baseJson = savedObj.baseJson
-                        draft = savedObj.draft
-                        rawJsonText = savedObj.rawText
+                if (currentContainer?.id == target.id && selectedConfigTarget == activeTarget) {
+                    when (savedObj) {
+                        is com.msls1441.agyclibox.engine.LoadedAgySettings -> {
+                            fileExists = savedObj.fileExists
+                            baseJson = savedObj.baseJson
+                            draft = savedObj.draft
+                            rawJsonText = savedObj.rawText
+                        }
+                        is com.msls1441.agyclibox.engine.LoadedAgyWebUiConfig -> {
+                            fileExists = savedObj.fileExists
+                            baseJson = savedObj.baseJson
+                            webUiDraft = savedObj.draft
+                            rawJsonText = savedObj.rawText
+                        }
+                        is com.msls1441.agyclibox.engine.LoadedAgyMcpConfig -> {
+                            fileExists = savedObj.fileExists
+                            baseJson = savedObj.baseJson
+                            rawJsonText = savedObj.rawText
+                        }
                     }
-                    is com.msls1441.agyclibox.engine.LoadedAgyWebUiConfig -> {
-                        fileExists = savedObj.fileExists
-                        baseJson = savedObj.baseJson
-                        webUiDraft = savedObj.draft
-                        rawJsonText = savedObj.rawText
-                    }
-                    is com.msls1441.agyclibox.engine.LoadedAgyMcpConfig -> {
-                        fileExists = savedObj.fileExists
-                        baseJson = savedObj.baseJson
-                        rawJsonText = savedObj.rawText
-                    }
+                    parseError = null
+                    dirty = false
                 }
-                parseError = null
-                dirty = false
                 if (nextTargetAfterSave != null) {
                     if (nextTargetAfterSave != AgyConfigTarget.MCP_SHARED) {
                         isRawMode = false
@@ -372,6 +380,14 @@ fun AgySettingsEditorScreen(
                             Toast.LENGTH_SHORT,
                         ).show()
                         onClose()
+                    }
+                    onSaved != null -> {
+                        Toast.makeText(
+                            context,
+                            "已自动保存 ${activeTarget.fileName}",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        onSaved()
                     }
                     else -> {
                         Toast.makeText(
@@ -440,8 +456,7 @@ fun AgySettingsEditorScreen(
                 return
             }
         }
-        performSave(restartAfterSave = false, closeAfterSave = false)
-        afterSwitch()
+        performSave(restartAfterSave = false, closeAfterSave = false, onSaved = afterSwitch)
     }
 
     BackHandler(enabled = true) { handleBackWithAutoSave() }
@@ -1186,7 +1201,7 @@ fun AgySettingsEditorScreen(
         }
     }
 
-    val activeRuleBucket = lastAddRuleBucket
+    val activeRuleBucket = addRuleBucket ?: lastAddRuleBucket
     TextValuePickerDialog(
         show = addRuleBucket != null,
         backdrop = pageBackdrop,

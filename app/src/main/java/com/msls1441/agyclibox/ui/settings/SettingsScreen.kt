@@ -791,6 +791,8 @@ fun SettingsScreen(
                                     if (cloneProgress.phase != SetupPhase.COMPLETED && cloneProgress.phase != SetupPhase.FAILED) {
                                         cloneProgress = cloneProgress.copy(phase = SetupPhase.COMPLETED, progressFraction = 1f)
                                     }
+                                } catch (ce: CancellationException) {
+                                    throw ce
                                 } catch (t: Throwable) {
                                     val err = t.message ?: t.javaClass.simpleName
                                     cloneProgress = cloneProgress.copy(phase = SetupPhase.FAILED, message = err)

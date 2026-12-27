@@ -49,13 +49,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -69,7 +67,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -78,7 +75,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +87,8 @@ import com.msls1441.agyclibox.engine.ContainerPaths
 import com.msls1441.agyclibox.model.ContainerConfig
 import com.msls1441.agyclibox.ui.components.ContainerLauncherMode
 import com.msls1441.agyclibox.ui.components.EmptySessionContainerLauncher
+import com.msls1441.agyclibox.ui.components.LiquidGlassSessionTabPill
+import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,11 +106,11 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -230,6 +228,7 @@ fun WebUiTabScreen(
     }
 
     val surfaceArgb = MiuixTheme.colorScheme.surface.toArgb()
+    val callbackOwner = remember { Any() }
 
     val webEntry = remember(activeContainerId, activeSession?.phase, activeSession?.revision) {
         if (activeContainerId != null && activeSession?.phase == WebUiPhase.RUNNING) {
@@ -237,6 +236,24 @@ fun WebUiTabScreen(
                 context = context,
                 containerId = activeContainerId,
                 backgroundColorArgb = surfaceArgb,
+                onOpenExternalUrl = { url -> sessionManager.openUrlInExternalBrowser(url) },
+                onRequestFileChooser = { _, callback -> callback.onReceiveValue(null) },
+                onRequestWebPermission = { request, _ -> runCatching { request.deny() } },
+                onCancelWebPermission = {},
+            )
+        } else {
+            null
+        }
+    }
+
+    // Bind & clean up ActivityResultLauncher / UI callbacks via owner token so overlapping
+    // AnimatedContent tab exits never wipe a newly entered WebUiTabScreen's live callbacks.
+    DisposableEffect(webEntry, callbackOwner) {
+        val entry = webEntry
+        if (entry != null) {
+            webViewPool.attachCallbacks(
+                entry = entry,
+                owner = callbackOwner,
                 onOpenExternalUrl = { url -> sessionManager.openUrlInExternalBrowser(url) },
                 onRequestFileChooser = { intent, callback ->
                     pendingFileCallback?.onReceiveValue(null)
@@ -284,8 +301,11 @@ fun WebUiTabScreen(
                     }
                 },
             )
-        } else {
-            null
+        }
+        onDispose {
+            if (entry != null) {
+                webViewPool.clearCallbacksIfOwner(entry, callbackOwner)
+            }
         }
     }
 
@@ -477,7 +497,6 @@ fun WebUiTabScreen(
                     activeSession.phase == WebUiPhase.RUNNING && webEntry != null -> {
                         WebUiWebViewHost(
                             entry = webEntry,
-                            webViewPool = webViewPool,
                             hostBackgroundArgb = surfaceArgb,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -789,15 +808,20 @@ fun WebUiTabScreen(
 @Composable
 private fun WebUiWebViewHost(
     entry: WebUiWebViewPool.Entry,
-    webViewPool: WebUiWebViewPool,
     hostBackgroundArgb: Int,
     modifier: Modifier = Modifier,
 ) {
+    var ownedHost by remember { mutableStateOf<FrameLayout?>(null) }
+
     DisposableEffect(entry) {
         onDispose {
-            // Clear ActivityResultLauncher / UI callbacks so detached pooled WebViews never pin or invoke stale launchers.
-            webViewPool.clearCallbacks(entry)
-            (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+            // Only detach if still attached to THIS host so an overlapping tab exit
+            // never blanks out a newly entered WebUiTabScreen that already reparented WebView.
+            val host = ownedHost
+            if (host != null && entry.webView.parent === host) {
+                host.removeView(entry.webView)
+            }
+            ownedHost = null
         }
     }
 
@@ -810,10 +834,12 @@ private fun WebUiWebViewHost(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
                 setBackgroundColor(hostBackgroundArgb)
+                ownedHost = this
                 attachWebView(this, entry)
             }
         },
         update = { host ->
+            ownedHost = host
             host.setBackgroundColor(hostBackgroundArgb)
             attachWebView(host, entry)
         },
@@ -875,10 +901,20 @@ private fun WebUiSessionTabStrip(
     onCloseSession: (String) -> Unit,
     onAddOrSwitch: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MiuixTheme.colorScheme.surface,
+    val barBackdrop = rememberGlassBackdrop()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MiuixTheme.colorScheme.surface),
     ) {
+        if (barBackdrop != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MiuixTheme.colorScheme.surface)
+                    .layerBackdrop(barBackdrop),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -890,7 +926,7 @@ private fun WebUiSessionTabStrip(
             GlassIconButton(
                 onClick = onOpenDrawer,
                 size = 36.dp,
-                backdrop = null,
+                backdrop = barBackdrop,
             ) {
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Menu),
@@ -910,7 +946,6 @@ private fun WebUiSessionTabStrip(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                val tabColors = GlassTabRowDefaults.neutralColors()
                 val tabListState = rememberLazyListState()
                 val selectedIdx = openSessions.indexOfFirst { it.containerId == activeContainerId }
                 LaunchedEffect(selectedIdx, openSessions.size) {
@@ -929,45 +964,13 @@ private fun WebUiSessionTabStrip(
                         key = { it.containerId },
                     ) { sess ->
                         val selected = sess.containerId == activeContainerId
-                        val bgColor = if (selected) tabColors.selectedContainerColor else tabColors.restingContainerColor
-                        val fgColor = if (selected) tabColors.selectedContentColor else tabColors.contentColor
-                        Surface(
-                            onClick = { onSelectSession(sess.containerId) },
-                            shape = CircleShape,
-                            color = bgColor,
-                            contentColor = fgColor,
-                            modifier = Modifier.height(GlassTabRowDefaults.NeutralHeight),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = sess.containerName.ifBlank { "GUI" },
-                                    style = MiuixTheme.textStyles.body2,
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                    color = fgColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 156.dp),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = { onCloseSession(sess.containerId) }),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                                        contentDescription = "关闭 ${sess.containerName.ifBlank { "GUI" }}",
-                                        tint = fgColor.copy(alpha = if (selected) 0.85f else 0.72f),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        }
+                        LiquidGlassSessionTabPill(
+                            label = sess.containerName.ifBlank { "GUI" },
+                            selected = selected,
+                            backdrop = barBackdrop,
+                            onSelect = { onSelectSession(sess.containerId) },
+                            onClose = { onCloseSession(sess.containerId) },
+                        )
                     }
                 }
             }
@@ -976,7 +979,7 @@ private fun WebUiSessionTabStrip(
                 GlassIconButton(
                     onClick = onAddOrSwitch,
                     size = 36.dp,
-                    backdrop = null,
+                    backdrop = barBackdrop,
                 ) {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),

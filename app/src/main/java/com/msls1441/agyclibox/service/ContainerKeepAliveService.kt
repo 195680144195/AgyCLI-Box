@@ -41,23 +41,26 @@ class ContainerKeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
             // Do not display a zombie keep-alive notification if restarted without active sessions.
-            stopServiceGracefully()
+            stopServiceGracefully(startId)
             return START_NOT_STICKY
         }
         when (intent.action) {
             ACTION_STOP -> {
                 if (intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) {
-                    // Await DataStore commit before stopSelf() cancels serviceScope.
+                    // Await DataStore commit on IO, then stop on Main with startId to avoid lock races
+                    // or terminating a concurrently arriving ACTION_START_OR_UPDATE.
                     serviceScope.launch {
                         withContext(NonCancellable) {
                             runCatching {
                                 AgyCliBoxApp.instance.settingsRepository.setKeepAlive(enabled = false)
                             }
                         }
-                        stopServiceGracefully()
+                        withContext(Dispatchers.Main.immediate) {
+                            stopServiceGracefully(startId)
+                        }
                     }
                 } else {
-                    stopServiceGracefully()
+                    stopServiceGracefully(startId)
                 }
                 return START_NOT_STICKY
             }
@@ -89,7 +92,7 @@ class ContainerKeepAliveService : Service() {
                 // Must still satisfy startForeground() before stopping on Android 12–15
                 // to avoid ForegroundServiceDidNotStartInTimeException.
                 if (!startedForeground || (activeContainers <= 0 && activeSessions <= 0)) {
-                    stopServiceGracefully()
+                    stopServiceGracefully(startId)
                     return START_NOT_STICKY
                 }
 
@@ -106,14 +109,16 @@ class ContainerKeepAliveService : Service() {
      * instead of crashing with ForegroundServiceDidNotStopInTimeException.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopServiceGracefully()
+        stopServiceGracefully(startId)
     }
 
-    private fun stopServiceGracefully() {
+    private fun stopServiceGracefully(startId: Int? = null) {
         releaseLocks()
         _isRunning.value = false
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        runCatching { stopSelf() }
+        runCatching {
+            if (startId != null) stopSelf(startId) else stopSelf()
+        }
     }
 
     override fun onDestroy() {

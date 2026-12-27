@@ -10,14 +10,19 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,10 +56,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +70,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,9 +95,9 @@ import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -134,8 +143,69 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 private const val LARGE_FILE_FAST_VIEW_CHARS = 48_000
-private const val LARGE_FILE_FAST_VIEW_LINES = 1_200
-private const val MAX_EDITABLE_TEXT_CHARS = 262_144
+private const val LARGE_FILE_FAST_VIEW_LINES = 800
+private const val SEGMENT_EDIT_LINES = 350
+private const val SEGMENT_EDIT_MAX_CHARS = 32_000
+private const val MAX_EDITABLE_TEXT_CHARS = 1024 * 1024
+
+private data class EditorSegmentSlice(
+    val startOffset: Int,
+    val endOffset: Int,
+    val firstLineIdx: Int,
+    val endLineExclusive: Int,
+)
+
+/**
+ * Splits a large document into safe editor slices bounded by BOTH [SEGMENT_EDIT_LINES] and
+ * [SEGMENT_EDIT_MAX_CHARS], so neither tall multi-line files nor single-line 1 MB minified
+ * files can trigger Compose Constraints overflow, StaticLayout ANR, or IME Binder limits.
+ */
+private fun buildEditorSegments(text: String, lineStarts: List<Int>): List<EditorSegmentSlice> {
+    if (text.isEmpty() || lineStarts.isEmpty()) {
+        return listOf(EditorSegmentSlice(0, text.length, 0, 1))
+    }
+    val out = ArrayList<EditorSegmentSlice>()
+    val totalLines = lineStarts.size
+    var lineIdx = 0
+    while (lineIdx < totalLines) {
+        val segFirstLine = lineIdx
+        val segStart = lineStarts[lineIdx].coerceIn(0, text.length)
+        var lastIncludedLine = lineIdx
+        var segEnd = if (lineIdx + 1 < totalLines) lineStarts[lineIdx + 1] else text.length
+        // Handle a single giant line (> SEGMENT_EDIT_MAX_CHARS) by chunking along char boundaries.
+        if (segEnd - segStart > SEGMENT_EDIT_MAX_CHARS) {
+            var pos = segStart
+            var effectiveLineEnd = segEnd
+            if (lineIdx + 1 < totalLines && effectiveLineEnd > segStart && text[effectiveLineEnd - 1] == '\n') {
+                effectiveLineEnd--
+                if (effectiveLineEnd > segStart && text[effectiveLineEnd - 1] == '\r') effectiveLineEnd--
+            }
+            while (pos < effectiveLineEnd) {
+                val nextPos = minOf(pos + SEGMENT_EDIT_MAX_CHARS, effectiveLineEnd)
+                out += EditorSegmentSlice(pos, nextPos, segFirstLine, segFirstLine + 1)
+                pos = nextPos
+            }
+            lineIdx++
+            continue
+        }
+        var linesInSeg = 1
+        while (lastIncludedLine + 1 < totalLines && linesInSeg < SEGMENT_EDIT_LINES) {
+            val candEnd = if (lastIncludedLine + 2 < totalLines) lineStarts[lastIncludedLine + 2] else text.length
+            if (candEnd - segStart > SEGMENT_EDIT_MAX_CHARS) break
+            lastIncludedLine++
+            linesInSeg++
+            segEnd = candEnd
+        }
+        var trimmedEnd = segEnd.coerceIn(segStart, text.length)
+        if (lastIncludedLine + 1 < totalLines && trimmedEnd > segStart && text[trimmedEnd - 1] == '\n') {
+            trimmedEnd--
+            if (trimmedEnd > segStart && text[trimmedEnd - 1] == '\r') trimmedEnd--
+        }
+        out += EditorSegmentSlice(segStart, trimmedEnd, segFirstLine, lastIncludedLine + 1)
+        lineIdx = lastIncludedLine + 1
+    }
+    return out.ifEmpty { listOf(EditorSegmentSlice(0, text.length, 0, totalLines)) }
+}
 
 data class CodeEditorSession(
     val container: ContainerConfig,
@@ -262,7 +332,7 @@ fun CodeTextEditorOverlay(
     var activeMatchIndex by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(findState) {
-        snapshotFlow { findState.text.toString() }.collect { next ->
+        snapshotFlow { findState.text.toString() }.collectLatest { next ->
             if (next.isEmpty()) {
                 findQuery = ""
             } else {
@@ -271,6 +341,10 @@ fun CodeTextEditorOverlay(
             }
         }
     }
+
+    var activeSegmentPage by remember(sessionKey) { mutableIntStateOf(0) }
+    var pendingScrollToSliceOffset by remember(sessionKey) { mutableStateOf<Int?>(null) }
+    var isEditorFocused by remember(sessionKey) { mutableStateOf(false) }
 
     var isSaving by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -294,7 +368,6 @@ fun CodeTextEditorOverlay(
     val hScrollState = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var editorViewportHeightPx by remember { mutableIntStateOf(0) }
-    var codeContentHeightPx by remember { mutableIntStateOf(0) }
 
     val effectiveLanguage = remember(session.entry.name, selectedLanguage) {
         CodeSyntaxHighlighter.resolveLanguage(session.entry.name, selectedLanguage)
@@ -304,6 +377,49 @@ fun CodeTextEditorOverlay(
         CodeSyntaxHighlighter.computeLineStartOffsets(fieldValue.text)
     }
     val lineCount = lineStarts.size
+    val isLargeDocument = fieldValue.text.length > LARGE_FILE_FAST_VIEW_CHARS || lineCount > LARGE_FILE_FAST_VIEW_LINES
+    val isSegmentedEditMode = !isFastLargeViewMode && !session.truncated && isLargeDocument
+    val editorSegments = remember(fieldValue.text, lineStarts, isSegmentedEditMode) {
+        if (!isSegmentedEditMode) {
+            listOf(EditorSegmentSlice(0, fieldValue.text.length, 0, lineCount))
+        } else {
+            buildEditorSegments(fieldValue.text, lineStarts)
+        }
+    }
+    val totalSegmentPages = editorSegments.size.coerceAtLeast(1)
+    val safeSegmentPage = activeSegmentPage.coerceIn(0, totalSegmentPages - 1)
+    val activeSegment = editorSegments[safeSegmentPage]
+    val segFirstLineIdx = activeSegment.firstLineIdx
+    val segEndLineExclusive = activeSegment.endLineExclusive
+    val segStartOffset = activeSegment.startOffset.coerceIn(0, fieldValue.text.length)
+    val segEndOffset = activeSegment.endOffset.coerceIn(segStartOffset, fieldValue.text.length)
+    val editorSliceText = if (isSegmentedEditMode) {
+        fieldValue.text.substring(segStartOffset, segEndOffset)
+    } else {
+        fieldValue.text
+    }
+    val editorSliceValue = remember(fieldValue, segStartOffset, segEndOffset, isSegmentedEditMode) {
+        if (!isSegmentedEditMode) {
+            fieldValue
+        } else {
+            val relStart = (fieldValue.selection.start - segStartOffset).coerceIn(0, editorSliceText.length)
+            val relEnd = (fieldValue.selection.end - segStartOffset).coerceIn(0, editorSliceText.length)
+            val relComp = fieldValue.composition?.let { comp ->
+                val cStart = comp.start - segStartOffset
+                val cEnd = comp.end - segStartOffset
+                if (cStart >= 0 && cEnd <= editorSliceText.length && cStart <= cEnd) {
+                    TextRange(cStart, cEnd)
+                } else {
+                    null
+                }
+            }
+            TextFieldValue(editorSliceText, TextRange(relStart, relEnd), relComp)
+        }
+    }
+    val editorSliceLineStarts = remember(editorSliceText, isSegmentedEditMode, lineStarts) {
+        if (!isSegmentedEditMode) lineStarts
+        else CodeSyntaxHighlighter.computeLineStartOffsets(editorSliceText)
+    }
     val (cursorLine, cursorCol) = remember(lineStarts, fieldValue.selection.start) {
         CodeSyntaxHighlighter.offsetToLineCol(lineStarts, fieldValue.selection.start)
     }
@@ -341,11 +457,19 @@ fun CodeTextEditorOverlay(
         if (pushUndo && nextValue.text != fieldValue.text) {
             val now = System.currentTimeMillis()
             val lenDelta = kotlin.math.abs(nextValue.text.length - fieldValue.text.length)
+            val cursorDelta = kotlin.math.abs(nextValue.selection.start - fieldValue.selection.start)
+            val insertedNewline = nextValue.text.length > fieldValue.text.length &&
+                nextValue.selection.start > 0 &&
+                nextValue.selection.start <= nextValue.text.length &&
+                nextValue.text[nextValue.selection.start - 1] == '\n'
             val shouldCoalesce = undoStack.isNotEmpty() &&
                 lenDelta == 1 &&
+                cursorDelta <= 1 &&
                 (now - lastUndoPushMs) < 450L &&
-                !nextValue.text.endsWith("\n")
-            if (!shouldCoalesce) {
+                !insertedNewline
+            if (shouldCoalesce) {
+                lastUndoPushMs = now
+            } else {
                 undoStack.add(fieldValue)
                 lastUndoPushMs = now
                 // Cap both entry count and aggregate character budget (~4M chars) to avoid OOM on large files.
@@ -414,6 +538,19 @@ fun CodeTextEditorOverlay(
         }
     }
 
+    LaunchedEffect(safeSegmentPage, pendingScrollToSliceOffset, textLayoutResult) {
+        val targetOffset = pendingScrollToSliceOffset ?: return@LaunchedEffect
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        if (layout.layoutInput.text.length != editorSliceText.length) return@LaunchedEffect
+        pendingScrollToSliceOffset = null
+        scrollToOffset(targetOffset)
+    }
+
+    fun segmentIndexForOffset(fullOffset: Int): Int {
+        val idx = editorSegments.indexOfFirst { fullOffset in it.startOffset..it.endOffset }
+        return if (idx >= 0) idx else editorSegments.lastIndex.coerceAtLeast(0)
+    }
+
     fun jumpToLine(oneBasedLine: Int) {
         val lineIdx = (oneBasedLine - 1).coerceIn(0, lineStarts.lastIndex)
         val offset = lineStarts[lineIdx].coerceIn(0, fieldValue.text.length)
@@ -421,6 +558,16 @@ fun CodeTextEditorOverlay(
         if (isFastLargeViewMode) {
             scope.launch {
                 fastViewListState.animateScrollToItem(lineIdx)
+            }
+        } else if (isSegmentedEditMode) {
+            val targetPage = segmentIndexForOffset(offset)
+            val targetSeg = editorSegments[targetPage]
+            val relOff = (offset - targetSeg.startOffset).coerceAtLeast(0)
+            if (targetPage != safeSegmentPage) {
+                activeSegmentPage = targetPage
+                pendingScrollToSliceOffset = relOff
+            } else {
+                scrollToOffset(relOff)
             }
         } else {
             scrollToOffset(offset)
@@ -439,6 +586,16 @@ fun CodeTextEditorOverlay(
             val (targetLine, _) = CodeSyntaxHighlighter.offsetToLineCol(lineStarts, start)
             scope.launch {
                 fastViewListState.animateScrollToItem((targetLine - 1).coerceAtLeast(0))
+            }
+        } else if (isSegmentedEditMode) {
+            val targetPage = segmentIndexForOffset(start)
+            val targetSeg = editorSegments[targetPage]
+            val relOff = (start - targetSeg.startOffset).coerceAtLeast(0)
+            if (targetPage != safeSegmentPage) {
+                activeSegmentPage = targetPage
+                pendingScrollToSliceOffset = relOff
+            } else {
+                scrollToOffset(relOff)
             }
         } else {
             scrollToOffset(start)
@@ -470,43 +627,58 @@ fun CodeTextEditorOverlay(
         }
     }
 
-    val allowSyntaxHighlight = !isFastLargeViewMode && fieldValue.text.length <= LARGE_FILE_FAST_VIEW_CHARS
+    val editorSliceMatches = remember(searchMatches, activeMatchIndex, segStartOffset, segEndOffset, isSegmentedEditMode) {
+        if (!isSegmentedEditMode) {
+            searchMatches to activeMatchIndex
+        } else {
+            val relList = mutableListOf<IntRange>()
+            var relActive = -1
+            searchMatches.forEachIndexed { idx, r ->
+                if (r.first >= segStartOffset && r.last < segEndOffset) {
+                    if (idx == activeMatchIndex) relActive = relList.size
+                    relList += (r.first - segStartOffset)..(r.last - segStartOffset)
+                }
+            }
+            relList to relActive
+        }
+    }
+
+    val allowSyntaxHighlight = !isFastLargeViewMode && editorSliceText.length <= LARGE_FILE_FAST_VIEW_CHARS
     val highlightedText = remember(
-        fieldValue.text,
+        editorSliceText,
         effectiveLanguage,
         isDark,
-        searchMatches,
-        activeMatchIndex,
+        editorSliceMatches,
         allowSyntaxHighlight,
     ) {
         if (!allowSyntaxHighlight) {
             null
         } else {
             CodeSyntaxHighlighter.buildHighlightedAnnotatedString(
-                text = fieldValue.text,
+                text = editorSliceText,
                 language = effectiveLanguage,
                 isDark = isDark,
-                searchMatches = searchMatches,
-                activeMatchIndex = activeMatchIndex,
+                searchMatches = editorSliceMatches.first,
+                activeMatchIndex = editorSliceMatches.second,
             )
         }
     }
 
-    val syntaxVisualTransformation = remember(highlightedText) {
-        if (highlightedText == null) {
-            VisualTransformation.None
-        } else {
-            VisualTransformation { original ->
-                val styled = if (original.text == highlightedText.text) highlightedText else original
-                TransformedText(styled, OffsetMapping.Identity)
-            }
+    // Single stable VisualTransformation instance reading the latest highlighted AnnotatedString
+    // so BasicTextField never invalidates internal state or jumps scroll on keystrokes.
+    val latestHighlightedText by rememberUpdatedState(highlightedText)
+    val syntaxVisualTransformation = remember {
+        VisualTransformation { original ->
+            val h = latestHighlightedText
+            val styled = if (h != null && original.text == h.text) h else original
+            TransformedText(styled, OffsetMapping.Identity)
         }
     }
 
     val subtitleText = when {
         isMarkdownFile && isMarkdownPreviewMode -> "Markdown · ${formatBytes(session.totalBytes)}"
-        session.truncated -> "${effectiveLanguage.displayName} · 只读 (${formatBytes(session.totalBytes)})"
-        isFastLargeViewMode -> "${effectiveLanguage.displayName} · 高速只读 ($lineCount 行)"
+        session.truncated -> "${effectiveLanguage.displayName} · 预览前 1 MB"
+        isSegmentedEditMode -> "${effectiveLanguage.displayName} · 第 ${safeSegmentPage + 1}/$totalSegmentPages 段"
         else -> "${effectiveLanguage.displayName} · $lineCount 行"
     }
 
@@ -639,31 +811,133 @@ fun CodeTextEditorOverlay(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .windowInsetsPadding(WindowInsets.ime),
             ) {
-                if (session.truncated || isFastLargeViewMode) {
+                if (!isMarkdownPreviewMode && (session.truncated || isFastLargeViewMode || isSegmentedEditMode)) {
                     val canSwitchToEdit = !session.truncated && fieldValue.text.length <= MAX_EDITABLE_TEXT_CHARS
-                    Card(
+                    val stripEdgeColor = MiuixTheme.colorScheme.dividerLine
+                    Surface(
+                        color = MiuixTheme.colorScheme.surfaceContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                    ) {
-                        BasicComponent(
-                            title = if (session.truncated) {
-                                "大文件高速查看（仅预览前 1 MB）"
-                            } else {
-                                "大文件高速虚拟化查看"
+                            .drawBehind {
+                                drawLine(
+                                    color = stripEdgeColor,
+                                    start = Offset(0f, size.height),
+                                    end = Offset(size.width, size.height),
+                                    strokeWidth = 0.5.dp.toPx(),
+                                )
                             },
-                            summary = "${formatBytes(session.totalBytes)} · $lineCount 行",
-                            endActions = if (canSwitchToEdit && isFastLargeViewMode) {
-                                {
-                                    TextButton(
-                                        text = "切换编辑",
-                                        onClick = { isFastLargeViewMode = false },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (isSegmentedEditMode) {
+                                IconButton(
+                                    onClick = {
+                                        if (safeSegmentPage > 0) {
+                                            val nextPage = safeSegmentPage - 1
+                                            activeSegmentPage = nextPage
+                                            val nextStart = editorSegments[nextPage].startOffset
+                                            fieldValue = fieldValue.copy(selection = TextRange(nextStart))
+                                            scope.launch { vScrollState.scrollTo(0) }
+                                        }
+                                    },
+                                    enabled = safeSegmentPage > 0,
+                                    minWidth = 28.dp,
+                                    minHeight = 28.dp,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
+                                        contentDescription = "上一段",
+                                        tint = if (safeSegmentPage > 0) {
+                                            MiuixTheme.colorScheme.onSurface
+                                        } else {
+                                            MiuixTheme.colorScheme.disabledOnSurface
+                                        },
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
+                                Text(
+                                    text = "分段编辑 ${safeSegmentPage + 1}/$totalSegmentPages · 行 ${segFirstLineIdx + 1}–$segEndLineExclusive",
+                                    style = MiuixTheme.textStyles.footnote1.copy(fontFamily = FontFamily.Monospace),
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (safeSegmentPage < totalSegmentPages - 1) {
+                                            val nextPage = safeSegmentPage + 1
+                                            activeSegmentPage = nextPage
+                                            val nextStart = editorSegments[nextPage].startOffset
+                                            fieldValue = fieldValue.copy(selection = TextRange(nextStart))
+                                            scope.launch { vScrollState.scrollTo(0) }
+                                        }
+                                    },
+                                    enabled = safeSegmentPage < totalSegmentPages - 1,
+                                    minWidth = 28.dp,
+                                    minHeight = 28.dp,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                                        contentDescription = "下一段",
+                                        tint = if (safeSegmentPage < totalSegmentPages - 1) {
+                                            MiuixTheme.colorScheme.onSurface
+                                        } else {
+                                            MiuixTheme.colorScheme.disabledOnSurface
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                TextButton(
+                                    text = "只读",
+                                    minWidth = 44.dp,
+                                    minHeight = 28.dp,
+                                    cornerRadius = 8.dp,
+                                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    textStyle = MiuixTheme.textStyles.footnote1,
+                                    onClick = { isFastLargeViewMode = true },
+                                )
                             } else {
-                                null
-                            },
-                        )
+                                Text(
+                                    text = if (session.truncated) {
+                                        "大文件只读预览（前 1 MB / 共 ${formatBytes(session.totalBytes)}）"
+                                    } else {
+                                        "高速虚拟化视图 · ${formatBytes(session.totalBytes)} · $lineCount 行"
+                                    },
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (canSwitchToEdit && isFastLargeViewMode) {
+                                    TextButton(
+                                        text = "编辑",
+                                        minWidth = 48.dp,
+                                        minHeight = 28.dp,
+                                        cornerRadius = 8.dp,
+                                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                                        textStyle = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Medium),
+                                        onClick = {
+                                            val curTopLineIdx = fastViewListState.firstVisibleItemIndex.coerceIn(0, lineStarts.lastIndex)
+                                            val curOffset = lineStarts[curTopLineIdx]
+                                            val computedSegs = buildEditorSegments(fieldValue.text, lineStarts)
+                                            val page = computedSegs.indexOfFirst { curOffset in it.startOffset..it.endOffset }
+                                                .coerceAtLeast(0)
+                                            activeSegmentPage = page
+                                            fieldValue = fieldValue.copy(selection = TextRange(curOffset))
+                                            isFastLargeViewMode = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -882,9 +1156,36 @@ fun CodeTextEditorOverlay(
                             itemsIndexed(fastViewLines) { idx, lineText ->
                                 val oneBased = idx + 1
                                 val isHighlighted = oneBased == activeMatchLine || oneBased == cursorLine
+                                val renderedLine = remember(
+                                    lineText,
+                                    effectiveLanguage,
+                                    isDark,
+                                    findQuery,
+                                    findIgnoreCase,
+                                    showFindBar,
+                                    oneBased == activeMatchLine,
+                                ) {
+                                    if (lineText.isEmpty()) {
+                                        androidx.compose.ui.text.AnnotatedString(" ")
+                                    } else {
+                                        val lineMatches = if (showFindBar && findQuery.isNotEmpty()) {
+                                            CodeSyntaxHighlighter.findMatches(lineText, findQuery, findIgnoreCase)
+                                        } else {
+                                            emptyList()
+                                        }
+                                        CodeSyntaxHighlighter.buildHighlightedAnnotatedString(
+                                            text = lineText,
+                                            language = effectiveLanguage,
+                                            isDark = isDark,
+                                            searchMatches = lineMatches,
+                                            activeMatchIndex = if (oneBased == activeMatchLine && lineMatches.isNotEmpty()) 0 else -1,
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
                                         .background(if (isHighlighted) currentLineBg else Color.Transparent),
                                     verticalAlignment = Alignment.Top,
                                 ) {
@@ -892,9 +1193,10 @@ fun CodeTextEditorOverlay(
                                         Box(
                                             modifier = Modifier
                                                 .width(gutterWidthDp)
+                                                .fillMaxHeight()
                                                 .background(gutterBg)
                                                 .padding(end = 6.dp, top = 1.dp, bottom = 1.dp),
-                                            contentAlignment = Alignment.CenterEnd,
+                                            contentAlignment = Alignment.TopEnd,
                                         ) {
                                             Text(
                                                 text = oneBased.toString(),
@@ -909,12 +1211,12 @@ fun CodeTextEditorOverlay(
                                         Box(
                                             modifier = Modifier
                                                 .width(1.dp)
-                                                .height(with(density) { lineHeightSp.toDp() })
+                                                .fillMaxHeight()
                                                 .background(gutterSeparator),
                                         )
                                     }
                                     Text(
-                                        text = lineText.ifEmpty { " " },
+                                        text = renderedLine,
                                         softWrap = wordWrap,
                                         maxLines = if (wordWrap) Int.MAX_VALUE else 1,
                                         overflow = if (wordWrap) TextOverflow.Clip else TextOverflow.Ellipsis,
@@ -994,160 +1296,218 @@ fun CodeTextEditorOverlay(
                             (textW + 10.dp.toPx()).toDp()
                         }
                     }
-                    val syncedHeightDp = with(density) {
-                        maxOf(codeContentHeightPx, editorViewportHeightPx).coerceAtLeast(1).toDp()
-                    }
-
-                    Box(
+                    // Gutter sits OUTSIDE verticalScroll as a viewport-height sibling drawn via
+                    // -vScrollState.value so it can NEVER hit Compose's 262,142px Constraints limit
+                    // or trigger scroll jumps from content height re-measurement.
+                    Row(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .background(editorBg)
-                            .onSizeChanged { editorViewportHeightPx = it.height }
-                            .verticalScroll(vScrollState),
+                            .onSizeChanged { editorViewportHeightPx = it.height },
                     ) {
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            if (showLineNumbers) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .width(gutterWidthDp)
-                                        .height(syncedHeightDp)
-                                        .background(gutterBg)
-                                        .drawBehind {
-                                            val layout = textLayoutResult
-                                            val scrollTop = vScrollState.value.toFloat()
-                                            val visibleBottom = scrollTop + editorViewportHeightPx.coerceAtLeast(1200)
-                                            val rightPadPx = 5.dp.toPx()
-                                            val fallbackStepPx = lineHeightSp.toPx()
-                                            val fallbackBaselineOffset = gutterPaint.fontMetrics.let { -it.ascent }
+                        if (showLineNumbers) {
+                            Spacer(
+                                modifier = Modifier
+                                    .width(gutterWidthDp)
+                                    .fillMaxHeight()
+                                    .clipToBounds()
+                                    .background(gutterBg)
+                                    .drawBehind {
+                                        val layout = textLayoutResult
+                                        val scrollTop = vScrollState.value.toFloat()
+                                        val visibleBottom = scrollTop + size.height.coerceAtLeast(1200f)
+                                        val rightPadPx = 5.dp.toPx()
+                                        val fallbackStepPx = lineHeightSp.toPx()
+                                        val fallbackBaselineOffset = gutterPaint.fontMetrics.let { -it.ascent }
 
-                                            val startLineIdx = if (layout != null && lineStarts.size > 1) {
-                                                val topVisualLine = layout.getLineForVerticalPosition((scrollTop - topPadPx - 100f).coerceAtLeast(0f))
-                                                val topOffset = runCatching { layout.getLineStart(topVisualLine) }.getOrDefault(0)
-                                                val bs = lineStarts.binarySearch(topOffset)
-                                                val idx = if (bs >= 0) bs else (-bs - 2)
-                                                idx.coerceIn(0, lineStarts.lastIndex)
+                                        val startLineIdx = if (layout != null && editorSliceLineStarts.size > 1) {
+                                            val topVisualLine = layout.getLineForVerticalPosition((scrollTop - topPadPx - 100f).coerceAtLeast(0f))
+                                            val topOffset = runCatching { layout.getLineStart(topVisualLine) }.getOrDefault(0)
+                                            val bs = editorSliceLineStarts.binarySearch(topOffset)
+                                            val idx = if (bs >= 0) bs else (-bs - 2)
+                                            idx.coerceIn(0, editorSliceLineStarts.lastIndex)
+                                        } else {
+                                            ((scrollTop - topPadPx - 100f) / fallbackStepPx.coerceAtLeast(1f))
+                                                .toInt()
+                                                .coerceIn(0, editorSliceLineStarts.lastIndex)
+                                        }
+
+                                        for (lineIdx in startLineIdx until editorSliceLineStarts.size) {
+                                            val lineTop: Float
+                                            val lineBottom: Float
+                                            val baselineY: Float
+
+                                            val vLine = if (layout != null && editorSliceLineStarts[lineIdx] <= layout.layoutInput.text.length) {
+                                                runCatching { layout.getLineForOffset(editorSliceLineStarts[lineIdx]) }.getOrNull()
                                             } else {
-                                                ((scrollTop - topPadPx - 100f) / fallbackStepPx.coerceAtLeast(1f))
-                                                    .toInt()
-                                                    .coerceIn(0, lineStarts.lastIndex)
+                                                null
+                                            }
+                                            if (layout != null && vLine != null) {
+                                                lineTop = topPadPx + layout.getLineTop(vLine)
+                                                lineBottom = topPadPx + layout.getLineBottom(vLine)
+                                                baselineY = topPadPx + layout.getLineBaseline(vLine)
+                                            } else {
+                                                lineTop = topPadPx + lineIdx * fallbackStepPx
+                                                lineBottom = lineTop + fallbackStepPx
+                                                baselineY = lineTop + fallbackBaselineOffset
                                             }
 
-                                            for (lineIdx in startLineIdx until lineStarts.size) {
-                                                val lineTop: Float
-                                                val lineBottom: Float
-                                                val baselineY: Float
+                                            if (lineBottom < scrollTop - 100f) continue
+                                            if (lineTop > visibleBottom + 100f) break
 
-                                                val vLine = if (layout != null && lineStarts[lineIdx] <= layout.layoutInput.text.length) {
-                                                    runCatching { layout.getLineForOffset(lineStarts[lineIdx]) }.getOrNull()
-                                                } else {
-                                                    null
-                                                }
-                                                if (layout != null && vLine != null) {
-                                                    lineTop = topPadPx + layout.getLineTop(vLine)
-                                                    lineBottom = topPadPx + layout.getLineBottom(vLine)
-                                                    baselineY = topPadPx + layout.getLineBaseline(vLine)
-                                                } else {
-                                                    lineTop = topPadPx + lineIdx * fallbackStepPx
-                                                    lineBottom = lineTop + fallbackStepPx
-                                                    baselineY = lineTop + fallbackBaselineOffset
-                                                }
-
-                                                if (lineBottom < scrollTop - 100f) continue
-                                                if (lineTop > visibleBottom + 100f) break
-
-                                                val isCurrent = (lineIdx + 1) == cursorLine
-                                                if (isCurrent) {
-                                                    drawRect(
-                                                        color = currentLineBg,
-                                                        topLeft = Offset(0f, lineTop),
-                                                        size = Size(size.width, (lineBottom - lineTop).coerceAtLeast(1f)),
-                                                    )
-                                                }
-                                                gutterPaint.color = if (isCurrent) {
-                                                    gutterNumActive.toArgb()
-                                                } else {
-                                                    gutterNumNormal.toArgb()
-                                                }
-                                                gutterPaint.isFakeBoldText = isCurrent
-                                                drawContext.canvas.nativeCanvas.drawText(
-                                                    (lineIdx + 1).toString(),
-                                                    size.width - rightPadPx,
-                                                    baselineY,
-                                                    gutterPaint,
+                                            val realLineNumber = segFirstLineIdx + lineIdx + 1
+                                            val isCurrent = realLineNumber == cursorLine
+                                            if (isCurrent) {
+                                                drawRect(
+                                                    color = currentLineBg,
+                                                    topLeft = Offset(0f, lineTop - scrollTop),
+                                                    size = Size(size.width, (lineBottom - lineTop).coerceAtLeast(1f)),
                                                 )
                                             }
-                                        },
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(syncedHeightDp)
-                                        .background(gutterSeparator),
-                                )
-                            }
+                                            gutterPaint.color = if (isCurrent) {
+                                                gutterNumActive.toArgb()
+                                            } else {
+                                                gutterNumNormal.toArgb()
+                                            }
+                                            gutterPaint.isFakeBoldText = isCurrent
+                                            drawContext.canvas.nativeCanvas.drawText(
+                                                realLineNumber.toString(),
+                                                size.width - rightPadPx,
+                                                baselineY - scrollTop,
+                                                gutterPaint,
+                                            )
+                                        }
+                                    },
+                            )
 
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .onSizeChanged { codeContentHeightPx = it.height }
-                                    .then(
-                                        if (!wordWrap) Modifier.horizontalScroll(hScrollState)
-                                        else Modifier,
-                                    )
-                                    .drawBehind {
-                                        val layout = textLayoutResult ?: return@drawBehind
-                                        val sel = fieldValue.selection.start.coerceIn(0, layout.layoutInput.text.length)
-                                        val vLine = runCatching { layout.getLineForOffset(sel) }.getOrNull() ?: return@drawBehind
-                                        val top = topPadPx + layout.getLineTop(vLine)
-                                        val bottom = topPadPx + layout.getLineBottom(vLine)
-                                        drawRect(
-                                            color = currentLineBg,
-                                            topLeft = Offset(0f, top),
-                                            size = Size(size.width, (bottom - top).coerceAtLeast(1f)),
-                                        )
-                                    }
-                                    .padding(start = 8.dp, end = 10.dp, top = topPadDp, bottom = 28.dp),
-                            ) {
-                                if (fieldValue.text.isEmpty()) {
-                                    Text(
-                                        text = if (session.truncated) "(空文件)" else "在此输入文本或代码...",
-                                        style = TextStyle(
-                                            fontSize = fontSizeSp.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            lineHeight = lineHeightSp,
-                                            color = gutterNumNormal,
-                                        ),
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(gutterSeparator),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .verticalScroll(vScrollState)
+                                .then(
+                                    if (!wordWrap) Modifier.horizontalScroll(hScrollState)
+                                    else Modifier,
+                                )
+                                .drawBehind {
+                                    val layout = textLayoutResult ?: return@drawBehind
+                                    val sel = editorSliceValue.selection.start.coerceIn(0, layout.layoutInput.text.length)
+                                    val vLine = runCatching { layout.getLineForOffset(sel) }.getOrNull() ?: return@drawBehind
+                                    val top = topPadPx + layout.getLineTop(vLine)
+                                    val bottom = topPadPx + layout.getLineBottom(vLine)
+                                    drawRect(
+                                        color = currentLineBg,
+                                        topLeft = Offset(0f, top),
+                                        size = Size(size.width, (bottom - top).coerceAtLeast(1f)),
                                     )
                                 }
-                                BasicTextField(
-                                    value = fieldValue,
-                                    onValueChange = { next ->
-                                        if (session.truncated) {
-                                            fieldValue = fieldValue.copy(selection = next.selection)
-                                        } else {
-                                            applyTextMutation(next, pushUndo = next.text != fieldValue.text)
+                                .pointerInput(segStartOffset, isEditorFocused) {
+                                    // Pre-position selection at the exact tapped character on pointer-UP in
+                                    // PointerEventPass.Initial (BEFORE BasicTextField's Main pass requests focus &
+                                    // calls bringIntoView(cursorRect)) — prevents first-tap jump to top while never
+                                    // disturbing scroll drags!
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Initial,
+                                        )
+                                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                        if (up != null && !isEditorFocused) {
+                                            val dx = up.position.x - down.position.x
+                                            val dy = up.position.y - down.position.y
+                                            val slop = viewConfiguration.touchSlop
+                                            if (dx * dx + dy * dy <= slop * slop) {
+                                                val layout = textLayoutResult
+                                                if (layout != null) {
+                                                    val localX = (up.position.x - 8.dp.toPx()).coerceAtLeast(0f)
+                                                    val localY = (up.position.y - topPadPx).coerceAtLeast(0f)
+                                                    val relOffset = runCatching {
+                                                        layout.getOffsetForPosition(Offset(localX, localY))
+                                                    }.getOrNull()
+                                                    if (relOffset != null) {
+                                                        val fullOff = (segStartOffset + relOffset).coerceIn(0, fieldValue.text.length)
+                                                        if (fieldValue.selection.start != fullOff || fieldValue.selection.end != fullOff) {
+                                                            fieldValue = fieldValue.copy(selection = TextRange(fullOff))
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
-                                    },
-                                    readOnly = session.truncated,
-                                    textStyle = TextStyle(
+                                    }
+                                }
+                                .padding(start = 8.dp, end = 10.dp, top = topPadDp, bottom = 28.dp),
+                        ) {
+                            if (editorSliceValue.text.isEmpty()) {
+                                Text(
+                                    text = if (session.truncated) "(空文件)" else "在此输入文本或代码...",
+                                    style = TextStyle(
                                         fontSize = fontSizeSp.sp,
                                         fontFamily = FontFamily.Monospace,
                                         lineHeight = lineHeightSp,
-                                        color = editorText,
+                                        color = gutterNumNormal,
                                     ),
-                                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
-                                    visualTransformation = syntaxVisualTransformation,
-                                    onTextLayout = { textLayoutResult = it },
-                                    modifier = Modifier
-                                        .then(
-                                            if (wordWrap) Modifier.fillMaxWidth()
-                                            else Modifier.widthIn(min = 340.dp),
-                                        )
-                                        .heightIn(min = 420.dp),
                                 )
                             }
+                            BasicTextField(
+                                value = editorSliceValue,
+                                onValueChange = { nextSlice ->
+                                    if (session.truncated) {
+                                        fieldValue = fieldValue.copy(selection = nextSlice.selection)
+                                    } else if (!isSegmentedEditMode) {
+                                        applyTextMutation(nextSlice, pushUndo = nextSlice.text != fieldValue.text)
+                                    } else {
+                                        val changed = nextSlice.text != editorSliceText
+                                        val fullText = if (!changed) {
+                                            fieldValue.text
+                                        } else {
+                                            buildString(
+                                                fieldValue.text.length - (segEndOffset - segStartOffset) + nextSlice.text.length,
+                                            ) {
+                                                append(fieldValue.text, 0, segStartOffset)
+                                                append(nextSlice.text)
+                                                append(fieldValue.text, segEndOffset, fieldValue.text.length)
+                                            }
+                                        }
+                                        val fullSelStart = (segStartOffset + nextSlice.selection.start).coerceIn(0, fullText.length)
+                                        val fullSelEnd = (segStartOffset + nextSlice.selection.end).coerceIn(0, fullText.length)
+                                        val fullComp = nextSlice.composition?.let { c ->
+                                            val cs = (segStartOffset + c.start).coerceIn(0, fullText.length)
+                                            val ce = (segStartOffset + c.end).coerceIn(cs, fullText.length)
+                                            TextRange(cs, ce)
+                                        }
+                                        applyTextMutation(
+                                            TextFieldValue(fullText, TextRange(fullSelStart, fullSelEnd), fullComp),
+                                            pushUndo = changed,
+                                        )
+                                    }
+                                },
+                                readOnly = session.truncated,
+                                textStyle = TextStyle(
+                                    fontSize = fontSizeSp.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = lineHeightSp,
+                                    color = editorText,
+                                ),
+                                cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                                visualTransformation = syntaxVisualTransformation,
+                                onTextLayout = { textLayoutResult = it },
+                                modifier = Modifier
+                                    .onFocusChanged { isEditorFocused = it.isFocused }
+                                    .then(
+                                        if (wordWrap) Modifier.fillMaxWidth()
+                                        else Modifier.widthIn(min = 340.dp),
+                                    )
+                                    .heightIn(min = 420.dp),
+                            )
                         }
                     }
 

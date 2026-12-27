@@ -58,6 +58,7 @@ import com.msls1441.agyclibox.ui.components.ContainerSetupForm
 import com.msls1441.agyclibox.ui.components.formatBytes
 import com.msls1441.agyclibox.ui.components.querySafDocumentMeta
 import com.msls1441.agyclibox.ui.theme.rememberGlassBackdrop
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
@@ -818,6 +819,8 @@ private fun InitialContainerSetupStep(
                                     setupLogs += line
                                 }
                             }
+                        } catch (ce: CancellationException) {
+                            throw ce
                         } catch (t: Throwable) {
                             val err = t.message ?: t.javaClass.simpleName
                             progressState = progressState.copy(phase = SetupPhase.FAILED, message = err)

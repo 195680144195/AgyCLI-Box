@@ -903,8 +903,8 @@ private fun AgyCliBoxRoot(
                                 }
                                 val webUiPhase = viewModel.webUiSessionManager.uiState.value.sessions[containerId]?.phase
                                 if (webUiPhase == WebUiPhase.RUNNING || webUiPhase == WebUiPhase.STARTING) {
-                                    webUiViewPool.evict(containerId)
                                     viewModel.webUiSessionManager.startForContainer(containerId, forceRestart = true)
+                                    webUiViewPool.evict(containerId)
                                 }
                                 if (effectiveTab != MainTab.GUI) {
                                     selectedTab = MainTab.TERMINAL
